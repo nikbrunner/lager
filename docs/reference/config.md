@@ -320,7 +320,10 @@ rebound.
 
 Unknown modes/actions, collisions, missing required help/quit/accept/cancel
 routes, and bindings that consume ordinary text-editing keys in typing modes
-are rejected. Startup rejects invalid maps before raw mode. A valid local
+are rejected. A Ctrl+a, Ctrl+e, Ctrl+u or Ctrl+w binding in `search` or `input`
+is accepted and takes that key from text editing, where it moves to the start or
+end, deletes up to the cursor, or deletes a word; Help lists the editing keys the
+map leaves. Startup rejects invalid maps before raw mode. A valid local
 refresh swaps configuration and bindings together; an invalid refresh keeps
 the previous map, shows the failure and makes the inventory exit 1.
 Repository configuration mutations preserve inventory settings.

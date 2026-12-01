@@ -10767,6 +10767,10 @@ fn run_inventory_pty_with_exit_observing(
                         &screen_text(completed_frame, rows as usize, cols as usize),
                         pair,
                     )
+                } else if let Some(under) = text.strip_prefix("cursor: ") {
+                    reversed_runs(completed_frame, rows as usize, cols as usize)
+                        .iter()
+                        .any(|run| run == under)
                 } else if let Some(absent) = text.strip_prefix("absent: ") {
                     !screen_text(completed_frame, rows as usize, cols as usize).contains(absent)
                 } else {
@@ -11205,6 +11209,25 @@ fn screen_text(input: &str, rows: usize, cols: usize) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The runs of reversed cells on each row; a text cursor inside a field is a run of its own.
+fn reversed_runs(input: &str, rows: usize, cols: usize) -> Vec<String> {
+    let mut runs = Vec::new();
+    for line in styled_screen(input, rows, cols) {
+        let mut run = String::new();
+        for (character, reversed) in line {
+            if reversed {
+                run.push(character);
+            } else if !run.is_empty() {
+                runs.push(std::mem::take(&mut run));
+            }
+        }
+        if !run.is_empty() {
+            runs.push(run);
+        }
+    }
+    runs
 }
 
 fn styled_screen(input: &str, rows: usize, cols: usize) -> Vec<Vec<(char, bool)>> {
@@ -11780,6 +11803,143 @@ fn inventory_worktree_popup_tab_key_rebound_to_a_letter_stays_text_on_new() {
         ],
         32,
         132,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_worktree_name_field_edits_at_the_cursor() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    let created = core.parent().unwrap().join("core.worktrees/fix");
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"wa".to_vec()),
+            (vec!["Add worktree / core", "[New]"], b"abcd".to_vec()),
+            // Left, Left
+            (vec!["abcd█"], b"\x1b[D\x1b[D".to_vec()),
+            (vec!["abcd", "cursor: c", "absent: abcd█"], b"X".to_vec()),
+            // Home
+            (vec!["abXcd", "cursor: c"], b"\x1b[H".to_vec()),
+            // Delete
+            (vec!["cursor: a"], b"\x1b[3~".to_vec()),
+            // End
+            (
+                vec!["bXcd", "cursor: b", "absent: abXcd"],
+                b"\x1b[F".to_vec(),
+            ),
+            (vec!["bXcd█"], b" ef".to_vec()),
+            // Alt+Left
+            (vec!["bXcd ef█"], b"\x1b[1;3D".to_vec()),
+            (vec!["cursor: e"], b"\x1bb".to_vec()),
+            (vec!["cursor: b"], b"\x1bf".to_vec()),
+            // Alt+Right
+            (vec!["cursor:  "], b"\x1b[1;3C".to_vec()),
+            // Ctrl+W
+            (vec!["bXcd ef█"], b"\x17".to_vec()),
+            // Alt+Backspace, which terminals send as Esc and DEL
+            (vec!["bXcd █", "absent: ef"], b"\x1b\x7f".to_vec()),
+            (vec!["absent: bXcd"], b"one two\x1b[D\x1b[D".to_vec()),
+            // Ctrl+U
+            (vec!["one two", "cursor: w"], b"\x15".to_vec()),
+            (vec!["cursor: w", "absent: one two"], b"\x05".to_vec()),
+            // Ctrl+E, then Ctrl+U from the end
+            (vec!["wo█"], b"\x15".to_vec()),
+            (vec!["absent: wo█"], "äö\x1b[Dx".as_bytes().to_vec()),
+            // Ctrl+A
+            (vec!["äxö", "cursor: ö"], b"\x01".to_vec()),
+            (vec!["cursor: ä"], b"\x15\x05\x15fx\x1b[Di".to_vec()),
+            (vec!["fix", "cursor: x", "absent: äxö"], b"\r".to_vec()),
+            (
+                vec!["Add worktree / plan", "pair: branch fix"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Created worktree ~/repos/org/core.worktrees/fix on new branch fix",
+                    "WORKTREES · 1 row",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        git_stdout(&created, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "fix"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_filter_edits_at_the_cursor() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "topic"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"wa]".to_vec()),
+            (vec!["[Local]", "topic"], b"/tpc\x1b[D\x1b[D".to_vec()),
+            (vec!["cursor: p", "/ tpc"], b"o".to_vec()),
+            (vec!["/ topc", "cursor: p"], b"\x1b[Ci".to_vec()),
+            (vec!["/ topic", "cursor: c"], b"\x1b".to_vec()),
+            (
+                vec!["Add worktree / core", "absent: / topic"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Add worktree cancelled · nothing changed"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_add_reference_and_search_edit_at_the_cursor() {
+    let temp = temp_dir();
+    let (home, config, _) = worktree_fixture(temp.path(), "");
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"a".to_vec()),
+            (
+                vec!["INPUT · 1 row", "Add / URL or reference"],
+                b"org/cre\x1b[D\x1b[Do".to_vec(),
+            ),
+            (
+                vec!["org/core", "cursor: r", "absent: org/cre"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Add cancelled · nothing changed", "NORMAL · 1 row"],
+                b"/cre\x1b[D\x1b[Do".to_vec(),
+            ),
+            (
+                vec!["SEARCH ·", "/ core", "selected: core"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL ·", "/ core"], b"q".to_vec()),
+        ],
+        24,
+        80,
     );
 }
 

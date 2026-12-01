@@ -58,8 +58,10 @@ mod filter;
 mod github;
 mod keys;
 pub(super) mod status;
+mod text;
 mod worktrees;
 use keys::{Action, Bindings, Mode};
+use text::TextInput;
 
 pub fn run(config_path: &Path, args: InventoryArgs, interrupted: impl Fn() -> Option<i32>) -> i32 {
     if args.include_archived && !args.remote {
@@ -1577,7 +1579,7 @@ impl TerminalSession {
                             }
                             None if view == View::AddInput => {
                                 if let Some(form) = selection.add.as_mut() {
-                                    edit_text(&mut form.text, key);
+                                    form.text.edit(key);
                                     form.rejected = None;
                                 }
                             }
@@ -1920,11 +1922,11 @@ impl TerminalSession {
                             Some(Action::Up) => selection.move_by(&visible_rows, -1),
                             Some(Action::Down) => selection.move_by(&visible_rows, 1),
                             None if view == View::Search => {
-                                let before = selection.query.clone();
-                                edit_text(&mut selection.query, key);
+                                let before = selection.query.as_str().to_owned();
+                                selection.query.edit(key);
                                 // A new query ranks the rows anew; the cursor returns to the
                                 // best match.
-                                selection.moved &= selection.query == before;
+                                selection.moved &= selection.query.as_str() == before;
                             }
                             _ => {}
                         }
@@ -2214,11 +2216,16 @@ impl TerminalSession {
                     .style(dim()),
                     padded(source),
                 );
-                let query = escape(&shown.query);
+                let query = escape(shown.query.as_str());
                 let editing = view == View::Search;
                 let mut query_line = vec![Span::raw("/ ")];
                 if editing {
-                    query_line.extend([Span::raw(query), Span::raw("█")]);
+                    // The line is reversed itself when it has color.
+                    query_line.extend(shown.query.spans(if no_color() {
+                        cursor()
+                    } else {
+                        Style::default().remove_modifier(Modifier::REVERSED)
+                    }));
                 } else if query.is_empty() {
                     query_line.push(Span::styled("Search repositories, or paths with /…", dim()));
                 } else {
@@ -2800,6 +2807,11 @@ fn warn() -> Style {
 
 fn focus() -> Style {
     tint(Color::Green)
+}
+
+/// The character a text cursor stands on.
+fn cursor() -> Style {
+    Style::default().add_modifier(Modifier::REVERSED)
 }
 
 /// Bars take reverse video only with color; without color reverse video marks the selection alone.
@@ -3413,6 +3425,42 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
         };
         (keys, description)
     };
+    // A Ctrl key a configuration binds to an action no longer edits the text.
+    let free = |letter| {
+        bindings
+            .action(
+                mode,
+                KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL),
+            )
+            .is_none()
+    };
+    let editing = || {
+        let mut moves = "move the cursor".to_owned();
+        if free('a') && free('e') {
+            moves.push_str(" · Ctrl+a / Ctrl+e start / end");
+        }
+        let mut rows = vec![
+            ("←/→ Home/End".to_owned(), moves),
+            (
+                "Alt+←/→".to_owned(),
+                "move by word · Alt+b / Alt+f".to_owned(),
+            ),
+            ("Delete".to_owned(), "delete under the cursor".to_owned()),
+            (
+                if free('w') {
+                    "Alt+Bksp Ctrl+w"
+                } else {
+                    "Alt+Bksp"
+                }
+                .to_owned(),
+                "delete the word before the cursor".to_owned(),
+            ),
+        ];
+        if free('u') {
+            rows.push(("Ctrl+u".to_owned(), "delete up to the cursor".to_owned()));
+        }
+        rows
+    };
     let entries: Vec<(String, String)> = match mode {
         Mode::Normal => {
             let mut entries = vec![
@@ -3492,14 +3540,16 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
             entry(single(Refresh), "refresh local/config state", &[Refresh]),
             entry(help_quit(), "help / quit", &[Help, Quit]),
         ],
-        Mode::Search => vec![
-            entry(
+        Mode::Search => {
+            let mut entries = vec![entry(
                 [keys(Accept), keys(Cancel)].concat().join(" / "),
                 "keep the search",
                 &[Accept, Cancel],
-            ),
-            entry(help_quit(), "help / quit", &[Help, Quit]),
-        ],
+            )];
+            entries.extend(editing());
+            entries.push(entry(help_quit(), "help / quit", &[Help, Quit]));
+            entries
+        }
         Mode::Inspection => vec![
             entry(pair(Down, Up), "scroll", &[Down, Up]),
             entry(
@@ -3533,11 +3583,15 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
             entry(help_quit(), "help / quit", &[Help, Quit]),
         ])
         .collect(),
-        Mode::Input => vec![
-            entry(single(Accept), "preview the reference", &[Accept]),
-            entry(single(Cancel), "back", &[Cancel]),
-            entry(help_quit(), "help / quit", &[Help, Quit]),
-        ],
+        Mode::Input => {
+            let mut entries = vec![
+                entry(single(Accept), "preview the reference", &[Accept]),
+                entry(single(Cancel), "back", &[Cancel]),
+            ];
+            entries.extend(editing());
+            entries.push(entry(help_quit(), "help / quit", &[Help, Quit]));
+            entries
+        }
         Mode::Worktrees => vec![
             entry(pair(Down, Up), "previous / next worktree", &[Down, Up]),
             entry(
@@ -5176,7 +5230,7 @@ fn acknowledgment(batch: &Batch) -> Option<Vec<&str>> {
 /// cursor on one of the preview's choices.
 #[derive(Default)]
 struct AddForm {
-    text: String,
+    text: TextInput,
     rejected: Option<String>,
     preview: Option<AddPreview>,
     choice: usize,
@@ -5198,7 +5252,7 @@ fn add_input_widget(form: &AddForm, width: u16) -> Paragraph<'static> {
     let width = usize::from(width);
     let mut lines = vec![
         Line::styled("reference", dim()),
-        Line::styled(format!("{}█", escape(&form.text)), focus()),
+        Line::from(form.text.spans(cursor())).style(focus()),
     ];
     if let Some(reason) = &form.rejected {
         lines.push(Line::styled(
@@ -5831,7 +5885,7 @@ struct Selection {
     pending_path: Option<PathBuf>,
     table: TableState,
     search: bool,
-    query: String,
+    query: TextInput,
     /// Open menus, innermost last, each with its entry cursor.
     menu: Vec<(Menu, usize)>,
     /// The row the open menu acts on, fixed when the menu opens.
@@ -6059,22 +6113,6 @@ impl Selection {
         self.table.select(Some(index));
         self.moved = true;
         self.remember(Some(rows[index]));
-    }
-}
-
-fn edit_text(text: &mut String, key: KeyEvent) {
-    match key.code {
-        KeyCode::Backspace => {
-            text.pop();
-        }
-        KeyCode::Char(character)
-            if !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) =>
-        {
-            text.push(character);
-        }
-        _ => {}
     }
 }
 

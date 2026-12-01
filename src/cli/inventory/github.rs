@@ -13,9 +13,10 @@ use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 
 use super::keys::{Action, Mode};
+use super::text::TextInput;
 use super::{
-    Entry, InventorySession, Menu, MenuLine, POPUP, Selection, View, WIDE_POPUP, choice_line, dim,
-    edit_text, exact_field_lines, field_lines, first_key_hint, focus, home_relative, model,
+    Entry, InventorySession, Menu, MenuLine, POPUP, Selection, View, WIDE_POPUP, choice_line,
+    cursor, dim, exact_field_lines, field_lines, first_key_hint, focus, home_relative, model,
     popup_body_width, refresh, start_batch, tint, warn,
 };
 use crate::application::batch::{self, AddChoice, Batch, BatchAction, Eligibility};
@@ -71,8 +72,8 @@ enum Op {
 
 pub(super) enum Dialog {
     Create {
-        repository: String,
-        description: String,
+        repository: TextInput,
+        description: TextInput,
         private: bool,
         register: bool,
         /// Repository, description, Private, Register.
@@ -83,7 +84,7 @@ pub(super) enum Dialog {
         reference: RepositoryRef,
         checkout: Option<PathBuf>,
         registration: model::RegistrationState,
-        text: String,
+        text: TextInput,
         rejected: Option<String>,
     },
     Delete {
@@ -91,7 +92,7 @@ pub(super) enum Dialog {
         /// The checkout and its losses, or why it cannot be removed.
         checkout: Option<(PathBuf, Result<Vec<String>, String>)>,
         registration: model::RegistrationState,
-        text: String,
+        text: TextInput,
         /// The cursor is on "Delete everywhere" instead of Cancel.
         delete: bool,
     },
@@ -334,8 +335,9 @@ pub(super) fn activate(
             repository: create_hosts(&session.config)
                 .first()
                 .map(|host| format!("{host}/"))
-                .unwrap_or_default(),
-            description: String::new(),
+                .unwrap_or_default()
+                .into(),
+            description: TextInput::default(),
             private: true,
             register: true,
             focus: 0,
@@ -371,7 +373,7 @@ pub(super) fn activate(
                 reference,
                 checkout,
                 registration: row.registration.clone(),
-                text: name,
+                text: name.into(),
                 rejected: None,
             });
         }
@@ -401,7 +403,7 @@ pub(super) fn activate(
                 reference,
                 checkout,
                 registration: row.registration.clone(),
-                text: String::new(),
+                text: TextInput::default(),
                 delete: false,
             });
         }
@@ -702,8 +704,8 @@ pub(super) fn key(
             None if backward => *focus = (*focus + 3) % 4,
             None => {
                 match *focus {
-                    0 => edit_text(repository, key),
-                    1 => edit_text(description, key),
+                    0 => repository.edit(key),
+                    1 => description.edit(key),
                     2 if key.code == KeyCode::Char(' ') => *private = !*private,
                     3 if key.code == KeyCode::Char(' ') => *register = !*register,
                     _ => {}
@@ -726,13 +728,13 @@ pub(super) fn key(
                 *rejected = Some("use letters, digits, -, _ and . without a leading -".to_owned());
             }
             Some(Action::Accept) => {
-                let (reference, name) = (reference.clone(), text.clone());
+                let (reference, name) = (reference.clone(), text.as_str().to_owned());
                 *rejected = None;
                 let dialog = selection.github.take();
                 start(session, reference, Op::Rename(name), dialog);
             }
             None => {
-                edit_text(text, key);
+                text.edit(key);
                 *rejected = None;
             }
             _ => {}
@@ -764,7 +766,7 @@ pub(super) fn key(
                 }
             }
             None if forward || backward => *delete = !*delete,
-            None => edit_text(text, key),
+            None => text.edit(key),
             _ => {}
         },
         Dialog::Visibility {
@@ -808,13 +810,13 @@ fn deletable(
             .is_none_or(|(_, losses)| losses.as_ref().is_ok_and(Vec::is_empty))
 }
 
-fn text_line(text: &str, focused: bool, placeholder: &str) -> Line<'static> {
+fn text_line(text: &TextInput, focused: bool, placeholder: &str) -> Line<'static> {
     if focused {
-        Line::styled(format!("{}█", escape(text)), focus())
+        Line::from(text.spans(cursor())).style(focus())
     } else if text.is_empty() {
         Line::styled(placeholder.to_owned(), dim())
     } else {
-        Line::raw(escape(text))
+        Line::raw(escape(text.as_str()))
     }
 }
 
@@ -1050,7 +1052,7 @@ pub(super) fn draw(
                 width,
             ));
             let ready = deletable(reference, checkout, text);
-            let reason = if text != &reference.path {
+            let reason = if text.as_str() != reference.path {
                 "name does not match yet".to_owned()
             } else if matches!(checkout, Some((_, Err(_)))) {
                 "checkout could not be checked · see CHECKOUT".to_owned()

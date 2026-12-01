@@ -156,6 +156,15 @@ match first, in fzf syntax (space, `'`, `^`, `$`, `!`, smart case); a query with
 matches the local path as the grid shows it. Typing moves the cursor to the best match. Enter/Esc
 retain the search and normal-mode Backspace clears it. Ordinary search letters
 remain text; F1 opens search help. Help describes the mode it was opened from.
+Every text field of the inventory (search, the Add reference, the worktree name
+and branch filter, and the New repository, Rename and Delete everywhere dialogs)
+edits at a cursor, shown as the reversed character it stands on, or as a block
+after the last one. Left and Right move by character, Home and End (or Ctrl+a and
+Ctrl+e) to the start and end, and Alt+Left and Alt+Right (or Alt+b and Alt+f) by
+word, a run of letters and digits. Typing inserts at the cursor. Backspace removes
+the character before it, Delete the one under it, Alt+Backspace or Ctrl+w the word
+before it, and Ctrl+u everything before it. A key that `[inventory.keys.search]` or
+`[inventory.keys.input]` binds to an action acts as that action instead of editing.
 Marks survive search, filter and refresh while their exact target remains; the search
 row shows the marked and hidden-marked counts, and the status line reports marks
 removed with a vanished entry. Wildcard pattern rows cannot be marked.
@@ -365,8 +374,10 @@ never interrupted midway: keys typed while it runs are kept and handled in
 order once it has finished, before the next target starts. Esc followed by a
 character, Enter, Tab or Backspace while a target runs arrives from the
 terminal as one Alt+key; for keys typed during a target the inventory reads it
-as Esc and then that key. Two Esc in a row arrive as one. At any other time an
-Alt+key matches no binding and does nothing.
+as Esc and then that key, so Alt+b, Alt+f and Alt+Backspace typed into a text
+field during a target act as Esc and the key. Two Esc in a row arrive as one. At
+any other time an Alt+key matches no binding and does nothing outside a text
+field, where it edits as described above.
 Cancel active batch in the menu, or Cancel remaining work in the batch popup,
 stops the batch before its next target: completed targets keep their outcomes,
 the rest stay `UNATTEMPTED`, the inventory refreshes, and the cancellation is

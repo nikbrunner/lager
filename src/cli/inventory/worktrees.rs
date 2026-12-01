@@ -14,9 +14,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 
 use super::keys::{Action, Bindings, Mode};
+use super::text::TextInput;
 use super::{
     InventorySession, Selection, TerminalSession, View, WIDE_POPUP, abbreviate, bar, choice_line,
-    clock, dim, discard_input, edit_text, exact_field_lines, field_lines, first_key_hint, focus,
+    clock, cursor, dim, discard_input, exact_field_lines, field_lines, first_key_hint, focus,
     handoff_line, home_relative, model, popup_body_width, popup_regions, popup_scroll_limit,
     rows_hint, tint, wait_for_enter, warn,
 };
@@ -77,9 +78,9 @@ const TABS: [(Tab, &str); 3] = [
 struct Picker {
     tab: Tab,
     /// The name field of the New tab.
-    text: String,
+    text: TextInput,
     rejected: Option<String>,
-    filter: String,
+    filter: TextInput,
     /// Typed keys go to the filter.
     filtering: bool,
     /// The cursor among the shown rows of the Local or Remote tab.
@@ -187,7 +188,7 @@ enum Stage {
     /// The name of a worktree on a picked branch.
     Rename {
         picked: Picked,
-        text: String,
+        text: TextInput,
         rejected: Option<String>,
     },
     Plan {
@@ -638,7 +639,7 @@ fn add_key(
             None => match typed_tab_key(&session.bindings, key) {
                 Some(tab) => picker.switch(tab),
                 None => {
-                    edit_text(&mut picker.text, key);
+                    picker.text.edit(key);
                     picker.rejected = None;
                 }
             },
@@ -655,7 +656,7 @@ fn add_key(
                 picker.cursor = 0;
             }
             None => {
-                edit_text(&mut picker.filter, key);
+                picker.filter.edit(key);
                 picker.cursor = 0;
             }
             _ => {}
@@ -701,7 +702,7 @@ fn add_key(
                 Ok(plan) => plan_stage(session, fresh, plan, Some(picked)),
                 // A name the branch gives that cannot be used leads to the name field.
                 Err(reason) => Stage::Rename {
-                    text: worktrees::name_of_branch(&picked.branch).to_owned(),
+                    text: worktrees::name_of_branch(&picked.branch).to_owned().into(),
                     picked,
                     rejected: Some(reason),
                 },
@@ -763,9 +764,9 @@ pub(super) fn key(
                 (Action::Add, _) => {
                     popup.picker = Some(Picker {
                         tab: Tab::New,
-                        text: String::new(),
+                        text: TextInput::default(),
                         rejected: None,
-                        filter: String::new(),
+                        filter: TextInput::default(),
                         filtering: false,
                         cursor: 0,
                         branches: worktrees::branch_state(&GIT, &popup.repository),
@@ -863,7 +864,7 @@ pub(super) fn key(
             },
             None,
         ) => {
-            edit_text(&mut text, key);
+            text.edit(key);
             Stage::Rename {
                 picked,
                 text,
@@ -935,7 +936,7 @@ pub(super) fn key(
             }
             (PlanChoice::Rename, Some(picked)) => Stage::Rename {
                 picked,
-                text: plan.name,
+                text: plan.name.into(),
                 rejected: None,
             },
             (PlanChoice::Rename | PlanChoice::Back, _) => Stage::Add,
@@ -1447,10 +1448,10 @@ pub(super) fn draw(
 }
 
 /// The `name` field with its cursor, and why the last name was refused.
-fn name_lines(text: &str, rejected: Option<&str>) -> Vec<Line<'static>> {
+fn name_lines(text: &TextInput, rejected: Option<&str>) -> Vec<Line<'static>> {
     let mut lines = vec![
         Line::styled("name", dim()),
-        Line::styled(format!("{}█", escape(text)), focus()),
+        Line::from(text.spans(cursor())).style(focus()),
     ];
     if let Some(reason) = rejected {
         lines.push(Line::styled(
@@ -1662,9 +1663,13 @@ fn draw_add(
         intro.extend(name_lines(&picker.text, picker.rejected.as_deref()));
     } else {
         intro.push(match (picker.filtering, picker.filter.is_empty()) {
-            (true, _) => Line::styled(format!("/ {}█", escape(&picker.filter)), focus()),
+            (true, _) => {
+                let mut spans = vec![Span::raw("/ ")];
+                spans.extend(picker.filter.spans(cursor()));
+                Line::from(spans).style(focus())
+            }
             (false, true) => Line::styled("/ Filter branches…", dim()),
-            (false, false) => Line::raw(format!("/ {}", escape(&picker.filter))),
+            (false, false) => Line::raw(format!("/ {}", escape(picker.filter.as_str()))),
         });
         let empty = match (&picker.branches.listing, &picker.branches.remotes) {
             (Err(reason), _) => Some(format!("! the branches are unknown · {}", escape(reason))),
