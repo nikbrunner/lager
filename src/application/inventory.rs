@@ -38,6 +38,16 @@ pub struct InventoryRow {
     pub archived: Option<bool>,
     /// What the provider holds at the row's repository; `None` while nothing tells.
     pub remote_status: Option<RemoteStatus>,
+    /// The linked worktrees of the row's observed primary checkout, sorted by path.
+    pub worktrees: Vec<LinkedWorktree>,
+}
+
+/// A linked worktree of an observed primary checkout, observed as a checkout is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedWorktree {
+    pub path: PathBuf,
+    pub branch: ObservationField,
+    pub changes: ObservationField,
 }
 
 /// A repository's state on its provider, as a catalog or a per-repository lookup reports it.
@@ -97,6 +107,11 @@ pub enum RowKey {
     },
     Path(PathBuf),
     Pattern(String),
+    /// A linked worktree shown below the row of its primary checkout at `primary`.
+    Worktree {
+        primary: PathBuf,
+        path: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +197,8 @@ pub struct LocalCheckout {
     pub origin: OriginFact,
     pub branch: ObservationField,
     pub changes: ObservationField,
+    /// Linked worktrees whose directory exists, sorted by path.
+    pub worktrees: Vec<LinkedWorktree>,
 }
 
 /// The message of the informational diagnostic a scan reports for a root that does not exist:
@@ -287,6 +304,7 @@ pub fn build_inventory(
                 warnings: relationships,
                 archived: None,
                 remote_status: None,
+                worktrees: Vec::new(),
             },
         );
     }
@@ -318,6 +336,7 @@ pub fn build_inventory(
                     .collect(),
                 archived: None,
                 remote_status: None,
+                worktrees: Vec::new(),
             },
         );
     }
@@ -351,6 +370,7 @@ pub fn build_inventory(
                 warnings: Vec::new(),
                 archived: None,
                 remote_status: None,
+                worktrees: Vec::new(),
             },
         );
     }
@@ -376,6 +396,7 @@ pub fn build_inventory(
                 warnings: vec!["Target changed before its Git observation completed".to_owned()],
                 archived: None,
                 remote_status: None,
+                worktrees: Vec::new(),
             },
         );
     }
@@ -405,6 +426,7 @@ pub fn build_inventory(
                     row.origin_fact = Some(checkout.origin.clone());
                     row.branch = checkout.branch;
                     row.changes = checkout.changes;
+                    row.worktrees = checkout.worktrees;
                     row.observed_path = Some(observed);
                 }
                 continue;
@@ -472,6 +494,7 @@ pub fn build_inventory(
                     warnings,
                     archived: None,
                     remote_status: None,
+                    worktrees: checkout.worktrees,
                 },
             );
         } else {
@@ -503,6 +526,7 @@ pub fn build_inventory(
                     warnings,
                     archived: None,
                     remote_status: None,
+                    worktrees: checkout.worktrees,
                 },
             );
         }
@@ -735,6 +759,7 @@ fn merge_members(
             warnings: relationships,
             archived: Some(member.archived),
             remote_status,
+            worktrees: Vec::new(),
         });
     }
     added
@@ -800,7 +825,7 @@ pub fn apply_lookups(
 fn row_identity(row: &InventoryRow) -> Option<&str> {
     match &row.key {
         RowKey::Declaration { identity, .. } | RowKey::Checkout { identity, .. } => Some(identity),
-        RowKey::Path(_) | RowKey::Pattern(_) => None,
+        RowKey::Path(_) | RowKey::Pattern(_) | RowKey::Worktree { .. } => None,
     }
 }
 
@@ -908,6 +933,14 @@ impl InventoryRow {
                 | RegistrationState::Wildcard { .. }
                 | RegistrationState::Pattern
         )
+    }
+
+    /// The primary checkout of a row that shows a linked worktree.
+    pub fn worktree_of(&self) -> Option<&Path> {
+        match &self.key {
+            RowKey::Worktree { primary, .. } => Some(primary),
+            _ => None,
+        }
     }
 }
 
@@ -1075,8 +1108,64 @@ impl CopyField {
     }
 }
 
+/// Why a row that shows a linked worktree has no worktrees of its own.
+pub const WORKTREE_ROW_HAS_NO_WORKTREES: &str = "a worktree row has no worktrees of its own";
+
+/// Why a repository action is unavailable on a row that shows a linked worktree.
+pub const WORKTREE_ROW: &str = "a worktree belongs to the repository above";
+
+/// Why removal from the table is unavailable on a row that shows a linked worktree.
+pub const WORKTREE_REMOVAL: &str = "a worktree is removed in the Worktrees popup";
+
+/// The rows of `row`'s linked worktrees, shown below it. A worktree row carries the worktree's
+/// own path and observations; owner, registration and remote facts stay with its repository.
+pub fn worktree_rows(row: &InventoryRow) -> impl Iterator<Item = InventoryRow> + '_ {
+    let primary = row.observed_path.clone().unwrap_or_default();
+    row.worktrees.iter().map(move |worktree| InventoryRow {
+        key: RowKey::Worktree {
+            primary: primary.clone(),
+            path: worktree.path.clone(),
+        },
+        repository: worktree
+            .path
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+        path: worktree.path.to_string_lossy().into_owned(),
+        registration: RegistrationState::Unregistered,
+        checkout: CheckoutState::Cloned,
+        origin: String::new(),
+        remote: None,
+        origin_fact: None,
+        branch: worktree.branch.clone(),
+        changes: worktree.changes.clone(),
+        configured_destination: None,
+        observed_path: Some(worktree.path.clone()),
+        declaration: None,
+        warnings: Vec::new(),
+        archived: None,
+        remote_status: None,
+        worktrees: Vec::new(),
+    })
+}
+
+/// The checkout a session or lazygit opens in, or why the row has none: a worktree row's own
+/// working tree, otherwise the row's checkout.
+pub fn working_tree(row: &InventoryRow) -> Result<&Path, &'static str> {
+    match row.worktree_of() {
+        Some(_) => row.observed_path.as_deref().ok_or("no checkout observed"),
+        None => checkout_path(row),
+    }
+}
+
 /// The checkout whose worktrees a row can show, or why the row has none.
 pub fn worktree_checkout(row: &InventoryRow) -> Result<&Path, &'static str> {
+    if row.worktree_of().is_some() {
+        return Err(WORKTREE_ROW_HAS_NO_WORKTREES);
+    }
+    checkout_path(row)
+}
+
+fn checkout_path(row: &InventoryRow) -> Result<&Path, &'static str> {
     match row.checkout {
         CheckoutState::Missing => Err("no checkout at the destination"),
         CheckoutState::RemoteOnly => Err("remote only, no local checkout"),
@@ -1107,6 +1196,7 @@ pub fn copy_value(row: &InventoryRow, field: CopyField) -> Result<OsString, &'st
             | RowKey::Checkout { identity, .. }
             | RowKey::Pattern(identity) => Ok(identity.into()),
             RowKey::Path(_) => Err("identity is the exact path"),
+            RowKey::Worktree { .. } => Err(WORKTREE_ROW),
         },
         CopyField::Branch => match &row.branch {
             ObservationField::Known(branch) if branch.starts_with("detached HEAD ") => {
@@ -1129,6 +1219,7 @@ pub fn web_url(row: &InventoryRow, config: &Config) -> Result<String, &'static s
     let identity = match &row.key {
         RowKey::Declaration { identity, .. } | RowKey::Checkout { identity, .. } => identity,
         RowKey::Path(_) | RowKey::Pattern(_) => return Err("no supported origin"),
+        RowKey::Worktree { .. } => return Err(WORKTREE_ROW),
     };
     let unsupported = "no supported origin";
     if identity.starts_with("file://") {
@@ -1305,6 +1396,7 @@ mod tests {
             },
             branch: ObservationField::Known("main".to_owned()),
             changes: ObservationField::Clean,
+            worktrees: Vec::new(),
         }
     }
 
@@ -1429,6 +1521,7 @@ mod tests {
             warnings: Vec::new(),
             archived: None,
             remote_status: None,
+            worktrees: Vec::new(),
         }
     }
 

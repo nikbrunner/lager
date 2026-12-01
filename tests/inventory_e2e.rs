@@ -12622,7 +12622,8 @@ fn inventory_worktree_popup_keys_follow_the_configured_maps() {
                     "Keyboard / effective bindings",
                     "Normal mode",
                     "pair: W Worktrees",
-                    "Worktrees of the current repository (config: worktrees = [\"W\"])",
+                    "Worktrees (not on worktree rows) / worktree rows on or off (config: worktrees =",
+                    "│  [\"W\"])",
                     "pair: worktrees j/k",
                     "j/k select · n add · x remove · c copy path · Esc close",
                     "absent: Worktrees /",
@@ -15592,6 +15593,248 @@ fn inventory_g_runs_lazygit_in_the_checkout_and_probes_the_row_again() {
 
 #[cfg(unix)]
 #[test]
+fn inventory_g_on_a_worktree_row_runs_lazygit_there_and_refreshes_that_row() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), "");
+    let cold = core.parent().unwrap().join("core.worktrees/cold");
+    let tools = temp.path().join("tools");
+    let log = temp.path().join("lazygit.log");
+    lazygit_stub(&tools, &log);
+
+    run_inventory_pty_with_exit(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "absent: Scanning",
+                    "selected: core",
+                    "pair: W worktree",
+                ],
+                b"Wjg".to_vec(),
+            ),
+            (
+                vec![
+                    "NORMAL · 1 row · 2 worktrees",
+                    "absent: (copy)",
+                    "pair: fixcold 1",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        0,
+        |_| {},
+    );
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        format!("{}\n", fs::canonicalize(&cold).unwrap().display())
+    );
+}
+
+/// A `git` that waits for `release` before any call that names a linked worktree.
+#[cfg(unix)]
+fn held_worktree_git(tools: &std::path::Path, release: &std::path::Path) {
+    fs::create_dir_all(tools).unwrap();
+    let git = tools.join("git");
+    fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *core.worktrees*) while [ ! -e {} ]; do /bin/sleep 0.05; done ;; esac\nexec {} \"$@\"\n",
+            shell_word(release),
+            shell_word(&support::real_tool("git")),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_hiding_worktree_rows_moves_the_cursor_to_their_repository() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), "");
+    for name in ["x1", "x2", "x3"] {
+        tracked_repo(
+            &core.parent().unwrap().join(name),
+            &format!("git@github.com:org/{name}.git"),
+        );
+    }
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (
+                vec![
+                    "NORMAL · 4 rows",
+                    "absent: Scanning",
+                    "selected: core",
+                    "pair: W worktree",
+                ],
+                b"W".to_vec(),
+            ),
+            // The cursor goes to `└ hot`, the third row, then the rows are hidden again.
+            (
+                vec!["NORMAL · 4 rows · 2 worktrees", "└ hot"],
+                b"jjW".to_vec(),
+            ),
+            (
+                vec!["Worktrees hidden", "absent: └ hot", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_filter_kept_only_by_a_worktree_starts_the_cursor_on_that_worktree() {
+    let temp = temp_dir();
+    let (home, config, _) = nested_fixture(temp.path(), "");
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: W worktree"],
+                b"W".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row · 2 worktrees"], b"\x04".to_vec()),
+            // Only `hot` is dirty: clean core stays above it, and the cursor starts on `hot`,
+            // so `w` is refused there.
+            (
+                vec![
+                    "NORMAL · 1 of 1 rows · 1 worktree",
+                    "filter: dirty",
+                    "└ hot",
+                    "absent: ├ cold",
+                ],
+                b"w".to_vec(),
+            ),
+            (
+                vec!["Worktrees unavailable: a worktree row has no worktrees of its own"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+}
+
+/// A `git` whose `status` fails in a linked worktree.
+#[cfg(unix)]
+fn failing_worktree_status_git(tools: &std::path::Path) {
+    fs::create_dir_all(tools).unwrap();
+    let git = tools.join("git");
+    fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *core.worktrees*status*) echo 'injected' >&2; exit 1 ;; esac\nexec {} \"$@\"\n",
+            shell_word(&support::real_tool("git")),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_failed_worktree_observation_is_a_problem_only_while_the_rows_are_shown() {
+    let temp = temp_dir();
+    let (home, config, _) = nested_fixture(temp.path(), "");
+    let tools = temp.path().join("tools");
+    failing_worktree_status_git(&tools);
+
+    // Hidden: discovery has run, yet nothing is a problem and the exit status stays 0.
+    run_inventory_pty_with_exit(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[(
+            vec![
+                "NORMAL · 1 row",
+                "absent: Scanning",
+                "pair: W worktree",
+                "absent: problem",
+            ],
+            b"q".to_vec(),
+        )],
+        32,
+        132,
+        0,
+        |_| {},
+    );
+
+    // Shown: each failed worktree observation is a problem behind exit 1.
+    run_inventory_pty_with_exit(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: W worktree"],
+                b"W".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row · 2 worktrees · 2 problems", "├ cold"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        1,
+        |_| {},
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_worktree_rows_asked_for_before_discovery_say_loading_then_appear() {
+    let temp = temp_dir();
+    let (home, config, _) = nested_fixture(temp.path(), "");
+    let tools = temp.path().join("tools");
+    let release = temp.path().join("release");
+    held_worktree_git(&tools, &release);
+
+    run_inventory_pty_actions_with_hook(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            // The repository rows are complete while discovery waits on Git.
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "absent: Scanning",
+                    "selected: core",
+                    "clean",
+                ],
+                b"W".to_vec(),
+            ),
+            (vec!["Worktrees loading…", "absent: ├ cold"], Vec::new()),
+            (
+                vec![
+                    "NORMAL · 1 row · 2 worktrees",
+                    "Worktrees shown",
+                    "├ cold",
+                    "└ hot",
+                ],
+                b"W".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "Worktrees hidden", "absent: ├ cold"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 1 {
+                fs::write(&release, "").unwrap();
+            }
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn inventory_g_on_a_row_without_a_checkout_names_the_reason_and_spawns_nothing() {
     let temp = temp_dir();
     let home = temp.path().join("home");
@@ -15720,6 +15963,207 @@ fn inventory_lazygit_follows_a_rebound_key() {
 
 #[cfg(unix)]
 const SESSION_SECTION: &str = "\n[session]\nhost = \"rex\"\n\n[session.layouts.default.tabs.Shells]\nroot = { pane = \"Shell I\" }\n";
+
+/// `core` with the linked worktrees `cold` on branch `fixcold` and `hot` on `hot`, which holds
+/// one untracked file; returns home, config, core.
+#[cfg(unix)]
+fn nested_fixture(
+    temp: &std::path::Path,
+    settings: &str,
+) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let (home, config, core) = worktree_fixture(temp, settings);
+    linked_worktree(&core, "cold", &["-b", "fixcold"]);
+    let hot = linked_worktree(&core, "hot", &["-b", "hot"]);
+    fs::write(hot.join("notes"), "untracked\n").unwrap();
+    (home, config, core)
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_nests_linked_worktrees_below_their_repository_and_refuses_repository_keys() {
+    let temp = temp_dir();
+    let (home, config, _) = nested_fixture(temp.path(), "");
+
+    let transcript = run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            // Hidden by default; the key is offered once discovery has found worktrees.
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "absent: 2 worktrees",
+                    "absent: Scanning",
+                    "selected: core",
+                    "absent: ├ cold",
+                    "pair: W worktree",
+                ],
+                b"W".to_vec(),
+            ),
+            (
+                vec![
+                    "NORMAL · 1 row · 2 worktrees",
+                    "Worktrees shown",
+                    "├ cold",
+                    "└ hot",
+                    "~/repos/org/core.worktrees/cold",
+                    "fixcold",
+                    "1 modified",
+                ],
+                b"jw".to_vec(),
+            ),
+            (
+                vec!["Worktrees unavailable: a worktree row has no worktrees of its own"],
+                b" ".to_vec(),
+            ),
+            (
+                vec!["Mark unavailable: a worktree row cannot be marked"],
+                b"r".to_vec(),
+            ),
+            (
+                vec![
+                    "Remove only unavailable: a worktree is removed in the Worktrees popup",
+                    "absent: ignored repositories",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "pair: Worktree cold",
+                    "pair: Repository github.com/org/core",
+                    "pair: Branch fixcold",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["absent: Primary path"], b"/fixcold\r".to_vec()),
+            // Only the worktree matches: its repository stays above it, and the cursor goes to
+            // the worktree, so `w` is refused there.
+            (
+                vec![
+                    "NORMAL · 1 row · 1 worktree",
+                    "/ fixcold",
+                    "└ cold",
+                    "absent: core.worktrees/hot",
+                    "absent: Worktrees unavailable",
+                ],
+                b"w".to_vec(),
+            ),
+            (
+                vec!["Worktrees unavailable: a worktree row has no worktrees of its own"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    // The repository row keeps its mark slot and owner; a worktree row leaves both empty.
+    let screen = screen_text(&transcript, 32, 132);
+    let line = |name: &str| {
+        screen
+            .lines()
+            .find(|line| line.contains(name))
+            .unwrap_or_else(|| panic!("no {name} row:\n{screen}"))
+            .to_owned()
+    };
+    let (repository, worktree) = (line("[ ] core"), line("└ cold"));
+    assert!(repository.contains(" org "), "{repository}");
+    assert!(
+        !worktree.contains("[ ]") && !worktree.contains(" org "),
+        "{worktree}"
+    );
+    let column = |line: &str, text: &str| line[..line.find(text).unwrap()].chars().count();
+    assert_eq!(
+        column(&repository, "core") + 2,
+        column(&worktree, "cold"),
+        "the worktree name sits after the tree glyph:\n{repository}\n{worktree}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_s_on_a_worktree_row_opens_its_own_session_and_marks_that_row() {
+    let temp = temp_dir();
+    let (home, config, _) = nested_fixture(temp.path(), SESSION_SECTION);
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+
+    let transcript = run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "absent: Scanning",
+                    "pair: s session",
+                    "pair: W worktree",
+                    "absent: ●",
+                ],
+                b"?".to_vec(),
+            ),
+            (
+                vec![
+                    "w / W         Worktrees (not on worktree rows) / worktree rows on or off",
+                    "Session of the current repository or worktree row",
+                    "Inspect repository or worktree row",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["absent: Keyboard /"], b"Wjs".to_vec()),
+        ],
+        40,
+        160,
+        0,
+        |_| {},
+    );
+    assert!(
+        after_restore(&transcript)
+            .trim_end()
+            .ends_with("Opened session core · Cold"),
+        "{transcript:?}"
+    );
+    assert_eq!(rex_calls(&state, "do - --json"), 1);
+
+    // The next run marks only the worktree's row, counts it as open and switches to it.
+    let (mut command, _) = session_tui(temp.path(), &home, &config);
+    let transcript = run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: W worktree"],
+                b"W".to_vec(),
+            ),
+            (
+                vec![
+                    "NORMAL · 1 row · 2 worktrees",
+                    "● ├ cold",
+                    "absent: ● core",
+                    "absent: ● └ hot",
+                ],
+                b"f".to_vec(),
+            ),
+            (vec!["pair: open 1", "pair: none 2"], b"\x1b".to_vec()),
+            (vec!["absent: none 2"], b"\x0f".to_vec()),
+            // core has no session of its own: it stays above its worktree.
+            (
+                vec![
+                    "NORMAL · 1 of 1 rows · 1 worktree",
+                    "● └ cold",
+                    "absent: core.worktrees/hot",
+                ],
+                b"js".to_vec(),
+            ),
+        ],
+        32,
+        160,
+        0,
+        |_| {},
+    );
+    assert!(
+        after_restore(&transcript)
+            .trim_end()
+            .ends_with("Switched to session core · Cold"),
+        "{transcript:?}"
+    );
+    assert_eq!(rex_calls(&state, "do - --json"), 1);
+}
 
 /// `lager tui` with the fake `rex` first on `PATH` and its state under `<temp>/rex/state`. No
 /// call can reach a real Rex: the environment is cleared, `HOME` is the sandbox, and

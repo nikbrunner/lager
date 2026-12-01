@@ -43,7 +43,8 @@ use crate::infrastructure::filesystem::Filesystem;
 use crate::infrastructure::git::NativeGit;
 use crate::infrastructure::inventory::{
     CANCELLATION_BOUND, LocalInventoryFilesystem, ScanContext, ScanEvent, ScanHandle,
-    probe_checkout, start_local_scan_with_context,
+    WorktreeDiscovery, WorktreeEvent, probe_checkout, probe_worktree,
+    start_local_scan_with_context, start_worktree_discovery,
 };
 use crate::infrastructure::providers::ConfiguredProviders;
 use crate::infrastructure::rex::Rex;
@@ -183,6 +184,17 @@ struct InventorySession {
     farewell: Option<String>,
     /// The number of the latest list request; answers to older ones are dropped.
     listing: u64,
+    /// Linked worktrees show as rows below their repository.
+    show_worktrees: bool,
+    /// The worktree discovery that follows a finished scan of this generation.
+    discovery: Option<WorktreeDiscovery>,
+    /// The discovery of the current generation has reported every repository.
+    worktrees_ready: bool,
+    /// Worktree rows were asked for while loading; their arrival is said in the status line.
+    announce_worktrees: bool,
+    /// Worktree observations of this generation that failed while the rows were hidden; they
+    /// become problems once the rows are shown.
+    worktree_problems: Vec<String>,
 }
 
 /// What a session worker reports back.
@@ -243,6 +255,7 @@ impl InventorySession {
             generation: 1,
             config_revision: scan_revision.clone(),
             root: root.clone(),
+            worktrees: false,
         });
         let remote = RemoteDiscovery::new(
             configured_providers(&config),
@@ -250,6 +263,11 @@ impl InventorySession {
             RemoteBounds::default(),
         );
         let mut session = Self {
+            show_worktrees: false,
+            discovery: None,
+            worktrees_ready: false,
+            announce_worktrees: false,
+            worktree_problems: Vec::new(),
             remote,
             remote_rows: Vec::new(),
             remote_cached: 0,
@@ -320,6 +338,26 @@ impl InventorySession {
             report
                 .rows
                 .sort_by_cached_key(|row| row_order(row, &names, &self.root));
+            // While shown, each repository's linked worktrees follow it as rows of their own.
+            if self.show_worktrees {
+                report.rows = std::mem::take(&mut report.rows)
+                    .into_iter()
+                    .flat_map(|row| {
+                        let worktrees = model::worktree_rows(&row).collect::<Vec<_>>();
+                        std::iter::once(row).chain(worktrees)
+                    })
+                    .collect();
+            }
+            // The scan skips a linked worktree it meets; one shown as a row is no exclusion.
+            let shown = report
+                .rows
+                .iter()
+                .filter(|row| row.worktree_of().is_some())
+                .filter_map(|row| row.observed_path.clone())
+                .collect::<HashSet<_>>();
+            report
+                .diagnostics
+                .retain(|diagnostic| diagnostic.incomplete || !shown.contains(&diagnostic.path));
             // Records name canonical paths; resolving them here keeps the filesystem out of
             // every frame.
             if let Some(Ok(hosted)) = &self.hosted {
@@ -405,14 +443,51 @@ impl InventorySession {
         matches!(self.hosted, Some(Ok(_))).then_some(&self.hosted_rows)
     }
 
-    /// Observes the checkout at `path` again, in place of a scan of every row.
+    /// Observes the checkout at `path` again, in place of a scan of every row. A linked worktree
+    /// is observed alone; a checkout's worktrees are observed again only while they are shown.
     fn reprobe(&mut self, path: &Path) {
-        if let Some(checkout) = probe_checkout(path) {
-            self.scan.checkouts.retain(|known| known.path != path);
+        if let Some(linked) = self
+            .scan
+            .checkouts
+            .iter_mut()
+            .flat_map(|checkout| checkout.worktrees.iter_mut())
+            .find(|linked| linked.path == path)
+        {
+            if let Some(observed) = probe_worktree(path) {
+                *linked = observed;
+                self.cached_report = None;
+            }
+            return;
+        }
+        if let Some(mut checkout) = probe_checkout(path, self.show_worktrees) {
+            if let Some(index) = self
+                .scan
+                .checkouts
+                .iter()
+                .position(|known| known.path == path)
+            {
+                let known = self.scan.checkouts.remove(index);
+                if !self.show_worktrees {
+                    checkout.worktrees = known.worktrees;
+                }
+            }
             self.scan.checkouts.push(checkout);
             self.scan.stale_paths.retain(|stale| stale != path);
             self.cached_report = None;
         }
+    }
+
+    /// Opens the session of the linked worktree at `path` of the primary at `primary` off the
+    /// UI loop, as the Worktrees popup does.
+    fn open_worktree_session(&mut self, primary: &Path, path: &Path) {
+        let label = super::session::label(primary, path);
+        let (path, named) = (path.to_path_buf(), label.clone());
+        self.open_checkout(label, None, move || {
+            if !path.is_dir() {
+                return Err("no checkout at the destination".to_owned());
+            }
+            Ok((super::session::key(&path), named))
+        });
     }
 
     /// Opens the session of the primary checkout at `path` off the UI loop.
@@ -578,15 +653,8 @@ impl InventorySession {
             received = true;
             match &event {
                 ScanEvent::Failure { path, message } => {
-                    let (field, error) = message.split_once(": ").unwrap_or(("status", message));
-                    self.problems.record(
-                        "scan",
-                        format!(
-                            "{}: {} · {field} not observed",
-                            home_relative(path, &self.home),
-                            escape(model::problem_reason(error))
-                        ),
-                    )
+                    let problem = self.observation_problem(path, message);
+                    self.problems.record("scan", problem)
                 }
                 ScanEvent::Diagnostic { diagnostic, .. } if diagnostic.incomplete => {
                     self.problems.record(
@@ -617,9 +685,17 @@ impl InventorySession {
                     && content_current
                     && target.matches_current() =>
                 {
-                    self.scan
+                    let mut checkout = checkout;
+                    // The scan leaves worktrees to the discovery that follows it; until that
+                    // reports, the checkout keeps the ones known before.
+                    if let Some(index) = self
+                        .scan
                         .checkouts
-                        .retain(|previous| previous.path != checkout.path);
+                        .iter()
+                        .position(|previous| previous.path == checkout.path)
+                    {
+                        checkout.worktrees = self.scan.checkouts.remove(index).worktrees;
+                    }
                     self.scan.checkouts.push(checkout)
                 }
                 ScanEvent::Checkout {
@@ -644,13 +720,101 @@ impl InventorySession {
                             .checkouts
                             .retain(|checkout| self.scan.pending_paths.contains(&checkout.path));
                     }
+                    self.discovery = Some(start_worktree_discovery(
+                        self.scan
+                            .checkouts
+                            .iter()
+                            .map(|checkout| checkout.path.clone())
+                            .collect(),
+                        self.generation,
+                    ));
                 }
                 _ => {} // Generation/config/target changed while a background event was in flight.
+            }
+        }
+        while let Some(event) = self
+            .discovery
+            .as_ref()
+            .and_then(|discovery| discovery.receiver.try_recv().ok())
+        {
+            match event {
+                WorktreeEvent::Found {
+                    generation,
+                    primary,
+                    worktrees,
+                } if generation == self.generation => {
+                    if let Some(checkout) = self
+                        .scan
+                        .checkouts
+                        .iter_mut()
+                        .find(|checkout| checkout.path == primary)
+                        .filter(|checkout| checkout.worktrees != worktrees)
+                    {
+                        checkout.worktrees = worktrees;
+                        // Hidden rows need no new report; showing them builds one.
+                        received |= self.show_worktrees;
+                    }
+                }
+                WorktreeEvent::Failure {
+                    generation,
+                    path,
+                    message,
+                } if generation == self.generation => {
+                    // A worktree is a problem only while its rows are shown.
+                    let problem = self.observation_problem(&path, &message);
+                    if self.show_worktrees {
+                        self.problems.record("scan", problem);
+                    } else {
+                        self.worktree_problems.push(problem);
+                    }
+                }
+                WorktreeEvent::Complete { generation } if generation == self.generation => {
+                    self.worktrees_ready = true;
+                    self.discovery = None;
+                    if std::mem::take(&mut self.announce_worktrees) && self.show_worktrees {
+                        self.message = Some("Worktrees shown".to_owned());
+                    }
+                }
+                _ => {}
             }
         }
         if received {
             self.cached_report = None;
         }
+    }
+
+    /// The problem line of a failed observation `message` of a checkout at `path`.
+    fn observation_problem(&self, path: &Path, message: &str) -> String {
+        let (field, error) = message.split_once(": ").unwrap_or(("status", message));
+        format!(
+            "{}: {} · {} not observed",
+            home_relative(path, &self.home),
+            escape(model::problem_reason(error)),
+            escape(field)
+        )
+    }
+
+    /// Shows or hides the worktree rows and says so.
+    fn toggle_worktrees(&mut self) {
+        self.show_worktrees = !self.show_worktrees;
+        self.cached_report = None;
+        if self.show_worktrees {
+            for problem in std::mem::take(&mut self.worktree_problems) {
+                self.problems.record("scan", problem);
+            }
+        }
+        // While discovery runs, the status line says `Worktrees loading…` instead.
+        self.message = match (self.show_worktrees, self.worktrees_ready) {
+            (true, true) => Some("Worktrees shown".to_owned()),
+            (true, false) => None,
+            (false, _) => Some("Worktrees hidden".to_owned()),
+        };
+        self.announce_worktrees = self.show_worktrees && !self.worktrees_ready;
+    }
+
+    /// Worktree rows were asked for before their discovery had reported them all.
+    fn worktrees_loading(&self) -> bool {
+        self.show_worktrees && self.announce_worktrees
     }
 
     /// A configuration changed on disk drops every later event of the running scan, so the scan
@@ -769,10 +933,15 @@ impl InventorySession {
                 generation: self.generation,
                 config_revision: self.scan_revision.clone(),
                 root: self.root.clone(),
+                worktrees: false,
             }),
         )
         .detach();
         self.complete = false;
+        // The rows keep their worktrees, shown stale, until a new discovery reports them.
+        self.discovery = None;
+        self.worktrees_ready = false;
+        self.worktree_problems.clear();
     }
 
     /// Runs the next batch target, records its blocker or failure, and refreshes once the batch
@@ -1042,6 +1211,10 @@ fn stale_scan(previous: &LocalScan) -> LocalScan {
             .map(|mut checkout| {
                 checkout.branch = stale_observation(checkout.branch);
                 checkout.changes = stale_observation(checkout.changes);
+                for worktree in &mut checkout.worktrees {
+                    worktree.branch = stale_observation(worktree.branch.clone());
+                    worktree.changes = stale_observation(worktree.changes.clone());
+                }
                 checkout
             })
             .collect(),
@@ -1317,7 +1490,7 @@ impl TerminalSession {
                     None => removed,
                 });
             }
-            let visible_rows = matching_rows(
+            let visible = matching_rows(
                 &report,
                 &selection.query,
                 &selection.filter,
@@ -1325,6 +1498,9 @@ impl TerminalSession {
                 &session.home,
                 session.hosted_paths(),
             );
+            let visible_rows = visible.rows;
+            selection.best = visible.best;
+            selection.context = visible.context;
             selection.reconcile(&visible_rows, session.complete);
             // A confirmation is answered only by keys typed once it is on screen.
             if matches!(
@@ -1631,6 +1807,9 @@ impl TerminalSession {
                             Some(Action::Dirty) if view == View::Normal => {
                                 selection.filter.toggle(&filter::Value::Dirty);
                             }
+                            Some(Action::ShowWorktrees) if view == View::Normal => {
+                                session.toggle_worktrees();
+                            }
                             Some(Action::Cancel | Action::Accept) if view == View::Filter => {
                                 selection.filtering = false;
                             }
@@ -1832,8 +2011,15 @@ impl TerminalSession {
                                 selection.menu_scroll = 0;
                             }
                             Some(Action::Mark) if view == View::Normal => {
-                                if let Some(row) = selection.selected_row(&visible_rows) {
-                                    session.marks.toggle(row);
+                                match selection.selected_row(&visible_rows) {
+                                    Some(row) if row.worktree_of().is_some() => {
+                                        session.message =
+                                            Some(format!("Mark unavailable: {UNMARKABLE}"));
+                                    }
+                                    Some(row) => {
+                                        session.marks.toggle(row);
+                                    }
+                                    None => {}
                                 }
                             }
                             Some(Action::Cancel | Action::Accept) => {}
@@ -2050,7 +2236,8 @@ impl TerminalSession {
         let menu = selection.menu.last().map(|(menu, _)| {
             let row = selection.menu_target_row(&report.rows);
             let name = row.map(|row| names[&row.key].clone()).unwrap_or_default();
-            let lines = menu_lines(*menu, row, &name, session, visible_rows, &report.rows);
+            let markable = markable(visible_rows, &selection.context).count();
+            let lines = menu_lines(*menu, row, &name, session, markable, &report.rows);
             (menu_title(*menu, &name, session.marks.len()), lines)
         });
         if let Some((_, lines)) = &menu {
@@ -2128,7 +2315,11 @@ impl TerminalSession {
             complete,
             session.notice.as_ref(),
             session.host_notice.as_deref(),
-            session.message.as_deref().or(progress.as_deref()),
+            session
+                .message
+                .as_deref()
+                .or(progress.as_deref())
+                .or(session.worktrees_loading().then_some("Worktrees loading…")),
             remote_state.as_ref(),
             view,
             local_hidden,
@@ -2148,6 +2339,13 @@ impl TerminalSession {
         };
         // Marks and hints wait for the host's answer and stay away while it is unavailable.
         let hosted = session.hosted_paths();
+        let repositories = count_repositories(visible_rows.iter().copied());
+        // The worktree rows key is offered once a repository is known to have worktrees.
+        let has_worktrees = session
+            .scan
+            .checkouts
+            .iter()
+            .any(|checkout| !checkout.worktrees.is_empty());
         let marked = session.marks.len();
         let counter = (marked > 0).then(|| {
             format!(
@@ -2168,6 +2366,7 @@ impl TerminalSession {
                     area.width.saturating_sub(4),
                     !report.rows.is_empty(),
                     hosted.is_some(),
+                    has_worktrees,
                 );
                 let footer_height = footer.line_count(area.width.saturating_sub(4)) as u16;
                 let [header, source, search, _, table, status_area, footer_area] =
@@ -2186,17 +2385,22 @@ impl TerminalSession {
                     bar(
                         "LAGER / inventory",
                         &format!(
-                            "{} · {} {}{problems}",
+                            "{} · {} {}{}{problems}",
                             view.label(),
                             if shown.filter.is_active() {
-                                format!("{} of {}", visible_rows.len(), report.rows.len())
+                                format!("{repositories} of {}", count_repositories(&report.rows))
                             } else {
-                                visible_rows.len().to_string()
+                                repositories.to_string()
                             },
-                            if visible_rows.len() == 1 && !shown.filter.is_active() {
+                            if repositories == 1 && !shown.filter.is_active() {
                                 "row"
                             } else {
                                 "rows"
+                            },
+                            match visible_rows.len() - repositories {
+                                0 => String::new(),
+                                worktrees =>
+                                    format!(" · {}", counted(worktrees, "worktree", "worktrees")),
                             }
                         ),
                         header.width,
@@ -2783,6 +2987,10 @@ const MARK_SLOT: usize = 4;
 /// Reserved after the mark column for the open-session dot while sessions are shown.
 const SESSION_SLOT: usize = 2;
 const INSPECT_KEY_COLUMN: usize = 19;
+/// Reserved before a worktree row's name for its tree glyph.
+const TREE_SLOT: usize = 2;
+/// Why a worktree row takes no mark.
+const UNMARKABLE: &str = "a worktree row cannot be marked";
 
 fn no_color() -> bool {
     std::env::var_os("NO_COLOR").is_some()
@@ -2933,6 +3141,7 @@ fn footer_widget(
     width: u16,
     has_rows: bool,
     sessions: bool,
+    worktrees: bool,
 ) -> Paragraph<'static> {
     let first = |mode: Mode, action: Action| {
         bindings
@@ -2967,6 +3176,7 @@ fn footer_widget(
                     (Action::Add, "add"),
                     (Action::Remove, "remove"),
                     (Action::Worktrees, "worktrees"),
+                    (Action::ShowWorktrees, "worktree rows"),
                     (Action::Lazygit, "lazygit"),
                     (Action::Session, "session"),
                     (Action::OpenSessions, "sessions"),
@@ -2978,7 +3188,8 @@ fn footer_widget(
                 ]
                 .into_iter()
                 .filter(|(action, _)| {
-                    sessions || !matches!(action, Action::Session | Action::OpenSessions)
+                    (sessions || !matches!(action, Action::Session | Action::OpenSessions))
+                        && (worktrees || *action != Action::ShowWorktrees)
                 })
                 .map(|(action, label)| (first(Mode::Normal, action), label)),
             );
@@ -3003,6 +3214,7 @@ fn footer_widget(
         "sessions",
         "filter",
         "lazygit",
+        "worktree rows",
         "session",
         "worktrees",
         "mark",
@@ -3060,6 +3272,25 @@ fn remote_state(remote: &RemoteDiscovery<ConfiguredProviders>) -> Option<RemoteS
         })
         .collect::<Vec<_>>();
     (!failures.is_empty()).then(|| RemoteState::Failed(failures.join(" · ")))
+}
+
+/// The visible rows Mark visible concrete rows marks: repositories that matched search and
+/// filter themselves, not worktree rows nor repositories shown only above one (`context`).
+fn markable<'a>(
+    visible: &'a [&'a model::InventoryRow],
+    context: &'a HashSet<model::RowKey>,
+) -> impl Iterator<Item = &'a model::InventoryRow> {
+    visible
+        .iter()
+        .copied()
+        .filter(|row| row.worktree_of().is_none() && !context.contains(&row.key))
+}
+
+/// The rows among `rows` that show a repository rather than a linked worktree.
+fn count_repositories<'a>(rows: impl IntoIterator<Item = &'a model::InventoryRow>) -> usize {
+    rows.into_iter()
+        .filter(|row| row.worktree_of().is_none())
+        .count()
 }
 
 fn counted(count: usize, singular: &str, plural: &str) -> String {
@@ -3479,9 +3710,13 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
                     &[Remove],
                 ),
                 entry(
-                    single(Worktrees),
-                    "Worktrees of the current repository",
-                    &[Worktrees],
+                    [single(Worktrees), single(ShowWorktrees)]
+                        .into_iter()
+                        .filter(|keys| !keys.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" / "),
+                    "Worktrees (not on worktree rows) / worktree rows on or off",
+                    &[Worktrees, ShowWorktrees],
                 ),
                 entry(
                     single(Lazygit),
@@ -3501,7 +3736,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
             if sessions {
                 entries.push(entry(
                     single(Session),
-                    "Session of the current repository",
+                    "Session of the current repository or worktree row",
                     &[Session],
                 ));
                 entries.push(entry(
@@ -3514,7 +3749,11 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
                 DIRECT_ACTIONS.map(|action| entry(single(action), direct_label(action), &[action])),
             );
             entries.extend([
-                entry(single(Inspect), "Inspect repository", &[Inspect]),
+                entry(
+                    single(Inspect),
+                    "Inspect repository or worktree row",
+                    &[Inspect],
+                ),
                 entry(single(Refresh), "refresh local/config state", &[Refresh]),
                 entry(single(Menu), "all actions", &[Menu]),
                 entry(help_quit(), "help / quit", &[Help, Quit]),
@@ -3905,7 +4144,7 @@ fn identity(row: &model::InventoryRow) -> Option<&str> {
         model::RowKey::Checkout { identity, .. }
         | model::RowKey::Declaration { identity, .. }
         | model::RowKey::Pattern(identity) => Some(identity),
-        model::RowKey::Path(_) => None,
+        model::RowKey::Path(_) | model::RowKey::Worktree { .. } => None,
     }
 }
 
@@ -3925,8 +4164,12 @@ fn trailing(group: &str, separator: char, depth: usize) -> &str {
 /// still shares the name. Patterns compare only with patterns, and a path row at a declared
 /// destination counts as that declaration. A checkout reads
 /// `name (copy)`, `name (copy 2)`, … when its identity already has a cloned declaration or a
-/// checkout at an earlier path.
-fn short_names(rows: &[model::InventoryRow]) -> HashMap<model::RowKey, String> {
+/// checkout at an earlier path. A worktree row is named by its folder and widens no other name.
+fn short_names(all: &[model::InventoryRow]) -> HashMap<model::RowKey, String> {
+    let rows = all
+        .iter()
+        .filter(|row| row.worktree_of().is_none())
+        .collect::<Vec<_>>();
     let declared: HashMap<&Path, &str> = rows
         .iter()
         .filter_map(|row| match &row.key {
@@ -3954,6 +4197,7 @@ fn short_names(rows: &[model::InventoryRow]) -> HashMap<model::RowKey, String> {
                     .map_or_else(|| text.clone(), |identity| (*identity).to_owned());
                 (2, text, std::path::MAIN_SEPARATOR, counted)
             }
+            model::RowKey::Worktree { .. } => unreachable!("worktree rows are named apart"),
         })
         .collect::<Vec<_>>();
     let mut depths = groups
@@ -4014,6 +4258,11 @@ fn short_names(rows: &[model::InventoryRow]) -> HashMap<model::RowKey, String> {
             }
             (row.key.clone(), escape(name))
         })
+        .chain(
+            all.iter()
+                .filter(|row| row.worktree_of().is_some())
+                .map(|row| (row.key.clone(), escape(&row.repository))),
+        )
         .collect()
 }
 
@@ -4135,6 +4384,9 @@ fn inspection_widget(
     home: &Path,
     width: u16,
 ) -> Paragraph<'static> {
+    if let Some(primary) = row.worktree_of() {
+        return worktree_inspection(row, name, primary, rows, home, width);
+    }
     let mut lines = exact_field_lines("Repository", &name, Style::default(), width);
     if let Some(identity) = identity(row) {
         lines.extend(exact_field_lines(
@@ -4270,6 +4522,56 @@ fn inspection_widget(
     Paragraph::new(lines).wrap(Wrap { trim: false })
 }
 
+/// The inspection of a worktree row: the worktree, its repository and what was observed in it.
+fn worktree_inspection(
+    row: &model::InventoryRow,
+    name: String,
+    primary: &Path,
+    rows: &[model::InventoryRow],
+    home: &Path,
+    width: u16,
+) -> Paragraph<'static> {
+    let repository = rows
+        .iter()
+        .find(|other| {
+            other.worktree_of().is_none() && other.observed_path.as_deref() == Some(primary)
+        })
+        .and_then(identity)
+        .map_or_else(|| home_relative(primary, home), escape);
+    let mut lines = exact_field_lines("Worktree", &name, Style::default(), width);
+    lines.extend(exact_field_lines(
+        "Repository",
+        &repository,
+        Style::default(),
+        width,
+    ));
+    lines.extend(exact_field_lines(
+        "Primary path",
+        &home_relative(primary, home),
+        Style::default(),
+        width,
+    ));
+    lines.extend(exact_field_lines(
+        "Found path",
+        &home_relative(Path::new(&row.path), home),
+        Style::default(),
+        width,
+    ));
+    lines.extend(exact_field_lines(
+        "Branch",
+        &observation_text(&row.branch),
+        observation_style(&row.branch),
+        width,
+    ));
+    lines.extend(field_lines(
+        "Changes",
+        &observation_text(&row.changes),
+        observation_style(&row.changes),
+        width,
+    ));
+    Paragraph::new(lines).wrap(Wrap { trim: false })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     Root,
@@ -4348,7 +4650,7 @@ fn menu_lines(
     row: Option<&model::InventoryRow>,
     name: &str,
     session: &InventorySession,
-    visible: &[&model::InventoryRow],
+    markable: usize,
     rows: &[model::InventoryRow],
 ) -> Vec<MenuLine> {
     let heading = |label: String| MenuLine {
@@ -4394,7 +4696,7 @@ fn menu_lines(
                     }
                     _ => on_row(Entry::Worktrees, "Worktrees…", key(Action::Worktrees)),
                 },
-                match row.map(model::worktree_checkout) {
+                match row.map(model::working_tree) {
                     Some(Err(reason)) => {
                         item(Entry::Lazygit, "Open lazygit", reason.to_owned(), false)
                     }
@@ -4409,7 +4711,7 @@ fn menu_lines(
             ]
             .into_iter()
             .chain(session.session_layout.as_ref().map(|_| {
-                let refused = match (row.map(model::worktree_checkout), &session.hosted) {
+                let refused = match (row.map(model::working_tree), &session.hosted) {
                     (None, _) => Some("no row".to_owned()),
                     (Some(Err(reason)), _) => Some(reason.to_owned()),
                     (_, Some(Err(reason))) => Some(reason.clone()),
@@ -4518,6 +4820,14 @@ fn menu_lines(
                     )
                 };
             };
+            if row.worktree_of().is_some() {
+                let reason = if action.removes() {
+                    model::WORKTREE_REMOVAL
+                } else {
+                    model::WORKTREE_ROW
+                };
+                return item(entry, label, reason.to_owned(), false);
+            }
             let mut elsewhere = None;
             let mut absent = None;
             let eligibility = if action.clones() {
@@ -4688,7 +4998,7 @@ fn menu_lines(
         }
         Menu::Selection => {
             let marked = session.marks.len();
-            let has_row = row.is_some();
+            let row_markable = row.is_some_and(|row| row.worktree_of().is_none());
             vec![
                 item(
                     Entry::ToggleMark,
@@ -4698,15 +5008,16 @@ fn menu_lines(
                         "Mark this row"
                     },
                     match row {
+                        Some(row) if row.worktree_of().is_some() => UNMARKABLE.to_owned(),
                         Some(_) => key(Action::Mark),
                         None => "no row".to_owned(),
                     },
-                    has_row,
+                    row_markable,
                 ),
                 item(
                     Entry::MarkVisible,
                     "Mark visible concrete rows",
-                    format!("{} visible", visible.len()),
+                    format!("{markable} visible"),
                     true,
                 ),
                 item(
@@ -4790,7 +5101,8 @@ fn activate_menu_entry(
     let names = short_names(&report.rows);
     let row = selection.menu_target_row(&report.rows);
     let name = row.map(|row| names[&row.key].clone()).unwrap_or_default();
-    let line = menu_lines(menu, row, &name, session, visible_rows, &report.rows)
+    let markable_rows = markable(visible_rows, &selection.context).count();
+    let line = menu_lines(menu, row, &name, session, markable_rows, &report.rows)
         .into_iter()
         .filter(|line| line.entry.is_some())
         .nth(index)?;
@@ -4837,7 +5149,7 @@ fn activate_menu_entry(
             worktrees::open(session, selection, row, name);
             return None;
         }
-        (Entry::Lazygit, Some(row)) => match model::worktree_checkout(row) {
+        (Entry::Lazygit, Some(row)) => match model::working_tree(row) {
             Ok(_) if !NativeTools.command_available("lazygit") => {
                 Some("lazygit not found on PATH".to_owned())
             }
@@ -4848,8 +5160,10 @@ fn activate_menu_entry(
             Err(_) => None,
         },
         (Entry::OpenSession, Some(row)) => {
-            if let Ok(path) = model::worktree_checkout(row) {
-                session.open_session(path);
+            match (row.worktree_of(), model::working_tree(row)) {
+                (Some(primary), Ok(path)) => session.open_worktree_session(primary, path),
+                (None, Ok(path)) => session.open_session(path),
+                (_, Err(_)) => {}
             }
             None
         }
@@ -4920,7 +5234,9 @@ fn activate_menu_entry(
             format!("Unmarked {name}")
         }),
         (Entry::MarkVisible, _) => {
-            session.marks.mark_all(visible_rows.iter().copied());
+            session
+                .marks
+                .mark_all(markable(visible_rows, &selection.context));
             Some(format!(
                 "Marked visible concrete rows · {} marked",
                 session.marks.len()
@@ -5035,7 +5351,8 @@ fn run_direct(
     let name = row
         .map(|row| short_names(&report.rows)[&row.key].clone())
         .unwrap_or_default();
-    let lines = menu_lines(menu, row, &name, session, visible_rows, &report.rows)
+    let markable_rows = markable(visible_rows, &selection.context).count();
+    let lines = menu_lines(menu, row, &name, session, markable_rows, &report.rows)
         .into_iter()
         .filter(|line| line.entry.is_some())
         .collect::<Vec<_>>();
@@ -5049,6 +5366,8 @@ fn run_direct(
             direct_label(action),
             if action == Action::CreateRemote {
                 "no GitHub provider has create in remote_actions"
+            } else if row.is_some_and(|row| row.worktree_of().is_some()) {
+                model::WORKTREE_ROW
             } else {
                 "no GitHub provider for this row"
             }
@@ -5126,10 +5445,14 @@ fn unlisted_target(key: model::RowKey, hidden: bool, home: &Path) -> BatchTarget
         identity: match &key {
             model::RowKey::Declaration { identity, .. }
             | model::RowKey::Checkout { identity, .. } => Some(identity.clone()),
-            model::RowKey::Path(_) | model::RowKey::Pattern(_) => None,
+            model::RowKey::Path(_) | model::RowKey::Pattern(_) | model::RowKey::Worktree { .. } => {
+                None
+            }
         },
         name: match &key {
-            model::RowKey::Path(path) => home_relative(path, home),
+            model::RowKey::Path(path) | model::RowKey::Worktree { path, .. } => {
+                home_relative(path, home)
+            }
             model::RowKey::Declaration { identity, .. }
             | model::RowKey::Checkout { identity, .. }
             | model::RowKey::Pattern(identity) => escape(identity),
@@ -5878,8 +6201,13 @@ struct RepositoryPath {
 
 #[derive(Default)]
 struct Selection {
-    /// The user has moved the cursor; until then it stays on the top row.
+    /// The user has moved the cursor; until then it stays on the best match or the top row.
     moved: bool,
+    /// The visible row that matches the search best.
+    best: Option<usize>,
+    /// Repository rows shown only above a worktree row that matches; Mark visible concrete
+    /// rows leaves them out.
+    context: HashSet<model::RowKey>,
     key: Option<model::RowKey>,
     repository_path: Option<RepositoryPath>,
     pending_path: Option<PathBuf>,
@@ -5932,16 +6260,28 @@ struct Selection {
 
 impl Selection {
     fn reconcile(&mut self, rows: &[&model::InventoryRow], complete: bool) {
-        // Until the user moves it, the cursor stays on the top row as the list re-sorts.
+        // Until the user moves it, the cursor stays on the best match, else the top row, as the
+        // list re-sorts.
         if !self.moved {
-            self.table.select((!rows.is_empty()).then_some(0));
-            self.remember(rows.first().copied());
+            let index = self.best.filter(|best| *best < rows.len()).unwrap_or(0);
+            self.table.select((!rows.is_empty()).then_some(index));
+            self.remember(rows.get(index).copied());
             return;
         }
         let matched = self
             .key
             .as_ref()
             .and_then(|key| rows.iter().position(|row| &row.key == key))
+            // A hidden worktree row hands the cursor to its repository.
+            .or_else(|| {
+                let primary = match self.key.as_ref()? {
+                    model::RowKey::Worktree { primary, .. } => primary,
+                    _ => return None,
+                };
+                rows.iter().position(|row| {
+                    row.worktree_of().is_none() && row.observed_path.as_ref() == Some(primary)
+                })
+            })
             .or_else(|| {
                 self.repository_path.as_ref().and_then(|selected| {
                     rows.iter().position(|row| {
@@ -6131,7 +6471,7 @@ fn repository_path(row: &model::InventoryRow) -> Option<RepositoryPath> {
             identity: identity.clone(),
             path: path.clone(),
         }),
-        model::RowKey::Path(_) | model::RowKey::Pattern(_) => None,
+        model::RowKey::Path(_) | model::RowKey::Pattern(_) | model::RowKey::Worktree { .. } => None,
     }
 }
 
@@ -6142,27 +6482,82 @@ fn matching_rows<'a>(
     root: &Path,
     home: &Path,
     hosted: Option<&HashSet<PathBuf>>,
-) -> Vec<&'a model::InventoryRow> {
-    let rows = report
-        .rows
-        .iter()
-        .filter(|row| filter.matches(row, root, hosted));
+) -> Visible<'a> {
+    let trees = trees(report.rows.iter())
+        .into_iter()
+        .map(|(repository, worktrees)| {
+            let kept = worktrees
+                .into_iter()
+                .filter(|worktree| filter.matches_worktree(worktree, repository, root, hosted))
+                .collect::<Vec<_>>();
+            (repository, filter.matches(repository, root, hosted), kept)
+        })
+        .collect::<Vec<_>>();
     if query.is_empty() {
-        return rows.collect();
+        let mut visible = Visible::default();
+        for (repository, matched, worktrees) in trees {
+            if !matched && worktrees.is_empty() {
+                continue;
+            }
+            if !matched {
+                // The cursor starts on the first row that matched: the first worktree when
+                // the top repository is shown only above it.
+                if visible.rows.is_empty() {
+                    visible.best = Some(1);
+                }
+                visible.context.insert(repository.key.clone());
+            }
+            visible.rows.push(repository);
+            visible.rows.extend(worktrees);
+        }
+        return visible;
     }
-    ranked_rows(rows, query, &short_names(&report.rows), root, home)
+    ranked_trees(trees, query, &short_names(&report.rows), root, home)
 }
 
-/// Keeps the rows that match `query` in fzf syntax, best score first; equal scores keep the
-/// given order. A query with a `/` scores the local path as the grid shows it, any other the
-/// repository name and the owner.
-fn ranked_rows<'a>(
-    rows: impl Iterator<Item = &'a model::InventoryRow>,
+/// The rows search and filter leave, in grid order.
+#[derive(Default)]
+struct Visible<'a> {
+    rows: Vec<&'a model::InventoryRow>,
+    /// The row that matches the search best.
+    best: Option<usize>,
+    /// Repository rows shown only above a worktree row that matches.
+    context: HashSet<model::RowKey>,
+}
+
+/// Each repository row with the worktree rows that follow it.
+type Tree<'a> = (&'a model::InventoryRow, Vec<&'a model::InventoryRow>);
+
+/// Groups `rows` into repositories with the worktree rows that follow each.
+fn trees<'a>(rows: impl Iterator<Item = &'a model::InventoryRow>) -> Vec<Tree<'a>> {
+    let mut trees: Vec<Tree<'a>> = Vec::new();
+    for row in rows {
+        match trees.last_mut() {
+            Some((repository, worktrees))
+                if row.worktree_of().is_some()
+                    && row.worktree_of() == repository.observed_path.as_deref() =>
+            {
+                worktrees.push(row)
+            }
+            _ => trees.push((row, Vec::new())),
+        }
+    }
+    trees
+}
+
+/// Keeps the repositories that match `query` in fzf syntax, best score first; equal scores keep
+/// the given order. A query with a `/` scores the local path as the grid shows it, any other the
+/// repository name and the owner, or a worktree's name and branch. A worktree shows when it or
+/// its repository matches, and a shown worktree keeps its repository above it, whether or not
+/// the repository passed the filter (`matched`). Worktrees keep their order below it. The best
+/// match is the best-scoring row of the first repository: itself or one of its worktrees.
+fn ranked_trees<'a>(
+    trees: Vec<(&'a model::InventoryRow, bool, Vec<&'a model::InventoryRow>)>,
     query: &str,
     names: &HashMap<model::RowKey, String>,
     root: &Path,
     home: &Path,
-) -> Vec<&'a model::InventoryRow> {
+) -> Visible<'a> {
     let paths = query.contains('/');
     let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
     let mut matcher = Matcher::new(if paths {
@@ -6171,22 +6566,65 @@ fn ranked_rows<'a>(
         Config::DEFAULT
     });
     let mut buffer = Vec::new();
-    let mut scored = rows
-        .filter_map(|row| {
-            let haystack = if paths {
-                home_relative(Path::new(&row.path), home)
-            } else {
-                let name = &names[&row.key];
-                owner(row, root)
-                    .map_or_else(|| name.clone(), |owner| format!("{name} {}", escape(owner)))
-            };
-            pattern
-                .score(Utf32Str::new(&haystack, &mut buffer), &mut matcher)
-                .map(|score| (row, score))
+    let mut score = |row: &model::InventoryRow| {
+        let name = &names[&row.key];
+        let haystack = if paths {
+            home_relative(Path::new(&row.path), home)
+        } else if row.worktree_of().is_some() {
+            match &row.branch {
+                model::ObservationField::Known(branch) | model::ObservationField::Stale(branch) => {
+                    format!("{name} {}", escape(branch))
+                }
+                _ => name.clone(),
+            }
+        } else {
+            owner(row, root)
+                .map_or_else(|| name.clone(), |owner| format!("{name} {}", escape(owner)))
+        };
+        pattern.score(Utf32Str::new(&haystack, &mut buffer), &mut matcher)
+    };
+    let mut scored = trees
+        .into_iter()
+        .filter_map(|(repository, matched, worktrees)| {
+            let own = score(repository);
+            let found = own.filter(|_| matched);
+            // The best-scoring row of this tree, 0 for the repository, and its score.
+            let mut best = found.map(|score| (score, 0));
+            let mut kept = Vec::new();
+            for worktree in worktrees {
+                let matches = score(worktree);
+                if matches.is_none() && own.is_none() {
+                    continue;
+                }
+                kept.push(worktree);
+                if let Some(matches) = matches
+                    && best.is_none_or(|(score, _)| matches > score)
+                {
+                    best = Some((matches, kept.len()));
+                }
+            }
+            let shown = found.is_some() || !kept.is_empty();
+            shown.then(|| {
+                // Worktrees kept for their repository's name rank by it; the cursor goes to
+                // the first of them, since the repository itself did not pass the filter.
+                let (rank, row) = best.unwrap_or((own.unwrap_or(0), usize::from(found.is_none())));
+                (rank, row, found.is_none(), repository, kept)
+            })
         })
         .collect::<Vec<_>>();
-    scored.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
-    scored.into_iter().map(|(row, _)| row).collect()
+    scored.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
+    let mut visible = Visible {
+        best: scored.first().map(|(_, row, ..)| *row),
+        ..Visible::default()
+    };
+    for (_, _, context, repository, worktrees) in scored {
+        if context {
+            visible.context.insert(repository.key.clone());
+        }
+        visible.rows.push(repository);
+        visible.rows.extend(worktrees);
+    }
+    visible
 }
 
 const HEADINGS: [&str; 6] = [
@@ -6260,13 +6698,27 @@ fn hides_local(width: u16) -> bool {
     !columns_for(width).contains(&Column::Local)
 }
 
-/// One row's cells in the order of the full grid, with their tints.
+/// One row's cells in the order of the full grid, with their tints. A worktree row leaves
+/// owner and registration empty: they belong to its repository.
 fn table_cells(
     row: &model::InventoryRow,
     name: String,
     home: &Path,
     root: &Path,
 ) -> [(String, Style); 6] {
+    if row.worktree_of().is_some() {
+        return [
+            (name, Style::default()),
+            (String::new(), Style::default()),
+            local_cell(row, home),
+            branch_cell(row),
+            (
+                observation_text(&row.changes),
+                observation_style(&row.changes),
+            ),
+            (String::new(), Style::default()),
+        ];
+    }
     [
         (name, Style::default()),
         owner_cell(row, root),
@@ -6362,9 +6814,14 @@ fn repository_table(
         .position(|column| *column == Column::Local)
         .unwrap_or(0);
     let session_slot = if hosted.is_some() { SESSION_SLOT } else { 0 };
-    let slot = |column: usize| {
+    let slot = |index: usize, column: usize| {
+        let tree = if rows[index].worktree_of().is_some() {
+            TREE_SLOT
+        } else {
+            0
+        };
         if columns[column] == Column::Repository {
-            MARK_SLOT + session_slot
+            MARK_SLOT + session_slot + tree
         } else {
             0
         }
@@ -6386,7 +6843,8 @@ fn repository_table(
     for column in 0..widths.len() {
         let need = cells
             .iter()
-            .map(|row| Line::raw(row[column].0.clone()).width() + slot(column) + 2)
+            .enumerate()
+            .map(|(index, row)| Line::raw(row[column].0.clone()).width() + slot(index, column) + 2)
             .max()
             .unwrap_or(0) as u16;
         let grow = need.saturating_sub(widths[column]).min(spare);
@@ -6416,7 +6874,8 @@ fn repository_table(
                     .enumerate()
                     .map(|(column, (value, style))| {
                         // The local cell keeps its tail: it tells duplicate checkouts apart.
-                        let room = usize::from(widths[column]).saturating_sub(2 + slot(column));
+                        let room =
+                            usize::from(widths[column]).saturating_sub(2 + slot(index, column));
                         let text = match columns[column] {
                             Column::Repository => abbreviate_name(&value, room),
                             Column::Local => abbreviate(&value, room, true),
@@ -6429,28 +6888,42 @@ fn repository_table(
                             style
                         };
                         let repository = columns[column] == Column::Repository;
+                        let worktree = rows[index].worktree_of();
                         let mark = match repository {
+                            true if worktree.is_some() => "    ",
                             true if marks.contains(&rows[index].key) => "[x] ",
                             true => "[ ] ",
                             false => "",
                         };
-                        if let (true, Some(hosted)) = (repository, hosted) {
+                        if !repository {
+                            return Cell::from(Span::styled(format!(" {mark}{text}"), style));
+                        }
+                        let mut spans = vec![Span::styled(format!(" {mark}"), style)];
+                        if let Some(hosted) = hosted {
                             let open = rows[index]
                                 .observed_path
                                 .as_ref()
                                 .is_some_and(|path| hosted.contains(path));
-                            let dot = match (open, selected == Some(index)) {
+                            spans.push(match (open, selected == Some(index)) {
                                 (false, _) => Span::raw("  "),
                                 (true, true) => Span::styled("● ", style),
                                 (true, false) => Span::styled("● ", focus()),
-                            };
-                            return Cell::from(Line::from(vec![
-                                Span::styled(format!(" {mark}"), style),
-                                dot,
-                                Span::styled(text, style),
-                            ]));
+                            });
                         }
-                        Cell::from(Span::styled(format!(" {mark}{text}"), style))
+                        if worktree.is_some() {
+                            // The last worktree of its repository closes the tree.
+                            let last = rows
+                                .get(index + 1)
+                                .is_none_or(|next| next.worktree_of() != worktree);
+                            let glyph = if last { "└ " } else { "├ " };
+                            spans.push(if selected == Some(index) {
+                                Span::raw(glyph)
+                            } else {
+                                Span::styled(glyph, dim())
+                            });
+                        }
+                        spans.push(Span::styled(text, style));
+                        Cell::from(Line::from(spans))
                     })
                     .collect::<Vec<_>>(),
             )
@@ -6585,6 +7058,7 @@ mod tests {
             generation: 1,
             config_revision: LocalInventoryFilesystem.config_revision(&config_path),
             root: root.clone(),
+            worktrees: false,
         };
         let (sender, receiver) = mpsc::channel();
         sender
@@ -6595,6 +7069,7 @@ mod tests {
                     origin: OriginFact::Absent,
                     branch: ObservationField::Known("main".to_owned()),
                     changes: ObservationField::Clean,
+                    worktrees: Vec::new(),
                 },
                 context,
                 target,
@@ -6642,6 +7117,11 @@ mod tests {
             lazygit: None,
             farewell: None,
             listing: 0,
+            show_worktrees: false,
+            discovery: None,
+            worktrees_ready: false,
+            announce_worktrees: false,
+            worktree_problems: Vec::new(),
         };
 
         session.receive_events();
@@ -6669,6 +7149,7 @@ mod tests {
             warnings: Vec::new(),
             archived: None,
             remote_status: None,
+            worktrees: Vec::new(),
         };
         let alpha = row("github.com/org/alpha/*");
         let beta = row("github.com/org/beta/*");
@@ -6703,6 +7184,7 @@ mod tests {
             warnings: Vec::new(),
             archived: None,
             remote_status: None,
+            worktrees: Vec::new(),
         };
         let alpha = row("alpha");
         let beta = row("beta");
@@ -6746,6 +7228,7 @@ mod tests {
             warnings: Vec::new(),
             archived: None,
             remote_status: None,
+            worktrees: Vec::new(),
         }
     }
 
@@ -6792,13 +7275,14 @@ mod tests {
                 (row.key.clone(), name)
             })
             .collect();
-        super::ranked_rows(
-            rows.iter(),
+        super::ranked_trees(
+            rows.iter().map(|row| (row, true, Vec::new())).collect(),
             query,
             &names,
             Path::new("/home/repos"),
             Path::new("/home"),
         )
+        .rows
         .into_iter()
         .map(|row| row.path.trim_start_matches("/home/repos/").to_owned())
         .collect()

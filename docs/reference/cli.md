@@ -23,7 +23,7 @@ Lager selects the configuration path in this order:
 | `remove` | `remove [REPOSITORY]... [--unregister\|--keep-registered] [--yes] [--force]` | Permanently deletes validated local checkouts. `--force` accepts local-state warnings only. |
 | `ensure` | `ensure [--include-archived]` | Creates missing effective declarations sequentially. It never pulls or resets an existing checkout. |
 | `hook` | `hook [REPOSITORY]...` | Runs hooks for explicit declarations. Without repositories, it selects explicit declarations. |
-| `status`, `list`, `ls` | `status [--remote] [--include-archived] [--registered] [--json]` | Prints the rows `tui` shows, once its scan has finished: a table, or one JSON document with `--json`. `--remote` expands wildcards through providers; `tui` with remote discovery on shows those rows and adds the providers' unregistered and excluded repositories as candidates. `--registered` keeps declared repositories and wildcard patterns. |
+| `status`, `list`, `ls` | `status [--remote] [--include-archived] [--registered] [--worktrees] [--json]` | Prints the rows `tui` shows, once its scan has finished: a table, or one JSON document with `--json`. `--remote` expands wildcards through providers; `tui` with remote discovery on shows those rows and adds the providers' unregistered and excluded repositories as candidates. `--registered` keeps declared repositories and wildcard patterns. The rows are repositories only and no linked worktree is observed; `--worktrees` observes each checkout's linked worktrees and lists each below its repository (`├ NAME` or `└ NAME`, with path, branch and status), and a failed worktree observation is then a problem that exits `1`. |
 | `tui` | `tui [--remote] [--include-archived]` | Opens the inventory with its repository actions; requires TTY stdin and stdout. `--remote` starts with remote discovery on. |
 | `worktree list` | `worktree list [REPOSITORY] [--json]` | Lists the primary checkout and every linked worktree of one repository. |
 | `worktree branches` | `worktree branches [REPOSITORY] [--remote] [--json]` | Lists the local branches of one repository, or with `--remote` its remote-tracking branches, newest commit first. |
@@ -114,7 +114,7 @@ The proof covers what the remote-tracking refs held at the last fetch; Lager doe
 
 ## Inventory
 
-The screen reads top to bottom: a header bar with the mode, the visible row count and, once one has occurred, the problem count; the source line; the search row; the unbordered table with a mark column; the status line, which shows the current state only; and the hint footer. The grid has the columns repository, owner, local, branch, status and registration. The owner is the first folder of the row's path below the root, so `~/repos/imfusion/cp/repo` shows `imfusion`; a path outside the root, or a repository directly in the root, shows `—`. Rows are ordered by owner, then by the repository name shown, both ignoring case, with rows that have no owner last; the order holds through refreshes and search narrows the ordered list. `status --json` keeps its row-key order. The grid shows the widest of three column sets that fits the terminal: all six columns from 113 columns, without registration from 99 columns, and below that repository, branch and status. A hidden column is not drawn, and Inspect still shows its value. The table shows short repository names and `~`-relative paths; Inspect shows the full values, the origin among them. A row is selected whole, without shifting its text, and there is no permanent detail pane or cell focus. Query, cursor, marks and cached provider answers last for one run.
+The screen reads top to bottom: a header bar with the mode, the visible row count with the visible worktree rows counted apart (`10 rows · 4 worktrees`) and, once one has occurred, the problem count; the source line; the search row; the unbordered table with a mark column; the status line, which shows the current state only; and the hint footer. The grid has the columns repository, owner, local, branch, status and registration. The owner is the first folder of the row's path below the root, so `~/repos/imfusion/cp/repo` shows `imfusion`; a path outside the root, or a repository directly in the root, shows `—`. Rows are ordered by owner, then by the repository name shown, both ignoring case, with rows that have no owner last; the order holds through refreshes and search narrows the ordered list. `status --json` keeps its row-key order. The grid shows the widest of three column sets that fits the terminal: all six columns from 113 columns, without registration from 99 columns, and below that repository, branch and status. A hidden column is not drawn, and Inspect still shows its value. The table shows short repository names and `~`-relative paths; Inspect shows the full values, the origin among them. A row is selected whole, without shifting its text, and there is no permanent detail pane or cell focus. Query, cursor, marks and cached provider answers last for one run.
 
 `tui` starts from declarations and local
 Git roots beneath the configured root. It makes no provider request until remote
@@ -125,6 +125,29 @@ Discovery recurses through directories, prunes found Git roots, and excludes
 directory symlinks, linked worktrees, submodules and bare repositories. Unreadable
 paths produce partial-scan diagnostics. Pending, failed and stale observations
 remain distinct from clean status.
+
+Each primary checkout's linked worktrees come from its Git directory, wherever
+they sit. The repository scan leaves them out; once it has finished, a worktree
+discovery observes them in the background, and again after every refresh. Worktree
+rows are hidden at start. `W` (the action `show_worktrees`) shows or hides them and
+says so in the status line, `Worktrees shown` or `Worktrees hidden`; pressed while
+the discovery still runs, the status line reads `Worktrees loading…` until the rows
+appear. The footer offers `W worktree rows` once a repository is known to have
+worktrees. A worktree observation that fails is a problem only while the rows are
+shown; hidden, it neither counts in the header nor sets the exit status. Hiding the
+rows moves the cursor from a worktree row to its repository. A shown worktree row sits directly below the repository's row: an
+indented `├` or `└` and the worktree's directory name, then its path, branch and
+status, observed as a checkout's are. Owner, registration and the mark slot stay
+empty; they belong to the repository. A worktree whose directory is gone has no
+row, and the Worktrees popup still lists it as `prunable`. With sessions a
+worktree row shows its own `●`. On a worktree row `s` opens the worktree's
+session, Enter inspects the worktree, `g` starts lazygit in it, and Copy value…
+copies its path or branch. Every other row action answers with one status line,
+`ACTION unavailable: REASON`: `w` with `Worktrees unavailable: a worktree row has
+no worktrees of its own`, Space with `Mark unavailable: a worktree row cannot be
+marked`, `r` with `Remove only unavailable: a worktree is removed in the
+Worktrees popup`, and the repository and GitHub actions with `a worktree belongs
+to the repository above`. Mark visible concrete rows leaves worktree rows out.
 
 The source line under the header says how far the local sources are:
 `Local + declarations · remote off` once the scan has read everything and every
@@ -151,9 +174,11 @@ cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
 mark the row, `a` to add a repository by reference, `r` to remove the checkout and keep its registration, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `s` for its session, Enter to inspect the selected repository, `m` for the action menu,
-and `?` for effective bindings. Search ranks the rows by repository name and owner, best
+and `?` for effective bindings. Search ranks the rows by repository name and owner, and
+worktree rows by worktree name and branch, best
 match first, in fzf syntax (space, `'`, `^`, `$`, `!`, smart case); a query with a `/`
-matches the local path as the grid shows it. Typing moves the cursor to the best match. Enter/Esc
+matches the local path as the grid shows it. A matching worktree keeps its repository row
+above it, and a matching repository keeps its worktrees below it. Typing moves the cursor to the best match, a worktree row when that matches best. Enter/Esc
 retain the search and normal-mode Backspace clears it. Ordinary search letters
 remain text; F1 opens search help. Help describes the mode it was opened from.
 Every text field of the inventory (search, the Add reference, the worktree name
@@ -167,7 +192,7 @@ before it, and Ctrl+u everything before it. A key that `[inventory.keys.search]`
 `[inventory.keys.input]` binds to an action acts as that action instead of editing.
 Marks survive search, filter and refresh while their exact target remains; the search
 row shows the marked and hidden-marked counts, and the status line reports marks
-removed with a vanished entry. Wildcard pattern rows cannot be marked.
+removed with a vanished entry. Wildcard pattern rows and worktree rows cannot be marked.
 The menu groups actions for this row (Repository actions…, Inspect, Copy value…,
 Open origin, Worktrees…, Open lazygit, and Open session with a `[session]` section), the
 selection (mark this row, mark visible concrete rows, clear all marks) and the
@@ -178,9 +203,16 @@ and Quit).
 owner of the inventory in the grid's order, and `—` for rows without one;
 Registration offers `explicit`, `wildcard`, `unregistered` and `excluded`,
 each only while a row has it. With a `[session]` section and once the session
-list has answered, Session offers `open` (the row's primary checkout has a
-live session, the `●` of the grid) and `none`. Each value shows the number of
-rows that have it in the whole inventory, before search. Values within a group
+list has answered, Session offers `open` (the row's own checkout has a
+live session, the `●` of the grid: a repository row's primary checkout, a
+worktree row's worktree) and `none`. Each value shows the number of
+rows that have it in the whole inventory, before search; worktree rows count
+under Changes and Session only. A worktree row matches Changes and Session by
+its own values and Owner and Registration by its repository's, and a worktree
+row that stays keeps its repository row above it. A repository row shown only
+above a matching worktree, under a filter or a search, counts in the header like
+every row on screen, takes no mark from Mark visible concrete rows, and leaves the
+cursor to the first worktree below it. Values within a group
 combine with "or", groups combine with "and", and a group with no value ticked
 does not filter. A row without a changes observation (missing, remote only,
 unknown, error) matches neither `dirty` nor `clean`, so a ticked Changes value
@@ -208,7 +240,8 @@ GitHub…, change nothing on GitHub until their choice is made; Esc closes them
 with `<Action> cancelled · nothing changed`. After a rename, GitHub redirects
 the old URL to the new name.
 `w` or Worktrees… opens the worktrees of the current row's checkout; marks are
-not used. The popup lists the primary checkout and every linked worktree Git
+not used. On a worktree row it is refused, since the row has no worktrees of its
+own. The popup lists the primary checkout and every linked worktree Git
 knows, wherever it sits, with its path, branch and state: `primary`, `locked`
 and `prunable` with Git's reason, and `clean` or the counts of modified and
 untracked files. `a` opens Add worktree with three tabs, New, Local and Remote;
@@ -450,9 +483,9 @@ Non-TTY use exits `2`; fatal startup/configuration errors exit `1`.
 
 #### Sessions in the inventory
 
-With a [`[session]` section](config.md#session) the inventory opens the session of a repository. A `●` after the mark column shows that the row's primary checkout has a live session. Lager asks Rex for its sessions in the background when the inventory starts, on every refresh and after an open that failed. Marks and the `s session` hint appear once Rex has answered.
+With a [`[session]` section](config.md#session) the inventory opens the session of a repository or a linked worktree. A `●` after the mark column shows that the row's own checkout has a live session: on a repository row its primary checkout, on a worktree row the worktree. Lager asks Rex for its sessions in the background when the inventory starts, on every refresh and after an open that failed. Marks and the `s session` hint appear once Rex has answered.
 
-`s` or Open session in the menu opens the session of the selected row, with the status `Opening session LABEL…`. The table keeps answering keys while Rex works. When the session is open, the inventory closes with the exit status of a normal quit and prints one line after the terminal is restored:
+`s` or Open session in the menu opens the session of the selected row, with the status `Opening session LABEL…`. On a worktree row it is the worktree's session, as `s` in the Worktrees popup opens it. The table keeps answering keys while Rex works. When the session is open, the inventory closes with the exit status of a normal quit and prints one line after the terminal is restored:
 
 | Outcome | Line |
 | --- | --- |

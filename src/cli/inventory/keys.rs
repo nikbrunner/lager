@@ -59,6 +59,7 @@ pub(super) enum Action {
     ClearFilter,
     OpenSessions,
     Dirty,
+    ShowWorktrees,
     PreviousTab,
     NextTab,
     Fetch,
@@ -107,6 +108,7 @@ impl Action {
             Self::ClearFilter => "clear_filter",
             Self::OpenSessions => "open_sessions",
             Self::Dirty => "dirty",
+            Self::ShowWorktrees => "show_worktrees",
             Self::PreviousTab => "previous_tab",
             Self::NextTab => "next_tab",
             Self::Fetch => "fetch",
@@ -150,6 +152,7 @@ impl Action {
                     | Self::Filter
                     | Self::OpenSessions
                     | Self::Dirty
+                    | Self::ShowWorktrees
             ),
             Mode::Filter => matches!(
                 self,
@@ -231,8 +234,9 @@ impl Action {
 }
 
 /// Defaults that yield to an explicit key of the same mode, as (mode, action, key).
-const LATE_DEFAULTS: [(Mode, Action, &str); 19] = [
+const LATE_DEFAULTS: [(Mode, Action, &str); 20] = [
     (Mode::Normal, Action::Worktrees, "w"),
+    (Mode::Normal, Action::ShowWorktrees, "W"),
     (Mode::Normal, Action::Session, "s"),
     (Mode::Normal, Action::Lazygit, "g"),
     (Mode::Normal, Action::Filter, "f"),
@@ -323,6 +327,7 @@ impl Bindings {
                     (Filter, vec!["f"]),
                     (OpenSessions, vec!["Ctrl+o"]),
                     (Dirty, vec!["Ctrl+d"]),
+                    (ShowWorktrees, vec!["W"]),
                 ]);
             } else {
                 defaults.extend([

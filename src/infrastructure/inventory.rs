@@ -13,8 +13,8 @@ use std::sync::{
 };
 
 use crate::application::inventory::{
-    CheckoutState, InventoryFilesystem, LocalCheckout, LocalScan, ObservationField, OriginFact,
-    ROOT_MISSING, ScanDiagnostic,
+    CheckoutState, InventoryFilesystem, LinkedWorktree, LocalCheckout, LocalScan, ObservationField,
+    OriginFact, ROOT_MISSING, ScanDiagnostic,
 };
 use crate::domain::repository::normalize_remote;
 
@@ -111,6 +111,8 @@ pub struct ScanContext {
     pub generation: u64,
     pub config_revision: String,
     pub root: PathBuf,
+    /// Each checkout's linked worktrees are observed with it.
+    pub worktrees: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,11 +235,12 @@ const MAX_CONCURRENT_PROBES: usize = 4;
 
 /// Runs traversal and Git observations away from the terminal owner. Discovered paths are sent
 /// to bounded probe workers as traversal finds them, so slow later paths cannot delay early rows.
-pub fn start_local_scan(root: PathBuf) -> ScanHandle {
+pub fn start_local_scan(root: PathBuf, worktrees: bool) -> ScanHandle {
     start_local_scan_with_context(ScanContext {
         generation: 1,
         config_revision: root.to_string_lossy().into_owned(),
         root,
+        worktrees,
     })
 }
 
@@ -269,12 +272,14 @@ pub fn start_local_scan_with_context(context: ScanContext) -> ScanHandle {
                     if cancel.load(Ordering::Relaxed) {
                         break;
                     }
-                    let Some(checkout) = inspect_checkout(&path.path, &cancel, |message| {
-                        let _ = sender.send(ScanEvent::Failure {
-                            path: path.path.clone(),
-                            message,
+                    let observed =
+                        inspect_checkout(&path.path, context.worktrees, &cancel, |message| {
+                            let _ = sender.send(ScanEvent::Failure {
+                                path: path.path.clone(),
+                                message,
+                            });
                         });
-                    }) else {
+                    let Some(checkout) = observed else {
                         continue;
                     };
                     let content_current = path.contents_match_current();
@@ -333,9 +338,11 @@ pub fn start_local_scan_with_context(context: ScanContext) -> ScanHandle {
     }
 }
 
-pub fn scan_local_repositories(root: &Path) -> LocalScan {
+/// Scans `root` to completion; with `worktrees`, each checkout's linked worktrees are observed
+/// with it.
+pub fn scan_local_repositories(root: &Path, worktrees: bool) -> LocalScan {
     let mut scan = LocalScan::default();
-    let handle = start_local_scan(root.to_path_buf());
+    let handle = start_local_scan(root.to_path_buf(), worktrees);
     while let Ok(event) = handle.receiver.recv() {
         match event {
             ScanEvent::Failure { path, message } => scan.failures.push(ScanDiagnostic {
@@ -461,13 +468,93 @@ fn discover_checkout_paths(
     }
 }
 
-/// Observes one checkout on the caller's thread, as a scan does for each path it finds.
-pub fn probe_checkout(path: &Path) -> Option<LocalCheckout> {
-    inspect_checkout(path, &AtomicBool::new(false), |_| {})
+/// Observes one checkout on the caller's thread, as a scan does for each path it finds; with
+/// `worktrees`, its linked worktrees too.
+pub fn probe_checkout(path: &Path, worktrees: bool) -> Option<LocalCheckout> {
+    inspect_checkout(path, worktrees, &AtomicBool::new(false), |_| {})
+}
+
+/// Observes the linked worktree at `path` on the caller's thread, as a discovery does.
+pub fn probe_worktree(path: &Path) -> Option<LinkedWorktree> {
+    let cancel = AtomicBool::new(false);
+    Some(LinkedWorktree {
+        branch: observe_branch(path, &cancel, "branch", &mut |_| {})?,
+        changes: observe_changes(path, &cancel, "status", &mut |_| {})?,
+        path: path.to_path_buf(),
+    })
+}
+
+/// What a worktree discovery reports, each with the generation it was started for.
+pub enum WorktreeEvent {
+    /// The linked worktrees of the primary checkout at `primary`, observed.
+    Found {
+        generation: u64,
+        primary: PathBuf,
+        worktrees: Vec<LinkedWorktree>,
+    },
+    Failure {
+        generation: u64,
+        path: PathBuf,
+        message: String,
+    },
+    Complete {
+        generation: u64,
+    },
+}
+
+/// A running worktree discovery; dropping it cancels the Git observations still running.
+pub struct WorktreeDiscovery {
+    pub receiver: mpsc::Receiver<WorktreeEvent>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for WorktreeDiscovery {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Observes the linked worktrees of each primary checkout in `primaries` away from the
+/// terminal owner, after a scan that left them out.
+pub fn start_worktree_discovery(primaries: Vec<PathBuf>, generation: u64) -> WorktreeDiscovery {
+    let (sender, receiver) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = Arc::clone(&cancel);
+    std::thread::spawn(move || {
+        for primary in primaries {
+            let mut failures = Vec::new();
+            let observed = observe_worktrees(&primary, &worker_cancel, &mut |message| {
+                failures.push(message)
+            });
+            let Some(worktrees) = observed else {
+                return;
+            };
+            for message in failures {
+                let _ = sender.send(WorktreeEvent::Failure {
+                    generation,
+                    path: primary.clone(),
+                    message,
+                });
+            }
+            if sender
+                .send(WorktreeEvent::Found {
+                    generation,
+                    primary,
+                    worktrees,
+                })
+                .is_err()
+            {
+                return;
+            }
+        }
+        let _ = sender.send(WorktreeEvent::Complete { generation });
+    });
+    WorktreeDiscovery { receiver, cancel }
 }
 
 fn inspect_checkout(
     path: &Path,
+    worktrees: bool,
     cancel: &AtomicBool,
     mut failed: impl FnMut(String),
 ) -> Option<LocalCheckout> {
@@ -501,32 +588,132 @@ fn inspect_checkout(
         OriginFact::Supported { identity, .. } => Some(identity.clone()),
         _ => None,
     };
+    let branch = observe_branch(path, cancel, "branch", &mut failed)?;
+    let changes = observe_changes(path, cancel, "status", &mut failed)?;
+    let worktrees = if worktrees {
+        observe_worktrees(path, cancel, &mut failed)?
+    } else {
+        Vec::new()
+    };
     Some(LocalCheckout {
         path: path.to_path_buf(),
         identity,
         origin,
-        branch: match branch_output(path, cancel) {
-            Ok(branch) => ObservationField::Known(branch.trim().to_owned()),
-            Err(ProbeError::Cancelled) => return None,
-            Err(error) => {
-                failed(format!("branch: {error}"));
-                ObservationField::Error(error.to_string())
-            }
-        },
-        changes: match git_output(
-            path,
-            ["status", "--porcelain=v1", "--untracked-files=all"],
-            cancel,
-        ) {
-            Ok(status) if status.trim().is_empty() => ObservationField::Clean,
-            Ok(status) => ObservationField::Dirty(format!("{} modified", status.lines().count())),
-            Err(ProbeError::Cancelled) => return None,
-            Err(error) => {
-                failed(format!("status: {error}"));
-                ObservationField::Error(error.to_string())
-            }
-        },
+        branch,
+        changes,
+        worktrees,
     })
+}
+
+/// The linked worktrees of the primary checkout at `path`, each observed as a checkout is;
+/// `None` once cancelled. A failure is reported naming the worktree.
+fn observe_worktrees(
+    path: &Path,
+    cancel: &AtomicBool,
+    failed: &mut impl FnMut(String),
+) -> Option<Vec<LinkedWorktree>> {
+    let mut worktrees = Vec::new();
+    for worktree in linked_worktrees(path) {
+        let name = worktree
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        worktrees.push(LinkedWorktree {
+            branch: observe_branch(
+                &worktree,
+                cancel,
+                &format!("branch of worktree {name}"),
+                failed,
+            )?,
+            changes: observe_changes(
+                &worktree,
+                cancel,
+                &format!("status of worktree {name}"),
+                failed,
+            )?,
+            path: worktree,
+        });
+    }
+    Some(worktrees)
+}
+
+/// The branch of the working tree at `path`; `None` once cancelled. A failure is reported as
+/// `field` and kept as an error.
+fn observe_branch(
+    path: &Path,
+    cancel: &AtomicBool,
+    field: &str,
+    failed: &mut impl FnMut(String),
+) -> Option<ObservationField> {
+    match branch_output(path, cancel) {
+        Ok(branch) => Some(ObservationField::Known(branch.trim().to_owned())),
+        Err(ProbeError::Cancelled) => None,
+        Err(error) => {
+            failed(format!("{field}: {error}"));
+            Some(ObservationField::Error(error.to_string()))
+        }
+    }
+}
+
+/// The changes of the working tree at `path`, as [`observe_branch`] observes its branch.
+fn observe_changes(
+    path: &Path,
+    cancel: &AtomicBool,
+    field: &str,
+    failed: &mut impl FnMut(String),
+) -> Option<ObservationField> {
+    match git_output(
+        path,
+        ["status", "--porcelain=v1", "--untracked-files=all"],
+        cancel,
+    ) {
+        Ok(status) if status.trim().is_empty() => Some(ObservationField::Clean),
+        Ok(status) => Some(ObservationField::Dirty(format!(
+            "{} modified",
+            status.lines().count()
+        ))),
+        Err(ProbeError::Cancelled) => None,
+        Err(error) => {
+            failed(format!("{field}: {error}"));
+            Some(ObservationField::Error(error.to_string()))
+        }
+    }
+}
+
+/// The working trees of the linked worktrees Git keeps for the primary checkout at `path`,
+/// sorted by path. Each `<path>/.git/worktrees/<id>/gitdir` names the `.git` file of one, as an
+/// absolute path or one relative to its own directory. A worktree whose `.git` file is gone
+/// is left out, and a primary without linked worktrees costs one directory read. Git records
+/// real paths, so a worktree below the real folder holding the primary is named below that
+/// folder as the scan found it.
+fn linked_worktrees(path: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(path.join(".git").join("worktrees")) else {
+        return Vec::new();
+    };
+    let mut worktrees = entries
+        .flatten()
+        .filter_map(|entry| {
+            let named = std::fs::read_to_string(entry.path().join("gitdir")).ok()?;
+            let marker = crate::application::worktrees::absolute(
+                &entry.path(),
+                Path::new(named.trim_end_matches(['\n', '\r'])),
+            );
+            marker
+                .is_file()
+                .then(|| marker.parent().map(Path::to_path_buf))?
+        })
+        .collect::<Vec<_>>();
+    if let Some(folder) = path.parent().filter(|_| !worktrees.is_empty())
+        && let Ok(real) = std::fs::canonicalize(folder)
+    {
+        for worktree in &mut worktrees {
+            if let Ok(rest) = worktree.strip_prefix(&real) {
+                *worktree = folder.join(rest);
+            }
+        }
+    }
+    worktrees.sort();
+    worktrees
 }
 
 fn branch_output(path: &Path, cancel: &AtomicBool) -> Result<String, ProbeError> {

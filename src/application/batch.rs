@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::application::inventory::{
     CheckoutState, InventoryFilesystem, InventoryRow, ObservationField, RemoteStatus, RowKey,
-    configured_destination, wildcard_relative,
+    WORKTREE_REMOVAL, WORKTREE_ROW, configured_destination, wildcard_relative,
 };
 use crate::application::ports::{
     AtomicRegistrationStore, ConfigStore, EnsureReporter, GitClient, GitRemoval, GitState,
@@ -334,6 +334,7 @@ pub fn eligibility(row: &InventoryRow, action: BatchAction, config: &Config) -> 
         RowKey::Path(_) | RowKey::Pattern(_) => {
             return Eligibility::Unavailable("no supported origin observed");
         }
+        RowKey::Worktree { .. } => return Eligibility::Unavailable(WORKTREE_ROW),
         RowKey::Checkout { identity, .. } | RowKey::Declaration { identity, .. } => identity,
     };
     match Registration::of(identity, config).noop(action) {
@@ -352,6 +353,9 @@ pub fn removal_eligibility(
     let identity = match &row.key {
         RowKey::Path(_) | RowKey::Pattern(_) => {
             return Eligibility::Unavailable("no supported origin observed");
+        }
+        RowKey::Worktree { .. } => {
+            return Eligibility::Unavailable(WORKTREE_REMOVAL);
         }
         RowKey::Checkout { identity, .. } | RowKey::Declaration { identity, .. } => identity,
     };
@@ -441,7 +445,7 @@ impl BatchTarget {
             RowKey::Checkout { identity, .. } | RowKey::Declaration { identity, .. } => {
                 Some(identity.clone())
             }
-            RowKey::Path(_) | RowKey::Pattern(_) => None,
+            RowKey::Path(_) | RowKey::Pattern(_) | RowKey::Worktree { .. } => None,
         };
         let reference = row_reference(row);
         let eligibility = eligibility(row, action, config);
@@ -1601,6 +1605,7 @@ mod tests {
             warnings: Vec::new(),
             archived: None,
             remote_status: None,
+            worktrees: Vec::new(),
         };
         let config = CountingStore::default().load(Path::new("config")).unwrap();
         assert_eq!(
@@ -1874,6 +1879,7 @@ mod tests {
             warnings: Vec::new(),
             archived: None,
             remote_status: None,
+            worktrees: Vec::new(),
         };
         let declared = |name: &str| RowKey::Declaration {
             identity: format!("github.com/org/{name}"),

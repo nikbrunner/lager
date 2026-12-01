@@ -22,7 +22,8 @@ pub(super) enum Value {
     Wildcard,
     Unregistered,
     Excluded,
-    /// The row's primary checkout has a live session.
+    /// The row's own checkout has a live session: a repository row's primary checkout, a
+    /// worktree row's worktree.
     SessionOpen,
     SessionNone,
 }
@@ -89,12 +90,14 @@ impl Value {
 
 /// The value `row` has in each group. A row with no changes observation (missing, remote only,
 /// unknown, error) has none in the changes group; one whose changes are stale keeps its last
-/// known value. The session group exists once the session list has answered.
+/// known value. A worktree row has no owner and no registration of its own. The session group
+/// exists once the session list has answered.
 fn values(
     row: &InventoryRow,
     root: &Path,
     hosted: Option<&HashSet<PathBuf>>,
 ) -> [Option<Value>; 4] {
+    let repository = row.worktree_of().is_none();
     [
         match &row.changes {
             ObservationField::Dirty(_) | ObservationField::StaleDirty(_) => Some(Value::Dirty),
@@ -102,8 +105,8 @@ fn values(
             ObservationField::Stale(last) if last == KNOWN_CLEAN => Some(Value::Clean),
             _ => None,
         },
-        Some(Value::Owner(owner(row, root))),
-        Some(match row.registration {
+        repository.then(|| Value::Owner(owner(row, root))),
+        repository.then_some(match row.registration {
             RegistrationState::Explicit => Value::Explicit,
             RegistrationState::Wildcard { .. } | RegistrationState::Pattern => Value::Wildcard,
             RegistrationState::Unregistered => Value::Unregistered,
@@ -149,7 +152,28 @@ impl Filter {
         root: &Path,
         hosted: Option<&HashSet<PathBuf>>,
     ) -> bool {
-        let found = values(row, root, hosted);
+        self.matches_values(&values(row, root, hosted), hosted)
+    }
+
+    /// Whether the worktree row `row` stays below `repository`: changes and session are its
+    /// own, owner and registration its repository's.
+    pub(super) fn matches_worktree(
+        &self,
+        row: &InventoryRow,
+        repository: &InventoryRow,
+        root: &Path,
+        hosted: Option<&HashSet<PathBuf>>,
+    ) -> bool {
+        let [changes, _, _, session] = values(row, root, hosted);
+        let [_, owner, registration, _] = values(repository, root, hosted);
+        self.matches_values(&[changes, owner, registration, session], hosted)
+    }
+
+    fn matches_values(
+        &self,
+        found: &[Option<Value>; 4],
+        hosted: Option<&HashSet<PathBuf>>,
+    ) -> bool {
         let mut ticked: BTreeMap<Group, bool> = BTreeMap::new();
         for value in self
             .0

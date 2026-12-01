@@ -461,6 +461,11 @@ pub struct StatusArgs {
     pub include_archived: bool,
     #[arg(long, help = "Show only declared repositories and wildcard patterns")]
     pub registered: bool,
+    #[arg(
+        long,
+        help = "Observe each checkout's linked worktrees and list them below it"
+    )]
+    pub worktrees: bool,
     #[arg(long, help = "Render one stable JSON document")]
     pub json: bool,
 }

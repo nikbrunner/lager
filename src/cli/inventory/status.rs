@@ -47,7 +47,7 @@ pub(crate) fn run(config_path: &Path, args: StatusArgs) -> i32 {
         Ok(root) => root,
         Err(error) => return fail(error.to_string()),
     };
-    let scan = scan_local_repositories(&root);
+    let scan = scan_local_repositories(&root, args.worktrees);
     let mut complete = !scan.incomplete;
     let mut problems = scan
         .diagnostics
@@ -136,11 +136,25 @@ pub(crate) fn run(config_path: &Path, args: StatusArgs) -> i32 {
         .iter()
         .filter(|row| !args.registered || row.registered())
         .collect::<Vec<_>>();
+    // With `--worktrees` a repository's linked worktrees follow it; without, none were observed.
+    let worktrees = rows
+        .iter()
+        .map(|row| {
+            (
+                row.key.clone(),
+                model::worktree_rows(row).collect::<Vec<_>>(),
+            )
+        })
+        .collect::<HashMap<_, _>>();
     let stdout = if args.json {
         let document = Document {
             schema_version: SCHEMA_VERSION,
             complete,
-            rows: rows.iter().map(|row| JsonRow::new(row, &config)).collect(),
+            rows: rows
+                .iter()
+                .flat_map(|row| std::iter::once(*row).chain(&worktrees[&row.key]))
+                .map(|row| JsonRow::new(row, &config))
+                .collect(),
             problems: &problems,
             notes: &notes,
         };
@@ -155,8 +169,20 @@ pub(crate) fn run(config_path: &Path, args: StatusArgs) -> i32 {
             .filter(|row| !matches!(row.key, RowKey::Pattern(_)))
             .collect::<Vec<_>>();
         listed.sort_by_cached_key(|row| row_order(row, &names, &root));
-        table(listed.into_iter().map(|row| {
-            table_cells(row, names[&row.key].clone(), &home, &root).map(|(cell, _)| cell)
+        table(listed.into_iter().flat_map(|row| {
+            let linked = &worktrees[&row.key];
+            std::iter::once(
+                table_cells(row, names[&row.key].clone(), &home, &root).map(|(cell, _)| cell),
+            )
+            .chain(linked.iter().enumerate().map(|(index, worktree)| {
+                let glyph = if index + 1 == linked.len() {
+                    "└"
+                } else {
+                    "├"
+                };
+                let name = format!("{glyph} {}", escape(&worktree.repository));
+                table_cells(worktree, name, &home, &root).map(|(cell, _)| cell)
+            }))
         }))
     };
     let written = std::io::stdout().lock().write_all(stdout.as_bytes());
@@ -246,6 +272,9 @@ struct JsonRow<'a> {
     /// `public`, `private`, `archived` or `missing`; `None` while the provider has not said.
     remote: Option<&'static str>,
     warnings: &'a [String],
+    /// The primary checkout of a `worktree` row; absent on every other row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary_path: Option<String>,
 }
 
 /// An observed or declared value with the state that says how far it is known.
@@ -277,6 +306,7 @@ impl<'a> JsonRow<'a> {
             RowKey::Checkout { identity, .. } => ("checkout", Some(identity.as_str())),
             RowKey::Path(_) => ("path", None),
             RowKey::Pattern(pattern) => ("pattern", Some(pattern.as_str())),
+            RowKey::Worktree { .. } => ("worktree", None),
         };
         let pattern = match &row.registration {
             RegistrationState::Wildcard { pattern } | RegistrationState::Excluded { pattern } => {
@@ -289,6 +319,7 @@ impl<'a> JsonRow<'a> {
                 .map(|path| path.to_string_lossy().into_owned())
         };
         let origin = match &row.origin_fact {
+            None if row.worktree_of().is_some() => Fact::new("not_applicable", None),
             Some(OriginFact::Absent) => Fact::new("absent", None),
             Some(OriginFact::Supported { original, .. }) => Fact::new("supported", Some(original)),
             Some(OriginFact::Unsupported(original)) => Fact::new("unsupported", Some(original)),
@@ -305,7 +336,11 @@ impl<'a> JsonRow<'a> {
             identity,
             declaration: row.declaration.as_deref(),
             hook: declared.and_then(|declaration| declaration.post_clone.as_deref()),
-            registration: row.registration.label(),
+            registration: if row.worktree_of().is_some() {
+                "not_applicable"
+            } else {
+                row.registration.label()
+            },
             pattern,
             exclusions: declared
                 .filter(|_| kind == "pattern")
@@ -322,6 +357,9 @@ impl<'a> JsonRow<'a> {
                 .filter(|status| *status != model::RemoteStatus::Pending)
                 .map(model::RemoteStatus::label),
             warnings: &row.warnings,
+            primary_path: row
+                .worktree_of()
+                .map(|primary| primary.to_string_lossy().into_owned()),
         }
     }
 }

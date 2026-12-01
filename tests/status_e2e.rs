@@ -1222,3 +1222,76 @@ fn plain_status_never_asks_gh_when_every_declared_repository_is_checked_out() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(!log.exists(), "plain status asked gh");
 }
+
+#[test]
+fn worktrees_lists_linked_worktrees_below_their_repository_only_when_asked() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = empty_fixture("root = \"repos\"\n");
+    let core = fixture.root().join("org/core");
+    init_repo(&core, Some("git@github.com:org/core.git"));
+    let hot = fixture.root().join("org/core.worktrees/hot");
+    run_git(
+        &core,
+        &["worktree", "add", "-q", "-b", "hot", hot.to_str().unwrap()],
+    );
+    fs::write(hot.join("notes"), "untracked\n").unwrap();
+
+    // Without the flag nothing about the worktree is observed or listed.
+    let plain = fixture.run(&["status", "--json"]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    let document = json(&plain);
+    assert_eq!(document["rows"].as_array().unwrap().len(), 1);
+    assert!(!stdout(&fixture.run(&["status"])).contains("hot"));
+
+    let table = fixture.run(&["status", "--worktrees"]);
+    assert_eq!(table.status.code(), Some(0), "{table:?}");
+    let lines = stdout(&table);
+    let lines = lines.lines().collect::<Vec<_>>();
+    assert!(lines[1].starts_with("core "), "{lines:?}");
+    assert!(lines[2].starts_with("└ hot "), "{lines:?}");
+    assert!(
+        lines[2].contains("~/repos/org/core.worktrees/hot") && lines[2].contains("1 modified"),
+        "{lines:?}"
+    );
+
+    let document = json(&fixture.run(&["status", "--worktrees", "--json"]));
+    let worktree = &document["rows"][1];
+    assert_eq!(worktree["kind"], "worktree");
+    assert_eq!(worktree["identity"], Value::Null);
+    assert_eq!(worktree["registration"], "not_applicable");
+    assert_eq!(worktree["origin"], fact("not_applicable", None));
+    assert_eq!(worktree["found_path"], hot.to_str().unwrap());
+    assert_eq!(worktree["primary_path"], core.to_str().unwrap());
+    assert_eq!(worktree["branch"], fact("known", Some("hot")));
+    assert_eq!(worktree["changes"], fact("dirty", Some("1 modified")));
+    assert!(document["rows"][0].get("primary_path").is_none());
+
+    // A worktree whose observation fails is a probe problem only with the flag.
+    let tools = fixture._temp.path().join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let wrapper = tools.join("git");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\ncase \"$2\" in *core.worktrees*) if [ \"$3\" = status ]; then echo 'injected' >&2; exit 1; fi ;; esac\nexec '{}' \"$@\"\n",
+            support::real_tool("git").display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| {
+        support::lager_with_path(&fixture.home, &fixture.config, Some(&tools))
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    assert_eq!(run(&["status", "--json"]).status.code(), Some(0));
+    let failed = run(&["status", "--worktrees", "--json"]);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert_eq!(
+        json(&failed)["problems"][0]["message"],
+        "status of worktree hot: git command failed (exit Some(1)): injected"
+    );
+}
