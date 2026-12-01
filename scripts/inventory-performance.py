@@ -203,8 +203,9 @@ def counts(size):
     return mix
 
 
-def make_fixture(directory, size):
-    """Creates HOME, root, config and stub tools under `directory`; returns the run env."""
+def make_fixture(directory, size, worktrees=0):
+    """Creates HOME, root, config and stub tools under `directory`; returns the run env. With
+    `worktrees`, every tenth clean checkout gets that many linked worktrees beside it."""
     home = os.path.join(directory, "home")
     root = os.path.join(home, "repos")
     tools = os.path.join(directory, "tools")
@@ -259,9 +260,13 @@ def make_fixture(directory, size):
         declarations.append("github.com/perf/" + name)
         return name, os.path.join(root, "perf", name)
 
-    for _ in range(mix["declared_clean"]):
+    for index in range(mix["declared_clean"]):
         name, path = declared("clean")
         checkout(path, "git@github.com:perf/%s.git" % name)
+        # Git records absolute paths for a linked worktree, so it is added, never copied.
+        for linked in range(worktrees if index % 10 == 0 else 0):
+            git(env, "worktree", "add", "-q", "-b", "wt-%d" % linked,
+                path + ".worktrees/wt-%d" % linked, cwd=path)
     for _ in range(mix["declared_dirty"]):
         name, path = declared("dirty")
         checkout(path, "git@github.com:perf/%s.git" % name, dirty=True)
@@ -465,6 +470,8 @@ def main():
     parser.add_argument("--events", type=int, default=100)
     parser.add_argument("--provider-only", action="store_true",
                         help="measure input during the delayed provider only")
+    parser.add_argument("--worktrees", type=int, default=0,
+                        help="linked worktrees for every tenth clean checkout")
     args = parser.parse_args()
     if not os.access(args.binary, os.X_OK):
         sys.exit("Build first: cargo build --release --locked")
@@ -474,8 +481,8 @@ def main():
         directory = tempfile.mkdtemp(prefix="lager-performance.")
         unreadable = []
         try:
-            env, config, unreadable = make_fixture(directory, size)
-            result = {"mix": counts(size)}
+            env, config, unreadable = make_fixture(directory, size, args.worktrees)
+            result = {"mix": counts(size), "worktrees_per_tenth_clean": args.worktrees}
             if not args.provider_only:
                 # Lager keeps no cache between processes, so every launch is cold: no Lager
                 # run cache and no flushed OS disk caches; the cold series starts right after fixture generation, the warm series

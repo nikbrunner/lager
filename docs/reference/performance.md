@@ -44,7 +44,7 @@ cargo build --release --locked
 python3 scripts/inventory-performance.py
 ```
 
-The script takes `--sizes`, `--runs`, `--events`, `--binary` and `--provider-only`, which measures the delayed-provider rows alone, and prints JSON. For each size it builds the fixture in a fresh temporary directory with its own HOME, configuration, `LAGER_CACHE_DIR`, a PATH of stub `gh`, `pbcopy` and `open` before the system tools, Git's global and system configuration off, and dead HTTP proxies. It never reads the real HOME and removes the directory afterwards.
+The script takes `--sizes`, `--runs`, `--events`, `--binary`, `--provider-only`, which measures the delayed-provider rows alone, and `--worktrees N`, which gives every tenth clean checkout `N` linked worktrees, and prints JSON. For each size it builds the fixture in a fresh temporary directory with its own HOME, configuration, `LAGER_CACHE_DIR`, a PATH of stub `gh`, `pbcopy` and `open` before the system tools, Git's global and system configuration off, and dead HTTP proxies. It never reads the real HOME and removes the directory afterwards.
 
 Every measurement runs `lager tui` on a pseudo-terminal of 132×32 that is its controlling terminal, reads the output as it arrives and keeps a screen model of it.
 
