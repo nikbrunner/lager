@@ -399,11 +399,19 @@ fn add(
     };
     match outcome {
         Ok(outcome) => {
-            for repository in outcome
-                .outcomes
-                .iter()
-                .filter(|item| matches!(item.status, warehouse::OperationStatus::Failed(_)))
-            {
+            for repository in outcome.outcomes.iter().filter(|item| {
+                matches!(
+                    item.status,
+                    warehouse::OperationStatus::Failed(_) | warehouse::OperationStatus::Noop
+                )
+            }) {
+                if matches!(repository.status, warehouse::OperationStatus::Noop) {
+                    let _ = cliclack::log::info(format!(
+                        "Already cloned {}",
+                        escape(&repository.reference)
+                    ));
+                    continue;
+                }
                 if let warehouse::OperationStatus::Failed(error) = &repository.status {
                     let error = match &created {
                         // clone_repository removes the destination when the clone fails.

@@ -204,6 +204,34 @@ fn add_reports_destination_after_fresh_clone() -> TestResult {
 }
 
 #[test]
+fn add_reports_an_existing_checkout() -> TestResult {
+    let fixture = Fixture::new()?;
+    create_remote(&fixture, "present")?;
+    let reference = fixture.reference("present");
+
+    let first = fixture.run(&["add", &reference, "--no-register"]);
+    assert!(
+        !String::from_utf8_lossy(&first.stderr).contains("Already cloned"),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let repeated = fixture.run(&["add", &reference, "--no-register"]);
+
+    assert!(
+        repeated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&repeated.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&repeated.stderr);
+    assert!(
+        stderr.contains(&format!("Already cloned {reference}")),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("Cloned "), "{stderr}");
+    Ok(())
+}
+
+#[test]
 fn clone_repeated_inputs_continue_after_failure() -> TestResult {
     let fixture = Fixture::new()?;
     create_remote(&fixture, "continued")?;
