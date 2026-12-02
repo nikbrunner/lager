@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
 
-use crate::domain::repository::RepositoryRef;
+use crate::domain::repository::{RepositoryRef, RepositoryRefError};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Config {
@@ -31,6 +31,21 @@ pub struct ProviderConfig {
     /// What lager may change on the provider; empty means read-only.
     #[serde(default)]
     pub remote_actions: Vec<RemoteAction>,
+}
+
+impl ProviderConfig {
+    /// The SSH clone URL of `path` on `host`. A Bitbucket Data Center provider without an
+    /// `ssh_port` uses 7999, the product's default SSH port.
+    pub fn ssh_url(&self, host: &str, path: &str) -> String {
+        let user = self.ssh_user.as_deref().unwrap_or("git");
+        let port = self
+            .ssh_port
+            .or((self.preset == "bitbucket-data-center").then_some(7999));
+        match port {
+            Some(port) => format!("ssh://{user}@{host}:{port}/{path}.git"),
+            None => format!("{user}@{host}:{path}.git"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -76,6 +91,21 @@ pub enum ConfigError {
 impl Config {
     pub fn resolve_root(&self, home: &Path) -> Result<PathBuf, ConfigError> {
         resolve_portable_path(&self.root, home)
+    }
+
+    /// Parses `input`. A typed ID on a host with a provider entry clones through that
+    /// provider's SSH settings; every other reference keeps the URL it spells.
+    pub fn reference(&self, input: &str) -> Result<RepositoryRef, RepositoryRefError> {
+        let mut reference = RepositoryRef::parse(input)?;
+        let input = input.trim();
+        let typed_id = !input.contains("://") && !input.contains('@') && !input.starts_with('/');
+        if typed_id
+            && !reference.is_wildcard()
+            && let Some(provider) = self.providers.get(&reference.host)
+        {
+            reference.clone_url = provider.ssh_url(&reference.host, &reference.path);
+        }
+        Ok(reference)
     }
 
     /// Validates all recognized semantic values before an application operation may run.
@@ -482,6 +512,80 @@ mod tests {
             repositories: Vec::new(),
         }
         .validate()
+    }
+
+    fn providers_config() -> Config {
+        let provider =
+            |preset: &str, ssh_user: Option<&str>, ssh_port: Option<u16>| ProviderConfig {
+                preset: preset.to_owned(),
+                ssh_user: ssh_user.map(str::to_owned),
+                ssh_port,
+                ..ProviderConfig::default()
+            };
+        Config {
+            root: "repos".to_owned(),
+            providers: [
+                (
+                    "dc.example".to_owned(),
+                    provider("bitbucket-data-center", Some("forge"), Some(7000)),
+                ),
+                (
+                    "dc-default.example".to_owned(),
+                    provider("bitbucket-data-center", None, None),
+                ),
+                (
+                    "cloud.example".to_owned(),
+                    provider("bitbucket-cloud", Some("hg"), None),
+                ),
+                ("github.com".to_owned(), provider("github", None, None)),
+            ]
+            .into(),
+            repositories: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn typed_ids_clone_through_the_provider_ssh_settings() {
+        let config = providers_config();
+        let url = |input: &str| config.reference(input).unwrap().clone_url;
+        assert_eq!(
+            url("dc.example/cp/docs"),
+            "ssh://forge@dc.example:7000/cp/docs.git"
+        );
+        assert_eq!(
+            url("dc-default.example/cp/docs.git"),
+            "ssh://git@dc-default.example:7999/cp/docs.git"
+        );
+        assert_eq!(
+            url("cloud.example/team/docs"),
+            "hg@cloud.example:team/docs.git"
+        );
+        assert_eq!(url("github.com/org/repo"), "git@github.com:org/repo.git");
+        assert_eq!(url("org/repo"), "git@github.com:org/repo.git");
+        assert_eq!(
+            url("other.example/cp/docs"),
+            "git@other.example:cp/docs.git"
+        );
+    }
+
+    #[test]
+    fn explicit_urls_keep_their_text_on_a_provider_host() {
+        let config = providers_config();
+        for input in [
+            "git@dc.example:cp/docs.git",
+            "ssh://git@dc.example:22/cp/docs.git",
+            "https://dc.example/scm/cp/docs.git",
+            "file:///tmp/docs.git",
+        ] {
+            assert_eq!(config.reference(input).unwrap().clone_url, input);
+        }
+        assert_eq!(
+            config
+                .reference("https://dc.example/projects/cp/repos/docs/browse")
+                .unwrap()
+                .clone_url,
+            "ssh://git@dc.example:7999/cp/docs.git"
+        );
     }
 
     #[test]

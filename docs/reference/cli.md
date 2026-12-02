@@ -39,11 +39,14 @@ Lager selects the configuration path in this order:
 
 `status` needs no terminal. It scans the root the way `tui` does, through Git with optional locks off, and writes nothing to the configuration or to any repository. The table has the columns of the full inventory grid (repository, owner, local, branch, status, registration) with the same cell text, ordered by owner and then repository name as the grid is, aligned with two spaces, never truncated. A repository the provider reports as archived reads `NAME [archived]` in the repository column. An empty inventory prints the header only. A root that does not exist yet, or a symlink to nothing, is an empty, complete scan: the declared rows read `missing`, stderr gets one note such as `lager: ~/repos: root does not exist yet`, and the exit status is `0`. A root that is a plain file, or a symlink to one, is a problem. Each problem (an unreadable path, a root that is not a directory, a failed Git observation, a failed provider) is one line on stderr, and the rows are still printed. See [status JSON](status-json.md) for the document.
 
-Repository arguments accept canonical IDs such as `github.com/org/project`, GitHub shorthand such as `org/project`, and full SCP, SSH, HTTP(S), or file clone URLs. GitHub shorthand becomes an SSH clone URL.
+Repository arguments accept canonical IDs such as `github.com/org/project`, GitHub shorthand such as `org/project`, and full SCP, SSH, HTTP(S), or file clone URLs. Canonical IDs and GitHub shorthand become SSH clone URLs.
 
 Explicit clone references retain their transport and text, with or without a
 `.git` suffix. SCP accepts ordinary `USER@HOST:PATH` usernames (not only `git`);
-SSH URLs retain custom usernames and ports. Canonical IDs retain default SSH.
+SSH URLs retain custom usernames and ports. Canonical IDs and GitHub shorthand
+clone over SSH with the `ssh_user` and `ssh_port` of the provider configured for
+their host, and with user `git` on port 22 without a provider (see
+[configuration](config.md)).
 Only HTTP(S) `/projects/PROJECT/repos/REPO/browse` URLs, optionally with one
 trailing slash, are browser conveniences: these become
 `ssh://git@HOST:7999/PROJECT/REPO.git`. Neighboring `/archive` and `/browse/src`

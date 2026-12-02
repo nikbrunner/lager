@@ -645,7 +645,9 @@ pub fn clone_one<S: ConfigStore, G: GitClient>(
     reference: &str,
 ) -> Result<(), String> {
     let config = store.load(config_path).map_err(|error| error.to_string())?;
-    let parsed = RepositoryRef::parse(reference).map_err(|error| error.to_string())?;
+    let parsed = config
+        .reference(reference)
+        .map_err(|error| error.to_string())?;
     if parsed.is_wildcard() {
         return Err("wildcard references cannot be cloned directly".to_owned());
     }
@@ -735,10 +737,12 @@ where
     H: HookRunner,
 {
     validate_references(references.iter().map(String::as_str))?;
+    let config = store.load(config_path).map_err(|error| error.to_string())?;
     let parsed = references
         .iter()
         .map(|input| {
-            RepositoryRef::parse(input)
+            config
+                .reference(input)
                 .map(|reference| (reference, input.clone()))
                 .map_err(|error| ("invalid repository reference".to_owned(), error.to_string()))
         })
@@ -749,6 +753,7 @@ where
         hooks,
         interaction,
         config_path,
+        &config,
         &parsed,
         home,
         reporter,
@@ -774,6 +779,7 @@ where
             .iter()
             .map(|reference| reference.clone_url.as_str()),
     )?;
+    let config = store.load(config_path).map_err(|error| error.to_string())?;
     let parsed = references
         .iter()
         .cloned()
@@ -785,6 +791,7 @@ where
         hooks,
         interaction,
         config_path,
+        &config,
         &parsed,
         home,
         None,
@@ -798,6 +805,7 @@ fn clone_parsed_with_interaction<S, G, H>(
     hooks: &H,
     interaction: &mut dyn Interaction,
     config_path: &Path,
+    config: &Config,
     references: &[ParsedCloneInput],
     home: &Path,
     mut reporter: Option<&mut dyn EnsureReporter>,
@@ -807,7 +815,6 @@ where
     G: GitClient + GitState,
     H: HookRunner,
 {
-    let config = store.load(config_path).map_err(|error| error.to_string())?;
     let mut result = BatchOutcome::default();
     for parsed in references {
         let (reference, input) = match parsed {
@@ -822,7 +829,7 @@ where
             git,
             hooks,
             config_path,
-            &config,
+            config,
             reference,
             input,
             false,
@@ -877,7 +884,7 @@ where
             continue;
         }
         if fresh && let Some(command) = post_clone {
-            let path = match destination(&config, reference, home) {
+            let path = match destination(config, reference, home) {
                 Ok(path) => path,
                 Err(error) => {
                     result.outcomes.last_mut().expect("outcome").status =
@@ -1257,7 +1264,7 @@ where
     G: GitClient + GitState,
     H: HookRunner,
 {
-    let parsed = match RepositoryRef::parse(input) {
+    let parsed = match config.reference(input) {
         Ok(reference) if !reference.is_wildcard() => reference,
         Ok(_) => return failed(input, "wildcard references cannot be cloned directly").into(),
         Err(error) => return failed(input, &error.to_string()).into(),
@@ -1414,7 +1421,7 @@ fn effective_declarations<P: ProviderCatalog>(
     let mut candidates = Vec::new();
     let mut provider_errors = Vec::new();
     for declaration in &config.repositories {
-        let pattern = match RepositoryRef::parse(&declaration.url) {
+        let pattern = match config.reference(&declaration.url) {
             Ok(pattern) => pattern,
             Err(error) => return Err(error.to_string()),
         };
@@ -1493,7 +1500,7 @@ where
     let mut seen = HashSet::new();
 
     for declaration in &config.repositories {
-        let reference = match RepositoryRef::parse(&declaration.url) {
+        let reference = match config.reference(&declaration.url) {
             Ok(reference) => reference,
             Err(error) => {
                 provider_errors.push(ProviderError {

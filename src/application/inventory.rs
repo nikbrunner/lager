@@ -580,8 +580,9 @@ fn declarations<'a>(config: &'a Config, home: &Path) -> Result<Declarations<'a>,
     let mut concrete = Vec::new();
     let mut wildcards = Vec::new();
     for declaration in &config.repositories {
-        let reference =
-            RepositoryRef::parse(&declaration.url).map_err(|error| error.to_string())?;
+        let reference = config
+            .reference(&declaration.url)
+            .map_err(|error| error.to_string())?;
         let destination = configured_destination(config, &reference, &root);
         if reference.is_wildcard() {
             wildcards.push(WildcardDeclaration {

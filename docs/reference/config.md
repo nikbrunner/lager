@@ -64,8 +64,8 @@ Provider entries live under `[providers."host"]`.
 | `token_env` | Bearer only | None | Name of the environment variable containing the token. |
 | `username_env` | Basic only | None | Name of the environment variable containing the username. |
 | `password_env` | Basic only | None | Name of the environment variable containing the password. |
-| `ssh_user` | No | None | Non-empty SSH username without `@`, `/`, or `:`. |
-| `ssh_port` | No | None | Port from 1 through 65535. |
+| `ssh_user` | No | `git` | Non-empty SSH username without `@`, `/`, or `:`. It applies to the provider's catalog URLs and to typed IDs on the provider's host. |
+| `ssh_port` | No | `7999` for Data Center, otherwise none | Port from 1 through 65535. It applies to the provider's catalog URLs and to typed IDs on the provider's host. 7999 is the standard SSH port of Bitbucket Data Center ([Atlassian](https://support.atlassian.com/bitbucket-data-center/kb/which-ports-does-bitbucket-server-listen-on-and-what-are-they-used-for/)). |
 
 Authentication modes are complete combinations: `anonymous` has no credential fields; `bearer` has only `token_env`; `basic` has `username_env` and `password_env`. Lager reads secrets from the environment and never writes them to TOML.
 
@@ -121,7 +121,11 @@ Accepted explicit SCP, SSH, HTTP(S), and file clone references retain their text
 in TOML, the `origin` value of `status --json`, and Git clone arguments regardless of a `.git` suffix.
 Identity comparison and destination mapping remain transport-independent; an
 equivalent registration does not replace the existing stored URL.
-Shorthand and canonical IDs still materialize default SSH URLs. The sole browser
+Shorthand (`org/repo`, GitHub) and canonical (`host/path`) IDs materialize an SSH
+URL when lager uses them, and TOML keeps the typed text. A host with a provider
+entry builds it from `ssh_user` and `ssh_port` as `ssh://USER@HOST:PORT/PATH.git`,
+or `USER@HOST:PATH.git` without a port; the Data Center preset uses port `7999`
+without `ssh_port`. A host without a provider entry uses `git@HOST:PATH.git`. The sole browser
 convenience is an HTTP(S) URL with exact `/projects/PROJECT/repos/REPO/browse`
 path (optionally one trailing slash), converted to SSH user `git` on port `7999`.
 `/archive`, `/browse/src`, and other neighboring paths retain literal transport.
