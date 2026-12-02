@@ -109,6 +109,24 @@ fn ensure_clones_a_declared_typed_id_with_the_provider_ssh_settings() {
 }
 
 #[test]
+fn status_shows_a_declared_typed_id_with_the_provider_ssh_url() {
+    let fixture = Fixture::new(&format!(
+        "{DATA_CENTER}\n[[repositories]]\nurl = \"dc.example/cp/aws-docs\"\n"
+    ));
+
+    let output = fixture.run(&["status", "--json"]);
+
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        document["rows"][0]["origin"],
+        serde_json::json!({
+            "state": "declared",
+            "value": "ssh://git@dc.example:7999/cp/aws-docs.git"
+        })
+    );
+}
+
+#[test]
 fn github_typed_ids_keep_the_default_ssh_url() {
     let fixture = Fixture::new("[providers.\"github.com\"]\npreset = \"github\"\n");
 
