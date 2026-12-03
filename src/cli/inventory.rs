@@ -318,7 +318,8 @@ impl InventorySession {
     }
 
     /// Starts from the checkouts the last run saw, with their Git observations pending, until
-    /// the scan confirms them. Leaves `scan.complete` and `complete` alone.
+    /// the scan confirms them, and from the provider answers it accepted. Leaves
+    /// `scan.complete` and `complete` alone.
     fn restore_cache(&mut self) {
         let Some(cached) = self
             .cache
@@ -333,14 +334,21 @@ impl InventorySession {
             .map(|(path, origin)| model::LocalCheckout::cached(path, origin))
             .collect();
         self.confirming = !self.scan.checkouts.is_empty();
+        self.remote.restore(cached.catalogs);
     }
 
-    /// Keeps the checkouts for the next run, leaving out `removed`, once a scan of this run has
-    /// finished. A failed write only costs the next run its head start.
+    /// Keeps the checkouts, leaving out `removed`, and the provider answers for the next run,
+    /// once a scan of this run has finished. A failed write only costs the next run its head
+    /// start.
     fn save_cache(&self, removed: &[PathBuf]) {
         let Some(cache) = self.cache.as_ref().filter(|_| self.scanned) else {
             return;
         };
+        // The cache keys on the configuration file as it is when saving, so rows built from
+        // an earlier revision of it are not saved.
+        if LocalInventoryFilesystem.config_revision(&self.config_path) != self.scan_revision {
+            return;
+        }
         let checkouts = self
             .scan
             .checkouts
@@ -351,7 +359,10 @@ impl InventorySession {
         let _ = cache.save(
             &self.root,
             &self.config_path,
-            &CachedInventory { checkouts },
+            &CachedInventory {
+                checkouts,
+                catalogs: self.remote.catalogs(),
+            },
         );
     }
 
@@ -659,6 +670,9 @@ impl InventorySession {
 
     fn receive_events(&mut self) {
         let (mut received, failures) = self.remote.poll();
+        if received {
+            self.save_cache(&[]);
+        }
         while let Ok((identity, state, discovery)) = self.lookup_results.1.try_recv() {
             // A lookup started with remote discovery off fails quietly: the origin stays alone.
             if let Err(error) = &state
@@ -3384,11 +3398,10 @@ fn provider_text(
     let fetched = provider
         .cached
         .as_ref()
-        .map(|cache| format!("fetched {}", clock(cache.fetched)));
-    let stale = if provider.stale() {
-        format!("{separator}{candidates} cached (stale)")
-    } else {
-        String::new()
+        .map(|cache| format!("fetched {}", fetched_at(cache.fetched)));
+    let stale = match fetched.as_ref().filter(|_| provider.stale()) {
+        Some(fetched) => format!("{separator}{candidates} cached, {fetched}"),
+        None => String::new(),
     };
     match (&provider.phase, fetched) {
         (_, Some(fetched)) if !enabled => format!("off{separator}{fetched}"),
@@ -3430,7 +3443,7 @@ fn source_line(session: &InventorySession, report: &InventoryReport) -> String {
         })
         .count();
     let local = match (session.complete, report.incomplete) {
-        (false, false) if session.confirming => "Local: cached, confirming",
+        (false, false) if session.confirming => "Local: cached",
         (false, false) => "Local: scanning",
         (false, true) => "Local: incomplete, still scanning",
         (true, true) => "Local: incomplete",
@@ -3443,10 +3456,17 @@ fn source_line(session: &InventorySession, report: &InventoryReport) -> String {
     }
     if !remote.enabled() {
         parts.push("remote off".to_owned());
-        if session.remote_cached > 0 {
+        let oldest = remote
+            .providers()
+            .values()
+            .filter_map(|provider| provider.cached.as_ref())
+            .map(|cache| cache.fetched)
+            .min();
+        if let Some(oldest) = oldest.filter(|_| session.remote_cached > 0) {
             parts.push(format!(
-                "{} cached for this run",
-                counted(session.remote_cached, "candidate", "candidates")
+                "{} cached, fetched {}",
+                session.remote_cached,
+                fetched_at(oldest)
             ));
         }
         return parts.join(" · ");
@@ -6193,22 +6213,44 @@ fn preview_regions(
     (regions, list, None, choices)
 }
 
+/// When a provider answered: `HH:MM` on the day it is shown, the date on an earlier day.
+fn fetched_at(at: SystemTime) -> String {
+    #[cfg(unix)]
+    if let (Some(then), Some(today)) = (local_time(at), local_time(SystemTime::now()))
+        && (then.tm_year, then.tm_yday) != (today.tm_year, today.tm_yday)
+    {
+        return format!(
+            "{:04}-{:02}-{:02}",
+            then.tm_year + 1900,
+            then.tm_mon + 1,
+            then.tm_mday
+        );
+    }
+    clock(at).get(..5).unwrap_or_default().to_owned()
+}
+
+/// The local calendar time of `at`.
+#[cfg(unix)]
+fn local_time(at: SystemTime) -> Option<libc::tm> {
+    let time = at
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs()) as libc::time_t;
+    // SAFETY: `localtime_r` writes only to the zeroed struct it is given.
+    let mut local: libc::tm = unsafe { std::mem::zeroed() };
+    (!unsafe { libc::localtime_r(&time, &mut local) }.is_null()).then_some(local)
+}
+
 /// Local wall-clock time of day, or UTC where the platform offers no local time zone.
 fn clock(at: SystemTime) -> String {
     let seconds = at
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
     #[cfg(unix)]
-    {
-        let time = seconds as libc::time_t;
-        // SAFETY: `localtime_r` writes only to the zeroed struct it is given.
-        let mut local: libc::tm = unsafe { std::mem::zeroed() };
-        if !unsafe { libc::localtime_r(&time, &mut local) }.is_null() {
-            return format!(
-                "{:02}:{:02}:{:02}",
-                local.tm_hour, local.tm_min, local.tm_sec
-            );
-        }
+    if let Some(local) = local_time(at) {
+        return format!(
+            "{:02}:{:02}:{:02}",
+            local.tm_hour, local.tm_min, local.tm_sec
+        );
     }
     format!(
         "{:02}:{:02}:{:02}",
@@ -7059,7 +7101,7 @@ fn abbreviate_name(name: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::rc::Rc;
     use std::sync::mpsc;
 
@@ -7072,7 +7114,9 @@ mod tests {
         ObservationField, OriginFact, RegistrationState, RowKey,
     };
     use crate::application::ports::{CachedInventory, InventoryCache};
+    use crate::application::remote::ProviderCache;
     use crate::domain::config::Config;
+    use crate::domain::repository::{RepositoryRef, RepositorySummary};
     use crate::infrastructure::inventory::LocalInventoryFilesystem;
     use crate::infrastructure::inventory::{ScanContext, ScanEvent, ScanHandle, TargetSnapshot};
 
@@ -7670,10 +7714,11 @@ mod tests {
         }
     }
 
-    /// A session restored from `cached`, fed scan events through the returned sender.
+    /// A session with the provider `github.com` restored from `cached`, fed scan events through
+    /// the returned sender.
     fn restored_session(
         temp: &Path,
-        cached: Vec<(PathBuf, OriginFact)>,
+        cached: CachedInventory,
     ) -> (
         InventorySession,
         mpsc::Sender<ScanEvent>,
@@ -7682,7 +7727,11 @@ mod tests {
     ) {
         let path = temp.join("config.toml");
         std::fs::create_dir_all(temp.join("repos")).unwrap();
-        std::fs::write(&path, "root = \"repos\"\n").unwrap();
+        std::fs::write(
+            &path,
+            "root = \"repos\"\n\n[providers.\"github.com\"]\npreset = \"github\"\n",
+        )
+        .unwrap();
         let (config, ..) = crate::infrastructure::config::load_inventory(&path).unwrap();
         let root = config.resolve_root(temp).unwrap();
         let mut session = InventorySession::new(config, path.clone(), temp.to_path_buf(), root);
@@ -7690,7 +7739,7 @@ mod tests {
         std::mem::replace(&mut session.worker, ScanHandle::for_test(receiver)).detach();
         let saved = Saved::default();
         session.cache = Some(Box::new(FakeCache {
-            stored: Some(CachedInventory { checkouts: cached }),
+            stored: Some(cached),
             saved: Rc::clone(&saved),
         }));
         session.restore_cache();
@@ -7747,13 +7796,30 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repos");
         let (alpha, beta, delta) = (root.join("alpha"), root.join("beta"), root.join("delta"));
+        let catalog = |host: &str| ProviderCache {
+            members: vec![RepositorySummary {
+                reference: RepositoryRef::parse(&format!("{host}/org/remote")).unwrap(),
+                archived: false,
+                visibility: None,
+            }],
+            fetched: std::time::SystemTime::UNIX_EPOCH,
+        };
         let (mut session, sender, context, saved) = restored_session(
             temp.path(),
-            vec![
-                (alpha.clone(), origin("github.com/org/alpha")),
-                (beta.clone(), origin("github.com/org/beta")),
-            ],
+            CachedInventory {
+                checkouts: vec![
+                    (alpha.clone(), origin("github.com/org/alpha")),
+                    (beta.clone(), origin("github.com/org/beta")),
+                ],
+                catalogs: [
+                    ("github.com".to_owned(), catalog("github.com")),
+                    ("gone.example".to_owned(), catalog("gone.example")),
+                ]
+                .into_iter()
+                .collect(),
+            },
         );
+        assert!(session.remote.members().is_empty());
 
         let report = session.report().unwrap();
         let paths = report
@@ -7773,8 +7839,7 @@ mod tests {
         }));
         assert!(!session.complete && !session.scan.complete);
         assert!(
-            super::source_line(&session, &report)
-                .starts_with("Local: cached, confirming · status: 2 pending")
+            super::source_line(&session, &report).starts_with("Local: cached · status: 2 pending")
         );
         let beta_row = report
             .rows
@@ -7826,7 +7891,52 @@ mod tests {
                     (alpha, origin("github.com/org/renamed")),
                     (delta, OriginFact::Absent),
                 ],
+                catalogs: [("github.com".to_owned(), catalog("github.com"))]
+                    .into_iter()
+                    .collect(),
             }]
+        );
+    }
+
+    #[test]
+    fn a_configuration_changed_on_disk_after_the_scan_stops_the_cache_saves() {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut session, sender, context, saved) = restored_session(
+            temp.path(),
+            CachedInventory {
+                checkouts: Vec::new(),
+                catalogs: Default::default(),
+            },
+        );
+        sender
+            .send(ScanEvent::Complete {
+                incomplete: false,
+                context,
+            })
+            .unwrap();
+        session.receive_events();
+        session.save_cache(&[]);
+        assert_eq!(saved.borrow().len(), 2);
+
+        std::fs::write(
+            &session.config_path,
+            "root = \"repos\"\n\n[providers.\"github.com\"]\npreset = \"github\"\n# edited\n",
+        )
+        .unwrap();
+        session.save_cache(&[]);
+        assert_eq!(saved.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_fetch_time_reads_as_a_time_today_and_as_a_date_on_an_earlier_day() {
+        let now = std::time::SystemTime::now();
+        let today = super::fetched_at(now);
+        assert_eq!((today.len(), &today[2..3]), (5, ":"), "{today}");
+        let earlier = super::fetched_at(now - std::time::Duration::from_secs(3 * 24 * 3600));
+        assert_eq!(
+            (earlier.len(), &earlier[4..5], &earlier[7..8]),
+            (10, "-", "-"),
+            "{earlier}"
         );
     }
 

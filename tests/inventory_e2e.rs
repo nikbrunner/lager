@@ -13573,8 +13573,8 @@ fn inventory_remote_refresh_keeps_cached_rows_stale_while_every_provider_reloads
             (
                 vec![
                     "NORMAL · 6 rows",
-                    "bitbucket.org: refreshing, 1 cached (stale)",
-                    "github.com: refreshing, 3 cached (stale)",
+                    "bitbucket.org: refreshing, 1 cached, fetched ",
+                    "github.com: refreshing, 3 cached, fetched ",
                 ],
                 b"j".to_vec(),
             ),
@@ -13632,7 +13632,7 @@ fn inventory_remote_disable_hides_candidates_removes_their_marks_and_keeps_the_c
                     "NORMAL · 2 rows",
                     "Remote off · 4 remote-only rows hidden · 4 marks removed: ",
                     "2 marked · 0 hidden",
-                    "remote off · 4 candidates cached for this run",
+                    "remote off · 4 cached, fetched ",
                     "absent: vanished",
                     "absent: remote only",
                 ],
@@ -13659,10 +13659,15 @@ fn inventory_remote_disable_hides_candidates_removes_their_marks_and_keeps_the_c
     for name in ["tool", "zebra", "active", "skip"] {
         assert!(status.contains(name), "{off}");
     }
+    let source = off.lines().nth(1).unwrap().trim_start();
+    let fetched = source
+        .strip_prefix("Local + declarations · remote off · 4 cached, fetched ")
+        .unwrap_or_else(|| panic!("{off}"));
+    assert!(fetched.len() == 5 && &fetched[2..3] == ":", "{off}");
     assert_remote_regions(
         off,
         "NORMAL · 2 rows",
-        "Local + declarations · remote off · 4 candidates cached for this run",
+        source,
         status.trim_start(),
         "q quit",
     );
@@ -13983,17 +13988,11 @@ fn inventory_remote_ignores_answers_to_requests_that_were_invalidated() {
             ),
             (vec!["Disable remote", "hides 3 rows"], b"jjj\r".to_vec()),
             (
-                vec![
-                    "NORMAL · 2 rows",
-                    "remote off · 3 candidates cached for this run",
-                ],
+                vec!["NORMAL · 2 rows", "remote off · 3 cached, fetched "],
                 b"j".to_vec(),
             ),
             (
-                vec![
-                    "NORMAL · 2 rows",
-                    "remote off · 3 candidates cached for this run",
-                ],
+                vec!["NORMAL · 2 rows", "remote off · 3 cached, fetched "],
                 REMOTE_MENU.to_vec(),
             ),
             (
@@ -14237,7 +14236,7 @@ fn inventory_remote_keeps_a_provider_catalog_when_one_of_its_wildcards_fails() {
                     "NORMAL · 4 rows · 1 problem",
                     "zebra",
                     "bitbucket.org: ready, 1 candidate",
-                    "github.com: failed, 1 cached (stale)",
+                    "github.com: failed, 1 cached, fetched ",
                     "! github.com failed: github.com/org/*: gh: rate limited",
                 ],
                 [&b"kk"[..], REMOTE_MENU].concat(),
@@ -17241,7 +17240,7 @@ fn inventory_second_launch_shows_the_checkouts_the_first_saw_while_the_scan_conf
             (
                 vec![
                     "NORMAL · 2 rows",
-                    "Local: cached, confirming · status: 2 pending",
+                    "Local: cached · status: 2 pending",
                     "zephyr",
                 ],
                 b"/alpha".to_vec(),
@@ -17254,7 +17253,7 @@ fn inventory_second_launch_shows_the_checkouts_the_first_saw_while_the_scan_conf
             ),
             (vec!["NORMAL ·", "absent: Inspect /"], b"\x7f".to_vec()),
             (
-                vec!["NORMAL · 2 rows", "Local: cached, confirming", "zephyr"],
+                vec!["NORMAL · 2 rows", "Local: cached", "zephyr"],
                 Vec::new(),
             ),
             (
@@ -17300,7 +17299,7 @@ fn inventory_a_corrupt_cache_or_an_edited_config_gives_a_cold_launch_that_rewrit
             support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
             &[
                 (
-                    vec!["NORMAL · 1 row", "Local: scanning", "absent: confirming"],
+                    vec!["NORMAL · 1 row", "Local: scanning", "absent: Local: cached"],
                     Vec::new(),
                 ),
                 (
@@ -17347,11 +17346,7 @@ fn inventory_the_cursor_keeps_its_row_while_the_scan_confirms_the_cache_and_work
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
         &[
             (
-                vec![
-                    "NORMAL · 2 rows",
-                    "Local: cached, confirming",
-                    "selected: core",
-                ],
+                vec!["NORMAL · 2 rows", "Local: cached", "selected: core"],
                 b"jW".to_vec(),
             ),
             (
@@ -17544,11 +17539,7 @@ fn inventory_actions_on_a_cached_checkout_deleted_between_runs_observe_it_first(
         &mut command,
         &[
             (
-                vec![
-                    "NORMAL · 2 rows",
-                    "Local: cached, confirming",
-                    "selected: alpha",
-                ],
+                vec!["NORMAL · 2 rows", "Local: cached", "selected: alpha"],
                 b"r".to_vec(),
             ),
             (
@@ -17568,7 +17559,7 @@ fn inventory_actions_on_a_cached_checkout_deleted_between_runs_observe_it_first(
                     "Batch / Unregister",
                     "pair: BLOCKED alpha",
                     "stale: checkout is gone or unreadable",
-                    "Local: cached, confirming",
+                    "Local: cached",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -17615,11 +17606,7 @@ fn inventory_removal_of_a_cached_checkout_dirtied_between_runs_lists_the_observe
         &mut command,
         &[
             (
-                vec![
-                    "NORMAL · 2 rows",
-                    "Local: cached, confirming",
-                    "selected: alpha",
-                ],
+                vec!["NORMAL · 2 rows", "Local: cached", "selected: alpha"],
                 Vec::new(),
             ),
             (
@@ -17645,4 +17632,97 @@ fn inventory_removal_of_a_cached_checkout_dirtied_between_runs_lists_the_observe
         },
     );
     assert!(alpha.join("notes").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_kept_catalogs_show_at_once_on_a_remote_launch_and_never_fetch_with_remote_off() {
+    let fixture = RemoteFixture::new();
+    let cache = fixture
+        .config
+        .parent()
+        .unwrap()
+        .join("lager-test-cache/inventory.json");
+    run_inventory_pty_actions(
+        &mut fixture.command(&["tui", "--remote"]),
+        &[(
+            [&REMOTE_READY[..], &["Local: ready"][..]].concat(),
+            b"q".to_vec(),
+        )],
+        32,
+        132,
+    );
+    assert_eq!(
+        (fixture.gh_requests(), fixture.bitbucket.requests()),
+        (2, 2)
+    );
+
+    // Remote off: the kept catalogs add no rows and nothing is fetched.
+    run_inventory_pty_actions(
+        &mut fixture.command(&["tui"]),
+        &[
+            (
+                vec![
+                    "NORMAL · 2 rows",
+                    "Local + declarations · remote off",
+                    "absent: cached, fetched",
+                ],
+                REMOTE_MENU.to_vec(),
+            ),
+            (
+                vec!["Enable remote", "pair: bitbucket.org off", "off · fetched "],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["All actions", "absent: Enable remote"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 2 rows", "absent: All actions"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        (fixture.gh_requests(), fixture.bitbucket.requests()),
+        (2, 2)
+    );
+
+    // A fetch of an earlier day reads as its date. Noon UTC keeps the day in most time zones.
+    let mut saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&cache).unwrap()).unwrap();
+    saved["catalogs"]["bitbucket.org"]["fetched"]["secs_since_epoch"] = 1_767_355_200.into();
+    fs::write(&cache, saved.to_string()).unwrap();
+    fixture.hold_gh();
+    fixture.bitbucket.hold();
+    run_inventory_pty_actions_with_hook(
+        &mut fixture.command(&["tui", "--remote"]),
+        &[
+            (
+                vec![
+                    "NORMAL · 6 rows",
+                    "bitbucket.org: refreshing, 1 cached, fetched 2026-01-0",
+                ],
+                Vec::new(),
+            ),
+            (
+                vec!["NORMAL · 6 rows", "bitbucket.org: ready, 1 candidate"],
+                b"q".to_vec(),
+            ),
+        ],
+        24,
+        80,
+        |action| {
+            if action == 0 {
+                fixture.release_gh();
+                fixture.bitbucket.open_from(0);
+            }
+        },
+    );
+    assert_eq!(
+        (fixture.gh_requests(), fixture.bitbucket.requests()),
+        (4, 4)
+    );
 }

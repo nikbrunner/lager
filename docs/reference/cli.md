@@ -117,7 +117,7 @@ The proof covers what the remote-tracking refs held at the last fetch; Lager doe
 
 ## Inventory
 
-The screen reads top to bottom: a header bar with the mode, the visible row count with the visible worktree rows counted apart (`10 rows · 4 worktrees`) and, once one has occurred, the problem count; the source line; the search row; the unbordered table with a mark column; the status line, which shows the current state only; and the hint footer. The grid has the columns repository, owner, local, branch, status and registration. The owner is the first folder of the row's path below the root, so `~/repos/imfusion/cp/repo` shows `imfusion`; a path outside the root, or a repository directly in the root, shows `—`. Rows are ordered by owner, then by the repository name shown, both ignoring case, with rows that have no owner last; the order holds through refreshes and search narrows the ordered list. `status --json` keeps its row-key order. The grid shows the widest of three column sets that fits the terminal: all six columns from 113 columns, without registration from 99 columns, and below that repository, branch and status. A hidden column is not drawn, and Inspect still shows its value. The table shows short repository names and `~`-relative paths; Inspect shows the full values, the origin among them. A row is selected whole, without shifting its text, and there is no permanent detail pane or cell focus. Query, cursor, marks and cached provider answers last for one run.
+The screen reads top to bottom: a header bar with the mode, the visible row count with the visible worktree rows counted apart (`10 rows · 4 worktrees`) and, once one has occurred, the problem count; the source line; the search row; the unbordered table with a mark column; the status line, which shows the current state only; and the hint footer. The grid has the columns repository, owner, local, branch, status and registration. The owner is the first folder of the row's path below the root, so `~/repos/imfusion/cp/repo` shows `imfusion`; a path outside the root, or a repository directly in the root, shows `—`. Rows are ordered by owner, then by the repository name shown, both ignoring case, with rows that have no owner last; the order holds through refreshes and search narrows the ordered list. `status --json` keeps its row-key order. The grid shows the widest of three column sets that fits the terminal: all six columns from 113 columns, without registration from 99 columns, and below that repository, branch and status. A hidden column is not drawn, and Inspect still shows its value. The table shows short repository names and `~`-relative paths; Inspect shows the full values, the origin among them. A row is selected whole, without shifting its text, and there is no permanent detail pane or cell focus. Query, cursor and marks last for one run; the checkouts and the provider answers carry over to the next run through the inventory cache.
 
 `tui` starts from declarations and local
 Git roots beneath the configured root. It makes no provider request until remote
@@ -156,15 +156,16 @@ The inventory opens with the checkouts the last inventory run found, by path
 and origin, while its scan starts. Their branch and changes are pending, and
 their linked worktrees follow the scan. The scan wins: a kept checkout the
 first scan does not find leaves the table, even when that scan is incomplete, a
-new one joins it, and a changed origin replaces the kept one. Only `lager tui`
-reads and writes this cache, `inventory.json` in the cache directory; every
-other command scans from scratch.
+new one joins it, and a changed origin replaces the kept one. The cache also
+keeps the provider answers of the last run, which Remote discovery describes.
+Only `lager tui` reads and writes this cache, `inventory.json` in the cache
+directory; every other command scans from scratch.
 
 The source line under the header says how far the local sources are:
 `Local + declarations · remote off` once the scan has read everything and every
-Git status is in, otherwise `Local: cached, confirming` while the rows still
-come from the last run, `Local: scanning`, `Local: incomplete, still
-scanning`, `Local: incomplete`, or `Local: ready` for a finished scan while Git
+Git status is in, otherwise `Local: cached` while the rows still come from the
+last run, `Local: scanning`, `Local: incomplete, still scanning`,
+`Local: incomplete`, or `Local: ready` for a finished scan while Git
 status is pending or remote discovery is on, followed by `status: N pending` while Git
 observations are outstanding. A scan that could not read a path shows one
 warning line above the state, `! Scan incomplete:` with each unreadable path and
@@ -580,10 +581,21 @@ rows do.
 Providers load in the background, one request each. Local rows, navigation,
 search and marks work meanwhile, and the rows of a provider appear when it
 answered. The source line under the header names every provider with its state:
-`loading… N s`, `ready, N candidates`, `failed`, or `refreshing, N cached
-(stale)` while rows of an earlier answer are still shown. A failed provider
-leaves the other providers' rows in place. Its error is the status line's state
-and a problem, so the inventory exits `1`. When only the catalog or one
+`loading… N s`, `ready, N candidates`, `failed`, or `refreshing, N cached,
+fetched WHEN` while rows of an earlier answer are still shown. `WHEN` is the
+time of that answer, or its date when it came on an earlier day.
+
+The inventory keeps each provider's last answer in its cache, so a later run
+starts from it. With remote discovery off, nothing is fetched and the kept
+answers add no rows. Once remote discovery is on, through `--remote` or the
+menu, the kept answers show at once as `refreshing, N cached, fetched WHEN`
+while every provider is fetched again. A kept answer has no expiry; while
+remote discovery is on, "Refresh all enabled providers" fetches it again. A
+changed configuration file starts the next run without the kept answers, as it
+does for the checkouts, and an answer whose provider settings or wildcards
+changed during a run is not kept. A failed provider leaves the other providers'
+rows in place. Its error is the status line's state and a problem, so the
+inventory exits `1`. When only the catalog or one
 wildcard of a provider fails, the provider reads `failed` and keeps the rows the
 rest of its answer returned. A request without an answer after 30 seconds is
 ended and fails, also while Git or a hook holds the terminal; the failure shows
@@ -598,7 +610,7 @@ The Remote discovery menu lists the providers and these entries:
 | Retry failed providers | Fetches the failed providers again and no other. |
 | Refresh all enabled providers | Fetches every provider again; the cached rows stay until the answers arrive. |
 | Include archived | Switches the archive preference. While remote discovery is on, the running requests are dropped and every provider is fetched again. |
-| Disable remote | Drops the running requests, hides the rows the providers added and removes their marks, naming them in the status line. The answers of this run and the archive preference stay for the next enable. |
+| Disable remote | Drops the running requests, hides the rows the providers added and removes their marks, naming them in the status line. The answers and the archive preference stay for the next enable, and the source line reads `remote off · N cached, fetched WHEN`. |
 
 An answer to a request that was dropped by disabling, a refresh or the archive
 preference is ignored. `R` reloads the configuration and rescans the disk; it

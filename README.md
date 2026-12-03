@@ -135,12 +135,11 @@ npx skills add nikbrunner/lager --skill lager  # installs from GitHub
 
 ## Roadmap
 
-Lager covers declarations and wildcards, guarded clone and removal, the inventory TUI with provider discovery, worktrees and Rex sessions. Open work lives in [GitHub issues](https://github.com/nikbrunner/lager/issues).
+Lager covers declarations and wildcards, guarded clone and removal, the inventory TUI with provider discovery that opens from the last run's cache, worktrees and Rex sessions. Open work lives in [GitHub issues](https://github.com/nikbrunner/lager/issues).
 
 Next:
 
 - Daily use on Linux.
-- An inventory that opens instantly from a cache and refreshes in the background.
 - Deeper provider integration through `gh` and `bkt`, and opening repositories in editors and other apps.
 
 Out of scope:

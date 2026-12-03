@@ -11,7 +11,7 @@ pub enum RepositoryRefError {
     Malformed(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepositoryRef {
     pub clone_url: String,
     pub host: String,
@@ -20,7 +20,7 @@ pub struct RepositoryRef {
     pub wildcard: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepositorySummary {
     pub reference: RepositoryRef,
     pub archived: bool,
@@ -28,7 +28,8 @@ pub struct RepositorySummary {
     pub visibility: Option<Visibility>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Visibility {
     Public,
     Private,

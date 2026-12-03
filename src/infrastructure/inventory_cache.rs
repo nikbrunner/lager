@@ -1,5 +1,7 @@
-//! `inventory.json` in lager's cache directory: the checkouts the last inventory run found.
+//! `inventory.json` in lager's cache directory: the checkouts the last inventory run found and
+//! the provider answers it accepted.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -7,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::inventory::OriginFact;
 use crate::application::ports::{CachedInventory, InventoryCache};
+use crate::application::remote::ProviderCache;
 use crate::infrastructure::config::{cache_dir, seahash};
 
 const SCHEMA: u32 = 1;
@@ -30,6 +33,7 @@ struct Document {
     /// A hash of the configuration file's bytes.
     config: String,
     checkouts: Vec<Checkout>,
+    catalogs: BTreeMap<String, ProviderCache>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,6 +64,7 @@ impl InventoryCache for InventoryFile {
                 .into_iter()
                 .map(|checkout| (PathBuf::from(checkout.path), checkout.origin))
                 .collect(),
+            catalogs: document.catalogs,
         })
     }
 
@@ -91,6 +96,7 @@ impl InventoryCache for InventoryFile {
                     })
                 })
                 .collect(),
+            catalogs: inventory.catalogs.clone(),
         };
         let bytes = serde_json::to_vec(&document).map_err(|error| failed(&error))?;
         std::fs::create_dir_all(&self.dir).map_err(|error| failed(&error))?;
@@ -115,10 +121,13 @@ impl InventoryCache for InventoryFile {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
 
     use super::{FILE, InventoryFile};
     use crate::application::inventory::OriginFact;
     use crate::application::ports::{CachedInventory, InventoryCache};
+    use crate::application::remote::ProviderCache;
+    use crate::domain::repository::{RepositoryRef, RepositorySummary, Visibility};
 
     fn fixture() -> (tempfile::TempDir, InventoryFile, PathBuf, PathBuf) {
         let temp = tempfile::tempdir().unwrap();
@@ -147,6 +156,20 @@ mod tests {
                     OriginFact::Unsupported("../relative".to_owned()),
                 ),
             ],
+            catalogs: [(
+                "github.com".to_owned(),
+                ProviderCache {
+                    members: vec![RepositorySummary {
+                        reference: RepositoryRef::parse("github.com/org/attic").unwrap(),
+                        archived: true,
+                        visibility: Some(Visibility::Private),
+                    }],
+                    fetched: SystemTime::UNIX_EPOCH
+                        + Duration::from_nanos(1_764_000_000_123_456_789),
+                },
+            )]
+            .into_iter()
+            .collect(),
         }
     }
 

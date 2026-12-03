@@ -3,6 +3,7 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use crate::application::inventory::OriginFact;
+use crate::application::remote::ProviderCache;
 use crate::domain::config::Config;
 use crate::domain::repository::RepositoryRef;
 use crate::domain::state::LocalState;
@@ -111,10 +112,12 @@ pub trait SessionRecords {
     ) -> Result<T, String>;
 }
 
-/// The checkouts an inventory scan found, by path and origin.
+/// The checkouts an inventory scan found, by path and origin, and the provider answers the
+/// inventory accepted, by host.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CachedInventory {
     pub checkouts: Vec<(PathBuf, OriginFact)>,
+    pub catalogs: BTreeMap<String, ProviderCache>,
 }
 
 /// The inventory the last inventory run saw, kept on this machine for the next one.

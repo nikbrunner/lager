@@ -50,7 +50,7 @@ pub enum ProviderPhase {
 }
 
 /// What the provider last returned, and when.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProviderCache {
     pub members: Vec<RepositorySummary>,
     pub fetched: SystemTime,
@@ -214,6 +214,34 @@ impl<S: ProviderSource> RemoteDiscovery<S> {
             .values()
             .filter_map(|provider| provider.cached.as_ref())
             .flat_map(|cache| cache.members.iter().cloned())
+            .collect()
+    }
+
+    /// Takes the answers an earlier run kept, for the configured providers that have none yet.
+    /// Nothing is fetched; they show once remote discovery is enabled. Members with an unsafe
+    /// clone URL are dropped, as `accept` drops them.
+    pub fn restore(&mut self, catalogs: BTreeMap<String, ProviderCache>) {
+        for (host, mut cache) in catalogs {
+            if let Some(provider) = self
+                .providers
+                .get_mut(&host)
+                .filter(|provider| provider.cached.is_none())
+            {
+                cache.members.retain(|member| {
+                    validate_reference_safety(&member.reference.clone_url).is_ok()
+                });
+                provider.cached = Some(cache);
+            }
+        }
+    }
+
+    /// The answers worth keeping for a later run: each provider's last one, unless the
+    /// configuration changed what it was built from.
+    pub fn catalogs(&self) -> BTreeMap<String, ProviderCache> {
+        self.providers
+            .iter()
+            .filter(|(_, provider)| !provider.config_changed)
+            .filter_map(|(host, provider)| Some((host.clone(), provider.cached.clone()?)))
             .collect()
     }
 
@@ -1601,6 +1629,78 @@ mod tests {
         assert_eq!(provider.phase, ProviderPhase::Idle);
         assert!(provider.stale() && provider.config_changed);
         assert_eq!(identities(&remote), ["a.example/org/one"]);
+        assert!(remote.catalogs().is_empty());
+    }
+
+    #[test]
+    fn restored_catalogs_show_only_while_enabled_and_only_for_configured_providers() {
+        let stub = Stub::new(&["a.example", "b.example"]);
+        let mut remote = discovery(&stub);
+        let kept = |name: &str| ProviderCache {
+            members: vec![member(name)],
+            fetched: SystemTime::UNIX_EPOCH + Duration::from_secs(1_000),
+        };
+        remote.restore(
+            [
+                ("a.example".to_owned(), kept("a.example/org/one")),
+                ("gone.example".to_owned(), kept("gone.example/org/two")),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        assert!(remote.members().is_empty());
+        assert!(stub.requests().is_empty());
+        assert_eq!(
+            remote.catalogs(),
+            [("a.example".to_owned(), kept("a.example/org/one"))]
+                .into_iter()
+                .collect()
+        );
+
+        remote.enable();
+        stub.wait_for_requests(2);
+        assert_eq!(identities(&remote), ["a.example/org/one"]);
+        assert!(remote.providers()["a.example"].stale());
+        stub.answer_host("a.example", 0, Ok(vec![member("a.example/org/three")]));
+        settle(&mut remote, &["a.example"]);
+        assert_eq!(identities(&remote), ["a.example/org/three"]);
+        let saved = remote.catalogs();
+        assert_eq!(saved.len(), 1);
+        assert_ne!(
+            saved["a.example"].fetched,
+            kept("a.example/org/one").fetched
+        );
+
+        // An answer of this run is not replaced by a restored one.
+        remote.restore(
+            [("a.example".to_owned(), kept("a.example/org/one"))]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(identities(&remote), ["a.example/org/three"]);
+    }
+
+    #[test]
+    fn restored_members_with_unsafe_clone_urls_are_dropped() {
+        let stub = Stub::new(&["a.example"]);
+        let mut remote = discovery(&stub);
+        let mut unsafe_member = member("a.example/org/leak");
+        unsafe_member.reference.clone_url = "https://user:secret@a.example/org/leak.git".to_owned();
+        remote.restore(
+            [(
+                "a.example".to_owned(),
+                ProviderCache {
+                    members: vec![member("a.example/org/one"), unsafe_member],
+                    fetched: SystemTime::UNIX_EPOCH,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        );
+        assert_eq!(
+            remote.catalogs()["a.example"].members,
+            [member("a.example/org/one")]
+        );
     }
 
     struct PublicRemote {
