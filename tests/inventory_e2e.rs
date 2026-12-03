@@ -17423,18 +17423,8 @@ fn inventory_a_removal_leaves_the_removed_checkout_out_of_the_cache_before_the_r
             &format!("git@github.com:org/{name}.git"),
         );
     }
-    // Holds the status of `beta` only, so the rescan after the removal cannot finish.
-    fs::create_dir_all(&tools).unwrap();
-    fs::write(
-        tools.join("git"),
-        format!(
-            "#!/bin/sh\nif [ \"$3\" = status ]; then case \"$2\" in *beta) while [ ! -e {} ]; do /bin/sleep 0.02; done ;; esac; fi\nexec {} \"$@\"\n",
-            shell_word(&release),
-            shell_word(&support::real_tool("git")),
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    // The rescan after the removal cannot finish while `beta` is held.
+    held_beta_status_git(&tools, &release);
     fs::write(&release, "").unwrap();
 
     run_inventory_pty_actions_with_hook(
@@ -17476,4 +17466,183 @@ fn inventory_a_removal_leaves_the_removed_checkout_out_of_the_cache_before_the_r
         },
     );
     assert!(!root.join("org/alpha").exists());
+}
+
+/// A `git` that holds `status` of a checkout whose path ends in `beta` until `release` exists.
+#[cfg(unix)]
+fn held_beta_status_git(tools: &std::path::Path, release: &std::path::Path) {
+    fs::create_dir_all(tools).unwrap();
+    fs::write(
+        tools.join("git"),
+        format!(
+            "#!/bin/sh\nif [ \"$3\" = status ]; then case \"$2\" in *beta) while [ ! -e {} ]; do /bin/sleep 0.02; done ;; esac; fi\nexec {} \"$@\"\n",
+            shell_word(release),
+            shell_word(&support::real_tool("git")),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Declared `alpha` and `beta` under the session sandbox; a first run that finishes its scan
+/// keeps both in the cache. The sandbox's PATH holds a `git` that holds `beta` once `release`
+/// is gone. Returns home, config, release and the sandbox's Rex state.
+#[cfg(unix)]
+fn cached_alpha_and_beta(
+    temp: &std::path::Path,
+) -> (
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let home = temp.join("home");
+    let config = temp.join("config.toml");
+    let release = temp.join("release");
+    fs::write(
+        &config,
+        format!(
+            "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n[[repositories]]\nurl = \"github.com/org/beta\"\n{SESSION_SECTION}"
+        ),
+    )
+    .unwrap();
+    for name in ["alpha", "beta"] {
+        tracked_repo(
+            &home.join("repos/org").join(name),
+            &format!("git@github.com:org/{name}.git"),
+        );
+    }
+    let (mut command, state) = session_tui(temp, &home, &config);
+    held_beta_status_git(&temp.join("rex/bin"), &release);
+    fs::write(&release, "").unwrap();
+    run_inventory_pty_actions(
+        &mut command,
+        &[(
+            vec!["NORMAL · 2 rows", "Local + declarations"],
+            b"q".to_vec(),
+        )],
+        32,
+        132,
+    );
+    fs::remove_file(&release).unwrap();
+    let cache = temp.join("lager-test-cache/inventory.json");
+    assert!(fs::read_to_string(cache).unwrap().contains("org/alpha"));
+    (home, config, release, state)
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_actions_on_a_cached_checkout_deleted_between_runs_observe_it_first() {
+    let temp = temp_dir();
+    let (home, config, release, state) = cached_alpha_and_beta(temp.path());
+    let alpha = home.join("repos/org/alpha");
+    fs::remove_dir_all(&alpha).unwrap();
+    let declared = fs::read_to_string(&config).unwrap();
+    let (mut command, _) = session_tui(temp.path(), &home, &config);
+
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                vec![
+                    "NORMAL · 2 rows",
+                    "Local: cached, confirming",
+                    "selected: alpha",
+                ],
+                b"r".to_vec(),
+            ),
+            (
+                vec!["Remove only unavailable: changes are not observed yet"],
+                b"s".to_vec(),
+            ),
+            (
+                vec!["Open session unavailable: not a Git checkout"],
+                b"w".to_vec(),
+            ),
+            (
+                vec!["Worktrees unavailable: not a Git checkout"],
+                b"m\rj\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Batch / Unregister",
+                    "pair: BLOCKED alpha",
+                    "stale: checkout is gone or unreadable",
+                    "Local: cached, confirming",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Batch /"], Vec::new()),
+            (
+                vec![
+                    "NORMAL · 2 rows",
+                    "Local + declarations",
+                    "selected: alpha",
+                    "missing",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        1,
+        |action| {
+            if action == 5 {
+                fs::write(&release, "").unwrap();
+            }
+        },
+    );
+    assert!(!alpha.exists());
+    assert_eq!(fs::read_to_string(&config).unwrap(), declared);
+    assert_eq!(rex_calls(&state, "do - --json"), 0);
+    let cached = fs::read_to_string(temp.path().join("lager-test-cache/inventory.json")).unwrap();
+    assert!(
+        !cached.contains("org/alpha") && cached.contains("org/beta"),
+        "{cached}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_removal_of_a_cached_checkout_dirtied_between_runs_lists_the_observed_loss() {
+    let temp = temp_dir();
+    let (home, config, release, _) = cached_alpha_and_beta(temp.path());
+    let alpha = home.join("repos/org/alpha");
+    fs::write(alpha.join("notes"), "untracked\n").unwrap();
+    let (mut command, _) = session_tui(temp.path(), &home, &config);
+
+    run_inventory_pty_actions_with_hook(
+        &mut command,
+        &[
+            (
+                vec![
+                    "NORMAL · 2 rows",
+                    "Local: cached, confirming",
+                    "selected: alpha",
+                ],
+                Vec::new(),
+            ),
+            (
+                vec!["NORMAL · 2 rows", "Local + declarations", "selected: alpha"],
+                b"r".to_vec(),
+            ),
+            (
+                vec![
+                    "Remove checkouts / keep registration",
+                    "LOSS ACKNOWLEDGMENT REQUIRED alpha",
+                    "  - untracked files",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Remove checkouts /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 0 {
+                fs::write(&release, "").unwrap();
+            }
+        },
+    );
+    assert!(alpha.join("notes").exists());
 }
