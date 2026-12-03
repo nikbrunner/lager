@@ -3,7 +3,8 @@
 //! lager takes on a provider's repositories, which `remote_actions` must allow.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -84,6 +85,29 @@ struct Response {
     host: String,
     request: u64,
     answer: ProviderAnswer,
+}
+
+/// Whether a kept reference reads as a provider built it: see `RemoteDiscovery::restore`.
+fn restorable(reference: &RepositoryRef) -> bool {
+    let plain = |segment: &String| {
+        let mut components = Path::new(segment).components();
+        components.next() == Some(Component::Normal(OsStr::new(segment)))
+            && components.next().is_none()
+    };
+    RepositoryRef::parse(&reference.clone_url).is_ok_and(|parsed| {
+        (
+            &parsed.clone_url,
+            &parsed.host,
+            &parsed.path,
+            parsed.wildcard,
+        ) == (
+            &reference.clone_url,
+            &reference.host,
+            &reference.path,
+            reference.wildcard,
+        )
+    }) && !reference.destination_segments.is_empty()
+        && reference.destination_segments.iter().all(plain)
 }
 
 /// The wildcard declarations of the configuration; their members join the provider catalogs.
@@ -218,8 +242,10 @@ impl<S: ProviderSource> RemoteDiscovery<S> {
     }
 
     /// Takes the answers an earlier run kept, for the configured providers that have none yet.
-    /// Nothing is fetched; they show once remote discovery is enabled. Members with an unsafe
-    /// clone URL are dropped, as `accept` drops them.
+    /// Nothing is fetched; they show once remote discovery is enabled. A member is kept only
+    /// when its clone URL parses to its clone URL, host, path and wildcard, which drops an
+    /// unsafe clone URL, and when each destination segment is one plain path component. The
+    /// segments are not compared with the parse, since a provider rewrites them after it.
     pub fn restore(&mut self, catalogs: BTreeMap<String, ProviderCache>) {
         for (host, mut cache) in catalogs {
             if let Some(provider) = self
@@ -227,9 +253,7 @@ impl<S: ProviderSource> RemoteDiscovery<S> {
                 .get_mut(&host)
                 .filter(|provider| provider.cached.is_none())
             {
-                cache.members.retain(|member| {
-                    validate_reference_safety(&member.reference.clone_url).is_ok()
-                });
+                cache.members.retain(|member| restorable(&member.reference));
                 provider.cached = Some(cache);
             }
         }
@@ -1691,6 +1715,51 @@ mod tests {
                 "a.example".to_owned(),
                 ProviderCache {
                     members: vec![member("a.example/org/one"), unsafe_member],
+                    fetched: SystemTime::UNIX_EPOCH,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        );
+        assert_eq!(
+            remote.catalogs()["a.example"].members,
+            [member("a.example/org/one")]
+        );
+    }
+
+    #[test]
+    fn restored_members_that_climb_out_or_name_an_absolute_destination_are_dropped() {
+        let stub = Stub::new(&["a.example"]);
+        let mut remote = discovery(&stub);
+        let mut edited = member("a.example/org/two");
+        edited.reference.path = "org/../../outside".to_owned();
+        edited.reference.destination_segments = ["a.example", "org", "..", "..", "outside"]
+            .map(str::to_owned)
+            .to_vec();
+        let mut absolute = member("a.example/org/three");
+        absolute.reference.destination_segments = ["/etc", "three"].map(str::to_owned).to_vec();
+        // Only the segments are edited here; the clone URL still parses to the rest.
+        let segments = |segments: &[&str]| {
+            let mut edited = member("a.example/org/four");
+            edited.reference.destination_segments = segments
+                .iter()
+                .map(|segment| (*segment).to_owned())
+                .collect();
+            edited
+        };
+        remote.restore(
+            [(
+                "a.example".to_owned(),
+                ProviderCache {
+                    members: vec![
+                        member("a.example/org/one"),
+                        edited,
+                        absolute,
+                        segments(&["..", "outside"]),
+                        segments(&["org/four"]),
+                        segments(&["org", "four/"]),
+                        segments(&[]),
+                    ],
                     fetched: SystemTime::UNIX_EPOCH,
                 },
             )]

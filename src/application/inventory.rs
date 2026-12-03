@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use crate::application::ports::{ProviderCatalog, ProviderFailure, RemoteState, Visibility};
 use crate::domain::config::{Config, RepositoryDeclaration};
-use crate::domain::repository::{RepositoryRef, RepositorySummary};
+use crate::domain::repository::{RepositoryRef, RepositorySummary, normalize_remote};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InventoryReport {
@@ -163,6 +163,14 @@ pub enum OriginFact {
 }
 
 impl OriginFact {
+    /// The fact of an origin URL as Git reports it: its identity, when it has one.
+    pub fn of_url(original: String) -> Self {
+        match normalize_remote(&original) {
+            Ok(identity) => Self::Supported { original, identity },
+            Err(_) => Self::Unsupported(original),
+        }
+    }
+
     pub fn display(&self) -> String {
         match self {
             Self::Absent => "No origin".to_owned(),
@@ -203,8 +211,15 @@ pub struct LocalCheckout {
 }
 
 impl LocalCheckout {
-    /// A checkout known from an earlier run, with Git observations pending.
+    /// A checkout known from an earlier run, with Git observations pending. Its identity is
+    /// derived from the origin URL again, never taken from the cache.
     pub fn cached(path: PathBuf, origin: OriginFact) -> Self {
+        let origin = match origin {
+            OriginFact::Supported { original, .. } | OriginFact::Unsupported(original) => {
+                OriginFact::of_url(original)
+            }
+            fact @ (OriginFact::Absent | OriginFact::Error(_)) => fact,
+        };
         let identity = match &origin {
             OriginFact::Supported { identity, .. } => Some(identity.clone()),
             _ => None,
@@ -1442,25 +1457,57 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_checkout_takes_the_identity_its_origin_gives() {
+        let supported = |original: &str, identity: &str| OriginFact::Supported {
+            original: original.to_owned(),
+            identity: identity.to_owned(),
+        };
+        for (cached, expected) in [
+            (
+                supported("git@github.com:org/real.git", "github.com/evil/other"),
+                supported("git@github.com:org/real.git", "github.com/org/real"),
+            ),
+            (
+                OriginFact::Unsupported("git@github.com:org/real.git".to_owned()),
+                supported("git@github.com:org/real.git", "github.com/org/real"),
+            ),
+            (
+                supported("not-a-url", "github.com/evil/other"),
+                OriginFact::Unsupported("not-a-url".to_owned()),
+            ),
+            (OriginFact::Absent, OriginFact::Absent),
+        ] {
+            let checkout = LocalCheckout::cached(PathBuf::from("/r/x"), cached);
+            let identity = match &expected {
+                OriginFact::Supported { identity, .. } => Some(identity.clone()),
+                _ => None,
+            };
+            assert_eq!((checkout.origin, checkout.identity), (expected, identity));
+        }
+    }
+
+    #[test]
     fn cached_checkouts_build_the_rows_of_their_scan_with_observations_pending() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("home");
         let root = home.join("repos");
         let config = config(&[("github.com/org/alpha", &[]), ("github.com/org/*", &[])]);
+        // Origins as the scan reports them, so each identity is the one its URL gives.
+        let scanned = |path: PathBuf, origin: OriginFact| LocalCheckout {
+            branch: ObservationField::Known("main".to_owned()),
+            changes: ObservationField::Clean,
+            ..LocalCheckout::cached(path, origin)
+        };
+        let url = |url: &str| OriginFact::of_url(url.to_owned());
         let mut observed = vec![
-            checkout(root.join("org/alpha"), "github.com/org/alpha"),
-            checkout(root.join("org/beta"), "github.com/org/beta"),
-            checkout(root.join("elsewhere/gamma"), "github.com/other/gamma"),
-            LocalCheckout {
-                origin: OriginFact::Absent,
-                identity: None,
-                ..checkout(root.join("scratch"), "unused")
-            },
-            LocalCheckout {
-                origin: OriginFact::Unsupported("../relative".to_owned()),
-                identity: None,
-                ..checkout(root.join("odd"), "unused")
-            },
+            scanned(root.join("org/alpha"), url("git@github.com:org/alpha.git")),
+            scanned(root.join("org/beta"), url("git@github.com:org/beta.git")),
+            scanned(
+                root.join("elsewhere/gamma"),
+                url("git@github.com:other/gamma.git"),
+            ),
+            scanned(root.join("scratch"), OriginFact::Absent),
+            scanned(root.join("odd"), url("not-a-url")),
         ];
         observed[1].changes = ObservationField::Dirty("1 modified".to_owned());
         let build = |checkouts: Vec<LocalCheckout>| {

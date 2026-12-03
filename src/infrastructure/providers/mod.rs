@@ -394,3 +394,65 @@ pub(crate) mod test_support {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::time::SystemTime;
+
+    use super::{ConfiguredProviders, apply_prefix};
+    use crate::application::remote::{ProviderCache, RemoteBounds, RemoteDiscovery};
+    use crate::domain::config::{Config, ProviderConfig};
+    use crate::domain::repository::{RepositoryRef, RepositorySummary};
+
+    #[test]
+    fn answers_as_the_providers_build_them_survive_a_restore() {
+        let provider = |preset: &str, prefix: &str| ProviderConfig {
+            preset: preset.to_owned(),
+            prefix: prefix.to_owned(),
+            ..Default::default()
+        };
+        let config = Config {
+            root: "repos".to_owned(),
+            providers: BTreeMap::from([
+                ("github.com".to_owned(), provider("github", "work")),
+                (
+                    "bb.example".to_owned(),
+                    provider("bitbucket-data-center", ""),
+                ),
+            ]),
+            repositories: Vec::new(),
+        };
+        let providers = ConfiguredProviders::from_config(&config).unwrap();
+        let built = |host: &str, url: &str| {
+            let summary = RepositorySummary {
+                reference: RepositoryRef::parse(url).unwrap(),
+                archived: false,
+                visibility: None,
+            };
+            apply_prefix(summary, providers.adapter(host).unwrap())
+        };
+        let kept = |members: Vec<RepositorySummary>| ProviderCache {
+            members,
+            fetched: SystemTime::UNIX_EPOCH,
+        };
+        let prefixed = built("github.com", "git@github.com:org/one.git");
+        let project = built("bb.example", "ssh://git@bb.example:7999/PROJ/dcrepo.git");
+        let personal = built("bb.example", "ssh://git@bb.example:7999/~alice/own.git");
+        for (member, segments) in [
+            (&prefixed, ["work", "org", "one"].as_slice()),
+            (&project, ["PROJ", "dcrepo"].as_slice()),
+            (&personal, ["alice", "own"].as_slice()),
+        ] {
+            assert_eq!(member.reference.destination_segments, segments);
+        }
+        let catalogs = BTreeMap::from([
+            ("github.com".to_owned(), kept(vec![prefixed])),
+            ("bb.example".to_owned(), kept(vec![project, personal])),
+        ]);
+
+        let mut remote = RemoteDiscovery::new(providers, Vec::new(), RemoteBounds::default());
+        remote.restore(catalogs.clone());
+        assert_eq!(remote.catalogs(), catalogs);
+    }
+}

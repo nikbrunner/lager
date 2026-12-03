@@ -16,7 +16,6 @@ use crate::application::inventory::{
     CheckoutState, InventoryFilesystem, LinkedWorktree, LocalCheckout, LocalScan, ObservationField,
     OriginFact, ROOT_MISSING, ScanDiagnostic,
 };
-use crate::domain::repository::normalize_remote;
 
 pub struct LocalInventoryFilesystem;
 
@@ -559,13 +558,7 @@ fn inspect_checkout(
     mut failed: impl FnMut(String),
 ) -> Option<LocalCheckout> {
     let origin = match git_output(path, ["remote", "get-url", "origin"], cancel) {
-        Ok(origin) => {
-            let original = origin.trim().to_owned();
-            match normalize_remote(&original) {
-                Ok(identity) => OriginFact::Supported { original, identity },
-                Err(_) => OriginFact::Unsupported(original),
-            }
-        }
+        Ok(origin) => OriginFact::of_url(origin.trim().to_owned()),
         Err(ProbeError::Cancelled) => return None,
         Err(error @ ProbeError::Exit { code: Some(2), .. }) => {
             match git_output(path, ["remote"], cancel) {

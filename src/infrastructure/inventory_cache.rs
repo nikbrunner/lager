@@ -1,7 +1,7 @@
 //! `inventory.json` in lager's cache directory: the checkouts the last inventory run found and
 //! the provider answers it accepted.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::application::inventory::OriginFact;
 use crate::application::ports::{CachedInventory, InventoryCache};
 use crate::application::remote::ProviderCache;
+use crate::domain::repository::validate_reference_safety;
 use crate::infrastructure::config::{cache_dir, seahash};
 
 const SCHEMA: u32 = 1;
@@ -58,10 +59,12 @@ impl InventoryCache for InventoryFile {
             && document.lager_version == env!("LAGER_VERSION")
             && document.root == root
             && document.config == config;
+        let mut seen = HashSet::new();
         current.then(|| CachedInventory {
             checkouts: document
                 .checkouts
                 .into_iter()
+                .filter(|checkout| seen.insert(checkout.path.clone()))
                 .map(|checkout| (PathBuf::from(checkout.path), checkout.origin))
                 .collect(),
             catalogs: document.catalogs,
@@ -88,7 +91,14 @@ impl InventoryCache for InventoryFile {
             checkouts: inventory
                 .checkouts
                 .iter()
-                .filter(|(_, origin)| !matches!(origin, OriginFact::Error(_)))
+                .filter(|(_, origin)| match origin {
+                    OriginFact::Error(_) => false,
+                    // An origin carrying credentials, a query or a fragment never reaches disk.
+                    OriginFact::Unsupported(original) => {
+                        validate_reference_safety(original).is_ok()
+                    }
+                    OriginFact::Absent | OriginFact::Supported { .. } => true,
+                })
                 .filter_map(|(path, origin)| {
                     Some(Checkout {
                         path: path.to_str()?.to_owned(),
@@ -242,6 +252,12 @@ mod tests {
             root.join("broken"),
             OriginFact::Error("git failed".to_owned()),
         ));
+        saved.checkouts.push((
+            root.join("tok"),
+            OriginFact::Unsupported(
+                "https://x-access-token:TOKEN@github.com/org/tok.git".to_owned(),
+            ),
+        ));
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
@@ -250,6 +266,20 @@ mod tests {
                 OriginFact::Absent,
             ));
         }
+        store.save(&root, &config, &saved).unwrap();
+        assert_eq!(store.load(&root, &config), Some(inventory(&root)));
+        let written = std::fs::read_to_string(store.dir.join(FILE)).unwrap();
+        assert!(!written.contains("TOKEN"));
+    }
+
+    #[test]
+    fn a_path_saved_twice_loads_once() {
+        let (_temp, store, root, config) = fixture();
+        let mut saved = inventory(&root);
+        saved.checkouts.push((
+            root.join("scratch"),
+            OriginFact::Unsupported("other".to_owned()),
+        ));
         store.save(&root, &config, &saved).unwrap();
         assert_eq!(store.load(&root, &config), Some(inventory(&root)));
     }
