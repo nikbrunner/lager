@@ -29,7 +29,8 @@ use crate::application::inventory::{
     SessionProblems,
 };
 use crate::application::ports::{
-    Desktop, EnsureEvent, EnsureReporter, HookRunner, HostError, ProviderCatalog, ToolInspector,
+    CachedInventory, Desktop, EnsureEvent, EnsureReporter, HookRunner, HostError, InventoryCache,
+    ProviderCatalog, ToolInspector,
 };
 use crate::application::remote::{
     self, ProviderPhase, ProviderState, RemoteBounds, RemoteDiscovery,
@@ -46,6 +47,7 @@ use crate::infrastructure::inventory::{
     WorktreeDiscovery, WorktreeEvent, probe_checkout, probe_worktree,
     start_local_scan_with_context, start_worktree_discovery,
 };
+use crate::infrastructure::inventory_cache::InventoryFile;
 use crate::infrastructure::providers::ConfiguredProviders;
 use crate::infrastructure::rex::Rex;
 use crate::infrastructure::session_record::SessionFile;
@@ -102,6 +104,8 @@ pub fn run(config_path: &Path, args: InventoryArgs, interrupted: impl Fn() -> Op
         TerminalSession::draw_loading,
         || {
             let mut session = InventorySession::new(config, config_path.to_path_buf(), home, root);
+            session.cache = Some(Box::new(InventoryFile::default()));
+            session.restore_cache();
             session.bindings = bindings;
             session.notice = warning_notice(warnings);
             session.remote.set_include_archived(args.include_archived);
@@ -195,6 +199,12 @@ struct InventorySession {
     /// Worktree observations of this generation that failed while the rows were hidden; they
     /// become problems once the rows are shown.
     worktree_problems: Vec<String>,
+    /// Keeps the checkouts between runs; `None` keeps nothing.
+    cache: Option<Box<dyn InventoryCache>>,
+    /// The checkouts came from the cache, and no scan of this run has finished yet.
+    confirming: bool,
+    /// A scan of this run has finished, so its checkouts are worth keeping.
+    scanned: bool,
 }
 
 /// What a session worker reports back.
@@ -268,6 +278,9 @@ impl InventorySession {
             worktrees_ready: false,
             announce_worktrees: false,
             worktree_problems: Vec::new(),
+            cache: None,
+            confirming: false,
+            scanned: false,
             remote,
             remote_rows: Vec::new(),
             remote_cached: 0,
@@ -302,6 +315,44 @@ impl InventorySession {
         };
         session.list_sessions();
         session
+    }
+
+    /// Starts from the checkouts the last run saw, with their Git observations pending, until
+    /// the scan confirms them. Leaves `scan.complete` and `complete` alone.
+    fn restore_cache(&mut self) {
+        let Some(cached) = self
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.load(&self.root, &self.config_path))
+        else {
+            return;
+        };
+        self.scan.checkouts = cached
+            .checkouts
+            .into_iter()
+            .map(|(path, origin)| model::LocalCheckout::cached(path, origin))
+            .collect();
+        self.confirming = !self.scan.checkouts.is_empty();
+    }
+
+    /// Keeps the checkouts for the next run, leaving out `removed`, once a scan of this run has
+    /// finished. A failed write only costs the next run its head start.
+    fn save_cache(&self, removed: &[PathBuf]) {
+        let Some(cache) = self.cache.as_ref().filter(|_| self.scanned) else {
+            return;
+        };
+        let checkouts = self
+            .scan
+            .checkouts
+            .iter()
+            .filter(|checkout| !removed.contains(&checkout.path))
+            .map(|checkout| (checkout.path.clone(), checkout.origin.clone()))
+            .collect();
+        let _ = cache.save(
+            &self.root,
+            &self.config_path,
+            &CachedInventory { checkouts },
+        );
     }
 
     /// Inventory rows are a snapshot of scan events, not a reason to probe the filesystem again
@@ -474,6 +525,7 @@ impl InventorySession {
             self.scan.checkouts.push(checkout);
             self.scan.stale_paths.retain(|stale| stale != path);
             self.cached_report = None;
+            self.save_cache(&[]);
         }
     }
 
@@ -715,11 +767,15 @@ impl InventorySession {
                     self.complete = true;
                     self.scan.complete = true;
                     self.scan.incomplete |= incomplete;
-                    if !self.scan.incomplete {
+                    // Cached checkouts this scan did not find go even when it is incomplete.
+                    let confirming = std::mem::take(&mut self.confirming);
+                    if !self.scan.incomplete || confirming {
                         self.scan
                             .checkouts
                             .retain(|checkout| self.scan.pending_paths.contains(&checkout.path));
                     }
+                    self.scanned = true;
+                    self.save_cache(&[]);
                     self.discovery = Some(start_worktree_discovery(
                         self.scan
                             .checkouts
@@ -1018,8 +1074,16 @@ impl InventorySession {
                 (count > 0).then(|| format!("{count} {}", outcome_label(outcome).to_lowercase()))
             })
             .collect::<Vec<_>>();
+            let removed = batch
+                .targets
+                .iter()
+                .zip(&batch.results)
+                .filter(|(_, result)| action.removes() && result.outcome == Outcome::Succeeded)
+                .filter_map(|(target, _)| target.path.clone())
+                .collect::<Vec<_>>();
             self.message = Some(format!("{}: {}", action.label(), counts.join(", ")));
             refresh(self);
+            self.save_cache(&removed);
         }
         started
     }
@@ -3366,6 +3430,7 @@ fn source_line(session: &InventorySession, report: &InventoryReport) -> String {
         })
         .count();
     let local = match (session.complete, report.incomplete) {
+        (false, false) if session.confirming => "Local: cached, confirming",
         (false, false) => "Local: scanning",
         (false, true) => "Local: incomplete, still scanning",
         (true, true) => "Local: incomplete",
@@ -6994,7 +7059,7 @@ fn abbreviate_name(name: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::rc::Rc;
     use std::sync::mpsc;
 
@@ -7006,6 +7071,7 @@ mod tests {
         CheckoutState, InventoryFilesystem, InventoryRow, LocalCheckout, LocalScan,
         ObservationField, OriginFact, RegistrationState, RowKey,
     };
+    use crate::application::ports::{CachedInventory, InventoryCache};
     use crate::domain::config::Config;
     use crate::infrastructure::inventory::LocalInventoryFilesystem;
     use crate::infrastructure::inventory::{ScanContext, ScanEvent, ScanHandle, TargetSnapshot};
@@ -7122,6 +7188,9 @@ mod tests {
             worktrees_ready: false,
             announce_worktrees: false,
             worktree_problems: Vec::new(),
+            cache: None,
+            confirming: false,
+            scanned: false,
         };
 
         session.receive_events();
@@ -7568,6 +7637,196 @@ mod tests {
         assert_eq!(
             session.scan_revision,
             LocalInventoryFilesystem.config_revision(&path)
+        );
+    }
+
+    type Saved = Rc<RefCell<Vec<CachedInventory>>>;
+
+    struct FakeCache {
+        stored: Option<CachedInventory>,
+        saved: Saved,
+    }
+
+    impl InventoryCache for FakeCache {
+        fn load(&self, _root: &Path, _config_path: &Path) -> Option<CachedInventory> {
+            self.stored.clone()
+        }
+
+        fn save(
+            &self,
+            _root: &Path,
+            _config_path: &Path,
+            inventory: &CachedInventory,
+        ) -> Result<(), String> {
+            self.saved.borrow_mut().push(inventory.clone());
+            Ok(())
+        }
+    }
+
+    fn origin(identity: &str) -> OriginFact {
+        OriginFact::Supported {
+            original: format!("git@{identity}.git"),
+            identity: identity.to_owned(),
+        }
+    }
+
+    /// A session restored from `cached`, fed scan events through the returned sender.
+    fn restored_session(
+        temp: &Path,
+        cached: Vec<(PathBuf, OriginFact)>,
+    ) -> (
+        InventorySession,
+        mpsc::Sender<ScanEvent>,
+        ScanContext,
+        Saved,
+    ) {
+        let path = temp.join("config.toml");
+        std::fs::create_dir_all(temp.join("repos")).unwrap();
+        std::fs::write(&path, "root = \"repos\"\n").unwrap();
+        let (config, ..) = crate::infrastructure::config::load_inventory(&path).unwrap();
+        let root = config.resolve_root(temp).unwrap();
+        let mut session = InventorySession::new(config, path.clone(), temp.to_path_buf(), root);
+        let (sender, receiver) = mpsc::channel();
+        std::mem::replace(&mut session.worker, ScanHandle::for_test(receiver)).detach();
+        let saved = Saved::default();
+        session.cache = Some(Box::new(FakeCache {
+            stored: Some(CachedInventory { checkouts: cached }),
+            saved: Rc::clone(&saved),
+        }));
+        session.restore_cache();
+        let context = ScanContext {
+            generation: session.generation,
+            config_revision: LocalInventoryFilesystem.config_revision(&path),
+            root: session.root.clone(),
+            worktrees: false,
+        };
+        (session, sender, context, saved)
+    }
+
+    fn found(path: &Path, origin: OriginFact, context: &ScanContext) -> [ScanEvent; 2] {
+        std::fs::create_dir_all(path).unwrap();
+        let identity = match &origin {
+            OriginFact::Supported { identity, .. } => Some(identity.clone()),
+            _ => None,
+        };
+        [
+            ScanEvent::Discovered {
+                path: path.to_path_buf(),
+                context: context.clone(),
+                target: TargetSnapshot::capture_for_test(path.to_path_buf()),
+            },
+            ScanEvent::Checkout {
+                checkout: LocalCheckout {
+                    path: path.to_path_buf(),
+                    identity,
+                    origin,
+                    branch: ObservationField::Known("main".to_owned()),
+                    changes: ObservationField::Clean,
+                    worktrees: Vec::new(),
+                },
+                context: context.clone(),
+                target: TargetSnapshot::capture_for_test(path.to_path_buf()),
+                content_current: true,
+            },
+        ]
+    }
+
+    #[test]
+    fn a_new_session_has_no_cache_to_read_or_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.toml");
+        std::fs::write(&path, "root = \"repos\"\n").unwrap();
+        let (config, ..) = crate::infrastructure::config::load_inventory(&path).unwrap();
+        let root = config.resolve_root(temp.path()).unwrap();
+        let session = InventorySession::new(config, path, temp.path().to_path_buf(), root);
+        assert!(session.cache.is_none());
+    }
+
+    #[test]
+    fn restored_checkouts_show_pending_until_an_incomplete_scan_drops_what_it_missed() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repos");
+        let (alpha, beta, delta) = (root.join("alpha"), root.join("beta"), root.join("delta"));
+        let (mut session, sender, context, saved) = restored_session(
+            temp.path(),
+            vec![
+                (alpha.clone(), origin("github.com/org/alpha")),
+                (beta.clone(), origin("github.com/org/beta")),
+            ],
+        );
+
+        let report = session.report().unwrap();
+        let paths = report
+            .rows
+            .iter()
+            .map(|row| (row.observed_path.clone().unwrap(), row.origin.clone()))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            paths,
+            std::collections::BTreeSet::from([
+                (alpha.clone(), "git@github.com/org/alpha.git".to_owned()),
+                (beta.clone(), "git@github.com/org/beta.git".to_owned()),
+            ])
+        );
+        assert!(report.rows.iter().all(|row| {
+            row.branch == ObservationField::Pending && row.changes == ObservationField::Pending
+        }));
+        assert!(!session.complete && !session.scan.complete);
+        assert!(
+            super::source_line(&session, &report)
+                .starts_with("Local: cached, confirming · status: 2 pending")
+        );
+        let beta_row = report
+            .rows
+            .iter()
+            .find(|row| row.observed_path.as_ref() == Some(&beta))
+            .unwrap();
+        let beta_key = beta_row.key.clone();
+        session.marks.toggle(beta_row);
+
+        for event in found(&alpha, origin("github.com/org/renamed"), &context)
+            .into_iter()
+            .chain(found(&delta, OriginFact::Absent, &context))
+        {
+            sender.send(event).unwrap();
+        }
+        session.receive_events();
+        let report = session.report().unwrap();
+        assert_eq!(session.marks.reconcile(&report.rows, session.complete), 0);
+        assert!(session.marks.contains(&beta_key));
+        assert!(saved.borrow().is_empty());
+
+        sender
+            .send(ScanEvent::Complete {
+                incomplete: true,
+                context,
+            })
+            .unwrap();
+        session.receive_events();
+        let report = session.report().unwrap();
+        let paths = report
+            .rows
+            .iter()
+            .map(|row| (row.observed_path.clone().unwrap(), row.origin.clone()))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            paths,
+            std::collections::BTreeSet::from([
+                (alpha.clone(), "git@github.com/org/renamed.git".to_owned()),
+                (delta.clone(), "No origin".to_owned()),
+            ])
+        );
+        assert_eq!(session.marks.reconcile(&report.rows, session.complete), 1);
+        assert!(!session.confirming);
+        assert!(super::source_line(&session, &report).starts_with("Local: incomplete"));
+        assert_eq!(
+            *saved.borrow(),
+            [CachedInventory {
+                checkouts: vec![
+                    (alpha, origin("github.com/org/renamed")),
+                    (delta, OriginFact::Absent),
+                ],
+            }]
         );
     }
 

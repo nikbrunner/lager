@@ -17184,3 +17184,296 @@ fn inventory_worktree_popup_add_starts_no_second_open() {
     );
     assert_eq!(rex_calls(&state, "do - --json"), 1);
 }
+
+/// A `git` that holds `status` until `release` exists.
+#[cfg(unix)]
+fn held_status_git(tools: &std::path::Path, release: &std::path::Path) {
+    fs::create_dir_all(tools).unwrap();
+    let git = tools.join("git");
+    fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\nif [ \"$3\" = status ]; then while [ ! -e {} ]; do /bin/sleep 0.02; done; fi\nexec {} \"$@\"\n",
+            shell_word(release),
+            shell_word(&support::real_tool("git")),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Runs the inventory until its scan has finished, so it keeps what it found for the next run.
+#[cfg(unix)]
+fn finished_launch(home: &std::path::Path, config: &std::path::Path, rows: &str) {
+    run_inventory_pty_actions(
+        support::lager(home, config).arg("tui"),
+        &[(vec![rows, "Local + declarations"], b"q".to_vec())],
+        32,
+        132,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_second_launch_shows_the_checkouts_the_first_saw_while_the_scan_confirms() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    let tools = temp.path().join("tools");
+    let release = temp.path().join("release");
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    init_repo(
+        &root.join("org/alpha"),
+        "git@github.com:org/alpha.git",
+        true,
+    );
+    init_repo_without_origin(&root.join("scratch/zephyr"));
+    held_status_git(&tools, &release);
+    finished_launch(&home, &config, "NORMAL · 2 rows");
+    let cache = temp.path().join("lager-test-cache/inventory.json");
+    assert!(fs::read_to_string(&cache).unwrap().contains("zephyr"));
+
+    fs::remove_dir_all(root.join("scratch/zephyr")).unwrap();
+    run_inventory_pty_actions_with_hook(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (
+                vec![
+                    "NORMAL · 2 rows",
+                    "Local: cached, confirming · status: 2 pending",
+                    "zephyr",
+                ],
+                b"/alpha".to_vec(),
+            ),
+            (vec!["SEARCH ·", "1 row"], b"\x1b".to_vec()),
+            (vec!["NORMAL ·", "/ alpha"], b"\r".to_vec()),
+            (
+                vec!["INSPECT", "pair: Origin git@github.com:org/alpha.git"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL ·", "absent: Inspect /"], b"\x7f".to_vec()),
+            (
+                vec!["NORMAL · 2 rows", "Local: cached, confirming", "zephyr"],
+                Vec::new(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "Local + declarations", "absent: zephyr"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 5 {
+                fs::write(&release, "").unwrap();
+            }
+        },
+    );
+    let cached = fs::read_to_string(&cache).unwrap();
+    assert!(
+        cached.contains("org/alpha") && !cached.contains("zephyr"),
+        "{cached}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_corrupt_cache_or_an_edited_config_gives_a_cold_launch_that_rewrites_the_cache() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let config = temp.path().join("config.toml");
+    let tools = temp.path().join("tools");
+    let release = temp.path().join("release");
+    let cache = temp.path().join("lager-test-cache/inventory.json");
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    init_repo(
+        &home.join("repos/org/alpha"),
+        "git@github.com:org/alpha.git",
+        true,
+    );
+    held_status_git(&tools, &release);
+    fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    fs::write(&cache, "{\"schema_version\": 1, \"che").unwrap();
+    let cold_launch = || {
+        run_inventory_pty_actions_with_hook(
+            support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+            &[
+                (
+                    vec!["NORMAL · 1 row", "Local: scanning", "absent: confirming"],
+                    Vec::new(),
+                ),
+                (
+                    vec!["NORMAL · 1 row", "Local + declarations"],
+                    b"q".to_vec(),
+                ),
+            ],
+            32,
+            132,
+            |action| {
+                if action == 0 {
+                    fs::write(&release, "").unwrap();
+                }
+            },
+        );
+        fs::remove_file(&release).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&cache).unwrap()).unwrap();
+        assert!(saved.to_string().contains("org/alpha"), "{saved}");
+        saved["config"].clone()
+    };
+
+    let before = cold_launch();
+    fs::write(&config, "root = \"repos\"\n# edited\n").unwrap();
+    let after = cold_launch();
+    assert_ne!(before, after);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_the_cursor_keeps_its_row_while_the_scan_confirms_the_cache_and_worktrees_arrive() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), "");
+    tracked_repo(
+        &core.parent().unwrap().join("zulu"),
+        "git@github.com:org/zulu.git",
+    );
+    let tools = temp.path().join("tools");
+    let release = temp.path().join("release");
+    held_status_git(&tools, &release);
+    finished_launch(&home, &config, "NORMAL · 2 rows");
+
+    run_inventory_pty_actions_with_hook(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (
+                vec![
+                    "NORMAL · 2 rows",
+                    "Local: cached, confirming",
+                    "selected: core",
+                ],
+                b"jW".to_vec(),
+            ),
+            (
+                vec!["selected: zulu", "Worktrees loading…", "absent: └ hot"],
+                Vec::new(),
+            ),
+            (
+                vec![
+                    "NORMAL · 2 rows · 2 worktrees",
+                    "└ hot",
+                    "Local + declarations",
+                    "selected: zulu",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 1 {
+                fs::write(&release, "").unwrap();
+            }
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ls_and_status_never_write_the_inventory_cache() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let config = temp.path().join("config.toml");
+    fs::write(
+        &config,
+        "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/alpha\"\n",
+    )
+    .unwrap();
+    init_repo(
+        &home.join("repos/org/alpha"),
+        "git@github.com:org/alpha.git",
+        true,
+    );
+    init_repo_without_origin(&home.join("repos/scratch"));
+    for command in ["ls", "status"] {
+        let run = output(support::lager(&home, &config).arg(command));
+        assert!(
+            run.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+    assert!(!temp.path().join("lager-test-cache/inventory.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_removal_leaves_the_removed_checkout_out_of_the_cache_before_the_rescan() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    let tools = temp.path().join("tools");
+    let release = temp.path().join("release");
+    let cache = temp.path().join("lager-test-cache/inventory.json");
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    for name in ["alpha", "beta"] {
+        tracked_repo(
+            &root.join("org").join(name),
+            &format!("git@github.com:org/{name}.git"),
+        );
+    }
+    // Holds the status of `beta` only, so the rescan after the removal cannot finish.
+    fs::create_dir_all(&tools).unwrap();
+    fs::write(
+        tools.join("git"),
+        format!(
+            "#!/bin/sh\nif [ \"$3\" = status ]; then case \"$2\" in *beta) while [ ! -e {} ]; do /bin/sleep 0.02; done ;; esac; fi\nexec {} \"$@\"\n",
+            shell_word(&release),
+            shell_word(&support::real_tool("git")),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&release, "").unwrap();
+
+    run_inventory_pty_actions_with_hook(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 2 rows", "Local + declarations", "selected: alpha"],
+                b"r".to_vec(),
+            ),
+            (
+                vec!["Remove checkouts / keep registration"],
+                b"j\r".to_vec(),
+            ),
+            (
+                vec!["Remove only: 1 succeeded", "Local: scanning"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "Local + declarations"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 0 {
+                let saved = fs::read_to_string(&cache).unwrap();
+                assert!(saved.contains("org/alpha"), "{saved}");
+                fs::remove_file(&release).unwrap();
+            }
+            if action == 2 {
+                let saved = fs::read_to_string(&cache).unwrap();
+                assert!(
+                    !saved.contains("org/alpha") && saved.contains("org/beta"),
+                    "{saved}"
+                );
+                fs::write(&release, "").unwrap();
+            }
+        },
+    );
+    assert!(!root.join("org/alpha").exists());
+}

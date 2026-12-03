@@ -153,7 +153,8 @@ pub enum ObservationField {
 
 /// The raw origin is retained separately from the normalized identity: only an observed absence
 /// is rendered as `No origin`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum OriginFact {
     Absent,
     Supported { original: String, identity: String },
@@ -199,6 +200,24 @@ pub struct LocalCheckout {
     pub changes: ObservationField,
     /// Linked worktrees whose directory exists, sorted by path.
     pub worktrees: Vec<LinkedWorktree>,
+}
+
+impl LocalCheckout {
+    /// A checkout known from an earlier run, with Git observations pending.
+    pub fn cached(path: PathBuf, origin: OriginFact) -> Self {
+        let identity = match &origin {
+            OriginFact::Supported { identity, .. } => Some(identity.clone()),
+            _ => None,
+        };
+        Self {
+            path,
+            identity,
+            origin,
+            branch: ObservationField::Pending,
+            changes: ObservationField::Pending,
+            worktrees: Vec::new(),
+        }
+    }
 }
 
 /// The message of the informational diagnostic a scan reports for a root that does not exist:
@@ -1420,6 +1439,71 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report.rows[0].checkout, CheckoutState::Unreadable);
+    }
+
+    #[test]
+    fn cached_checkouts_build_the_rows_of_their_scan_with_observations_pending() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let root = home.join("repos");
+        let config = config(&[("github.com/org/alpha", &[]), ("github.com/org/*", &[])]);
+        let mut observed = vec![
+            checkout(root.join("org/alpha"), "github.com/org/alpha"),
+            checkout(root.join("org/beta"), "github.com/org/beta"),
+            checkout(root.join("elsewhere/gamma"), "github.com/other/gamma"),
+            LocalCheckout {
+                origin: OriginFact::Absent,
+                identity: None,
+                ..checkout(root.join("scratch"), "unused")
+            },
+            LocalCheckout {
+                origin: OriginFact::Unsupported("../relative".to_owned()),
+                identity: None,
+                ..checkout(root.join("odd"), "unused")
+            },
+        ];
+        observed[1].changes = ObservationField::Dirty("1 modified".to_owned());
+        let build = |checkouts: Vec<LocalCheckout>| {
+            build_inventory(
+                &crate::infrastructure::inventory::LocalInventoryFilesystem,
+                &config,
+                &temp.path().join("config.toml"),
+                &home,
+                LocalScan {
+                    checkouts,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let cached = build(
+            observed
+                .iter()
+                .map(|checkout| {
+                    LocalCheckout::cached(checkout.path.clone(), checkout.origin.clone())
+                })
+                .collect(),
+        );
+        let scanned = build(observed);
+        let keys = |report: &InventoryReport| {
+            report
+                .rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.key.clone(),
+                        row.origin.clone(),
+                        row.registration.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&cached), keys(&scanned));
+        for row in cached.rows.iter().filter(|row| row.observed_path.is_some()) {
+            assert_eq!(row.branch, ObservationField::Pending, "{:?}", row.key);
+            assert_eq!(row.changes, ObservationField::Pending, "{:?}", row.key);
+            assert!(row.worktrees.is_empty());
+        }
     }
 
     #[test]

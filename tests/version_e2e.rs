@@ -70,6 +70,7 @@ fn overlay_current_sources(source: &Path, destination: &Path) {
         "src/infrastructure/filesystem.rs",
         "src/infrastructure/git.rs",
         "src/infrastructure/inventory.rs",
+        "src/infrastructure/inventory_cache.rs",
         "src/infrastructure/mod.rs",
         "src/infrastructure/rex.rs",
         "src/infrastructure/session_record.rs",

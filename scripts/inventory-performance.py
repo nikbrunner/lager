@@ -331,9 +331,15 @@ def local_done(screen):
     return finished and "pending" not in source
 
 
+def wipe_cache(env):
+    """Removes the inventory the last run kept, so the next launch starts without it."""
+    shutil.rmtree(env["LAGER_CACHE_DIR"], ignore_errors=True)
+
+
 def startup(binary, env, config, runs, rows=32, cols=132):
     first, completion = [], []
     for _ in range(runs):
+        wipe_cache(env)
         pty = Pty([binary, "--config", config, "tui"], rows, cols, env)
         try:
             first.append((pty.wait_for(usable, 30) - pty.started) * 1000)
@@ -402,6 +408,7 @@ def interactive(binary, env, config, events, refresh=True, rows=32, cols=132):
     for name, measure in (("search", search_events), ("navigation", navigation_events)):
         if refresh:
             # During a local refresh: R restarts the scan whenever the previous one finished.
+            wipe_cache(env)
             pty = Pty([binary, "--config", config, "tui"], rows, cols, env)
             try:
                 pty.wait_for(sources_done, 120)
@@ -416,6 +423,7 @@ def interactive(binary, env, config, events, refresh=True, rows=32, cols=132):
                 pty.close()
             results[name + "_during_refresh"] = (samples[:events], sent)
         # While the stub provider holds its answer, after the local scan and Git status finished.
+        wipe_cache(env)
         pty = Pty([binary, "--config", config, "tui", "--remote"], rows, cols, env)
         try:
             pty.wait_for(lambda s: usable(s) and provider_only(s), PROVIDER_DELAY)
@@ -484,9 +492,10 @@ def main():
             env, config, unreadable = make_fixture(directory, size, args.worktrees)
             result = {"mix": counts(size), "worktrees_per_tenth_clean": args.worktrees}
             if not args.provider_only:
-                # Lager keeps no cache between processes, so every launch is cold: no Lager
-                # run cache and no flushed OS disk caches; the cold series starts right after fixture generation, the warm series
-                # after three discarded launches have warmed the OS caches.
+                # Every launch starts without the inventory Lager keeps between runs, and the OS
+                # disk caches are not flushed; the cold series starts right after fixture
+                # generation, the warm series after three discarded launches have warmed the OS
+                # caches.
                 first, done = startup(args.binary, env, config, args.runs)
                 result["startup_cold_first_frame"] = summary(first, 250)
                 result["startup_cold_source_completion"] = summary(done)

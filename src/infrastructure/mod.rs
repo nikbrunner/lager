@@ -5,6 +5,7 @@ pub mod filesystem;
 pub mod fzf;
 pub mod git;
 pub mod inventory;
+pub(crate) mod inventory_cache;
 pub mod providers;
 pub(crate) mod rex;
 pub(crate) mod session_record;

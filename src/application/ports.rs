@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
+use crate::application::inventory::OriginFact;
 use crate::domain::config::Config;
 use crate::domain::repository::RepositoryRef;
 use crate::domain::state::LocalState;
@@ -108,6 +109,25 @@ pub trait SessionRecords {
         &self,
         change: impl FnOnce(&mut BTreeMap<PathBuf, Recorded>) -> T,
     ) -> Result<T, String>;
+}
+
+/// The checkouts an inventory scan found, by path and origin.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CachedInventory {
+    pub checkouts: Vec<(PathBuf, OriginFact)>,
+}
+
+/// The inventory the last inventory run saw, kept on this machine for the next one.
+pub trait InventoryCache {
+    /// `None` when nothing was saved for this lager version, `root` and configuration file,
+    /// or the saved inventory cannot be read.
+    fn load(&self, root: &Path, config_path: &Path) -> Option<CachedInventory>;
+    fn save(
+        &self,
+        root: &Path,
+        config_path: &Path,
+        inventory: &CachedInventory,
+    ) -> Result<(), String>;
 }
 
 pub trait ConfigurationFilesystem {

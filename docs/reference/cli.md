@@ -152,9 +152,18 @@ marked`, `r` with `Remove only unavailable: a worktree is removed in the
 Worktrees popup`, and the repository and GitHub actions with `a worktree belongs
 to the repository above`. Mark visible concrete rows leaves worktree rows out.
 
+The inventory opens with the checkouts the last inventory run found, by path
+and origin, while its scan starts. Their branch and changes are pending, and
+their linked worktrees follow the scan. The scan wins: a kept checkout the
+first scan does not find leaves the table, even when that scan is incomplete, a
+new one joins it, and a changed origin replaces the kept one. Only `lager tui`
+reads and writes this cache, `inventory.json` in the cache directory; every
+other command scans from scratch.
+
 The source line under the header says how far the local sources are:
 `Local + declarations · remote off` once the scan has read everything and every
-Git status is in, otherwise `Local: scanning`, `Local: incomplete, still
+Git status is in, otherwise `Local: cached, confirming` while the rows still
+come from the last run, `Local: scanning`, `Local: incomplete, still
 scanning`, `Local: incomplete`, or `Local: ready` for a finished scan while Git
 status is pending or remote discovery is on, followed by `status: N pending` while Git
 observations are outstanding. A scan that could not read a path shows one

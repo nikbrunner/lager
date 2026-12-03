@@ -207,6 +207,8 @@ error: could not parse config /home/dev/.config/lager/config.toml: session: unkn
 
 Lager records which session it opened for which checkout in `sessions.json`, beside the configuration lock under `LAGER_CACHE_DIR` or `$HOME/.cache/lager`. The record belongs to this machine and is never written to the configuration.
 
+`lager tui` keeps the checkouts its last scan found, by path and origin, in `inventory.json` in the same directory, and starts the next run from them. The file holds its schema version, the lager version, the resolved root and a hash of the configuration file; when any of them differs, or the file cannot be read, the inventory starts without it. Deleting the file costs only that head start.
+
 ## Inventory key maps
 
 Shortcuts live under `[inventory.keys.<mode>]`. The modes are `normal`, `menu`,
