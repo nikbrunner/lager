@@ -205,6 +205,9 @@ struct InventorySession {
     confirming: bool,
     /// A scan of this run has finished, so its checkouts are worth keeping.
     scanned: bool,
+    /// Checkouts a batch removed, left out of every save until a scan started after the
+    /// removal finishes.
+    removed: Vec<PathBuf>,
 }
 
 /// What a session worker reports back.
@@ -281,6 +284,7 @@ impl InventorySession {
             cache: None,
             confirming: false,
             scanned: false,
+            removed: Vec::new(),
             remote,
             remote_rows: Vec::new(),
             remote_cached: 0,
@@ -337,10 +341,10 @@ impl InventorySession {
         self.remote.restore(cached.catalogs);
     }
 
-    /// Keeps the checkouts, leaving out `removed`, and the provider answers for the next run,
+    /// Keeps the checkouts, leaving out `self.removed`, and the provider answers for the next run,
     /// once a scan of this run has finished. A failed write only costs the next run its head
     /// start.
-    fn save_cache(&self, removed: &[PathBuf]) {
+    fn save_cache(&self) {
         let Some(cache) = self.cache.as_ref().filter(|_| self.scanned) else {
             return;
         };
@@ -353,7 +357,7 @@ impl InventorySession {
             .scan
             .checkouts
             .iter()
-            .filter(|checkout| !removed.contains(&checkout.path))
+            .filter(|checkout| !self.removed.contains(&checkout.path))
             .map(|checkout| (checkout.path.clone(), checkout.origin.clone()))
             .collect();
         let _ = cache.save(
@@ -536,7 +540,7 @@ impl InventorySession {
             self.scan.checkouts.push(checkout);
             self.scan.stale_paths.retain(|stale| stale != path);
             self.cached_report = None;
-            self.save_cache(&[]);
+            self.save_cache();
         }
     }
 
@@ -671,7 +675,7 @@ impl InventorySession {
     fn receive_events(&mut self) {
         let (mut received, failures) = self.remote.poll();
         if received {
-            self.save_cache(&[]);
+            self.save_cache();
         }
         while let Ok((identity, state, discovery)) = self.lookup_results.1.try_recv() {
             // A lookup started with remote discovery off fails quietly: the origin stays alone.
@@ -789,7 +793,8 @@ impl InventorySession {
                             .retain(|checkout| self.scan.pending_paths.contains(&checkout.path));
                     }
                     self.scanned = true;
-                    self.save_cache(&[]);
+                    self.removed.clear();
+                    self.save_cache();
                     self.discovery = Some(start_worktree_discovery(
                         self.scan
                             .checkouts
@@ -1096,8 +1101,9 @@ impl InventorySession {
                 .filter_map(|(target, _)| target.path.clone())
                 .collect::<Vec<_>>();
             self.message = Some(format!("{}: {}", action.label(), counts.join(", ")));
+            self.removed.extend(removed);
             refresh(self);
-            self.save_cache(&removed);
+            self.save_cache();
         }
         started
     }
@@ -5823,6 +5829,8 @@ fn refresh(session: &mut InventorySession) {
 
 fn quit(session: &mut InventorySession) -> i32 {
     session.worker.cancel();
+    // A cancelled scan may still report `Complete`, so nothing it saw is saved.
+    session.cache = None;
     session.receive_events();
     session.problems.exit_code()
 }
@@ -7235,6 +7243,7 @@ mod tests {
             cache: None,
             confirming: false,
             scanned: false,
+            removed: Vec::new(),
         };
 
         session.receive_events();
@@ -7915,7 +7924,7 @@ mod tests {
             })
             .unwrap();
         session.receive_events();
-        session.save_cache(&[]);
+        session.save_cache();
         assert_eq!(saved.borrow().len(), 2);
 
         std::fs::write(
@@ -7923,8 +7932,59 @@ mod tests {
             "root = \"repos\"\n\n[providers.\"github.com\"]\npreset = \"github\"\n# edited\n",
         )
         .unwrap();
-        session.save_cache(&[]);
+        session.save_cache();
         assert_eq!(saved.borrow().len(), 2);
+    }
+
+    #[test]
+    fn removed_checkouts_stay_out_of_every_save_until_the_next_scan_finishes() {
+        let temp = tempfile::tempdir().unwrap();
+        let (alpha, beta) = (
+            temp.path().join("repos/alpha"),
+            temp.path().join("repos/beta"),
+        );
+        let (mut session, sender, context, saved) = restored_session(
+            temp.path(),
+            CachedInventory {
+                checkouts: Vec::new(),
+                catalogs: Default::default(),
+            },
+        );
+        let complete = || ScanEvent::Complete {
+            incomplete: false,
+            context: context.clone(),
+        };
+        let paths = |saved: &Saved| {
+            saved
+                .borrow()
+                .last()
+                .unwrap()
+                .checkouts
+                .iter()
+                .map(|(path, _)| path.clone())
+                .collect::<Vec<_>>()
+        };
+        for event in found(&alpha, OriginFact::Absent, &context)
+            .into_iter()
+            .chain(found(&beta, OriginFact::Absent, &context))
+            .chain([complete()])
+        {
+            sender.send(event).unwrap();
+        }
+        session.receive_events();
+        assert_eq!(paths(&saved), [alpha.clone(), beta.clone()]);
+
+        // As a finished batch that removed alpha leaves it, before its rescan finishes; a
+        // reprobe or a provider answer saves again meanwhile.
+        session.removed.push(alpha.clone());
+        session.save_cache();
+        session.save_cache();
+        assert_eq!(saved.borrow().len(), 3);
+        assert_eq!(paths(&saved), [beta]);
+
+        sender.send(complete()).unwrap();
+        session.receive_events();
+        assert!(session.removed.is_empty());
     }
 
     #[test]
