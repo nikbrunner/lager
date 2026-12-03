@@ -16,6 +16,7 @@ import fcntl
 import json
 import os
 import platform
+import re
 import select
 import shutil
 import signal
@@ -336,17 +337,57 @@ def wipe_cache(env):
     shutil.rmtree(env["LAGER_CACHE_DIR"], ignore_errors=True)
 
 
-def startup(binary, env, config, runs, rows=32, cols=132):
-    first, completion = [], []
+def cache_file(env):
+    return os.path.join(env["LAGER_CACHE_DIR"], "inventory.json")
+
+
+def row_count(screen):
+    """The header's row count, or None while the table frame is not drawn."""
+    match = re.search(r"NORMAL · (\d+) rows?", screen.line(0))
+    return int(match.group(1)) if match else None
+
+
+def until_complete(pty, first, timeout):
+    """Pumps until source completion; returns the read times of the full row set and of
+    completion. The full row set is the read after which the header's row count last changed
+    before completion, or the first usable frame when it never changed."""
+    settled, count = first, row_count(pty.screen)
+    if sources_done(pty.screen):
+        return settled, first
+    deadline = time.perf_counter() + timeout
+    while time.perf_counter() < deadline:
+        stamp = pty.pump(min(0.05, max(deadline - time.perf_counter(), 0)))
+        if stamp is None:
+            continue
+        current = row_count(pty.screen)
+        if current != count:
+            settled, count = stamp, current
+        if sources_done(pty.screen):
+            return settled, stamp
+    raise TimeoutError(f"sources never completed:\n{pty.screen.text()}")
+
+
+def startup(binary, env, config, runs, keep_cache=False, rows=32, cols=132):
+    """Without `keep_cache`, every launch starts without the kept inventory; with it, every
+    launch must find one. Also counts the launches whose first usable frame already held the
+    full row set, which only a kept inventory gives."""
+    first, full, completion, at_first_frame = [], [], [], 0
     for _ in range(runs):
-        wipe_cache(env)
+        if not keep_cache:
+            wipe_cache(env)
+        elif not os.path.exists(cache_file(env)):
+            raise RuntimeError("the cached series found no kept inventory")
         pty = Pty([binary, "--config", config, "tui"], rows, cols, env)
         try:
-            first.append((pty.wait_for(usable, 30) - pty.started) * 1000)
-            completion.append((pty.wait_for(sources_done, 120) - pty.started) * 1000)
+            frame = pty.wait_for(usable, 30)
+            settled, done = until_complete(pty, frame, 120)
         finally:
             pty.close()
-    return first, completion
+        first.append((frame - pty.started) * 1000)
+        full.append((settled - pty.started) * 1000)
+        completion.append((done - pty.started) * 1000)
+        at_first_frame += settled == frame
+    return first, full, completion, at_first_frame
 
 
 def search_events(pty, events, busy):
@@ -492,17 +533,22 @@ def main():
             env, config, unreadable = make_fixture(directory, size, args.worktrees)
             result = {"mix": counts(size), "worktrees_per_tenth_clean": args.worktrees}
             if not args.provider_only:
-                # Every launch starts without the inventory Lager keeps between runs, and the OS
-                # disk caches are not flushed; the cold series starts right after fixture
-                # generation, the warm series after three discarded launches have warmed the OS
-                # caches.
-                first, done = startup(args.binary, env, config, args.runs)
-                result["startup_cold_first_frame"] = summary(first, 250)
-                result["startup_cold_source_completion"] = summary(done)
-                startup(args.binary, env, config, 3)
-                first, done = startup(args.binary, env, config, args.runs)
-                result["startup_warm_first_frame"] = summary(first, 250)
-                result["startup_warm_source_completion"] = summary(done)
+                # Cold and warm launches start without the inventory Lager keeps between runs,
+                # and the OS disk caches are not flushed; the cold series starts right after
+                # fixture generation, the warm series after three discarded launches have warmed
+                # the OS caches. The cached series follows one discarded launch that keeps the
+                # inventory, and every measured launch starts from it.
+                for series, warmup in (("cold", 0), ("warm", 3), ("cached", 1)):
+                    if warmup:
+                        startup(args.binary, env, config, warmup)
+                    if series == "cached" and not os.path.exists(cache_file(env)):
+                        raise RuntimeError("the discarded launch kept no inventory")
+                    first, full, done, at_first_frame = startup(
+                        args.binary, env, config, args.runs, keep_cache=series == "cached")
+                    result[f"startup_{series}_first_frame"] = summary(first, 250)
+                    result[f"startup_{series}_full_row_set"] = summary(full)
+                    result[f"startup_{series}_source_completion"] = summary(done)
+                    result[f"startup_{series}_full_row_set_in_first_frame"] = at_first_frame
             for name, (samples, sent) in interactive(
                 args.binary, env, config, args.events, refresh=not args.provider_only
             ).items():
