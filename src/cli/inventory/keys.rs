@@ -8,7 +8,6 @@ use crate::infrastructure::config::InventoryKeyOverrides;
 pub(super) enum Mode {
     #[default]
     Normal,
-    Menu,
     Search,
     Input,
     Confirmation,
@@ -33,12 +32,9 @@ pub(super) enum Action {
     Search,
     ClearSearch,
     Inspect,
-    Menu,
     Add,
     Remove,
     Mark,
-    Register,
-    Unregister,
     Clone,
     CloneRegister,
     RemoveUnregister,
@@ -86,12 +82,9 @@ impl Action {
             Self::Search => "search",
             Self::ClearSearch => "clear_search",
             Self::Inspect => "inspect",
-            Self::Menu => "menu",
             Self::Add => "add",
             Self::Remove => "remove",
             Self::Mark => "mark",
-            Self::Register => "register",
-            Self::Unregister => "unregister",
             Self::Clone => "clone",
             Self::CloneRegister => "clone_register",
             Self::RemoveUnregister => "remove_unregister",
@@ -137,12 +130,9 @@ impl Action {
                     | Self::Search
                     | Self::ClearSearch
                     | Self::Inspect
-                    | Self::Menu
                     | Self::Mark
                     | Self::Add
                     | Self::Remove
-                    | Self::Register
-                    | Self::Unregister
                     | Self::Clone
                     | Self::CloneRegister
                     | Self::RemoveUnregister
@@ -193,21 +183,6 @@ impl Action {
                     | Self::Help
                     | Self::Quit
                     | Self::Toggle
-            ),
-            Mode::Menu => matches!(
-                self,
-                Self::Up
-                    | Self::Down
-                    | Self::PageUp
-                    | Self::PageDown
-                    | Self::Accept
-                    | Self::Cancel
-                    | Self::Help
-                    | Self::Quit
-                    | Self::Search
-                    | Self::Inspect
-                    | Self::Refresh
-                    | Self::ClearSearch
             ),
             Mode::Search | Mode::Input => {
                 matches!(self, Self::Accept | Self::Cancel | Self::Help | Self::Quit)
@@ -277,7 +252,6 @@ impl Bindings {
         use Action::*;
         let modes = [
             ("normal", Mode::Normal),
-            ("menu", Mode::Menu),
             ("search", Mode::Search),
             ("input", Mode::Input),
             ("confirmation", Mode::Confirmation),
@@ -298,8 +272,7 @@ impl Bindings {
             let typing = matches!(mode, Mode::Search | Mode::Input | Mode::Palette);
             let popup = matches!(
                 mode,
-                Mode::Menu
-                    | Mode::Inspection
+                Mode::Inspection
                     | Mode::Confirmation
                     | Mode::Worktrees
                     | Mode::Filter
@@ -318,12 +291,9 @@ impl Bindings {
                     (Search, vec!["/"]),
                     (ClearSearch, vec!["Backspace"]),
                     (Inspect, vec!["i"]),
-                    (Menu, vec!["m"]),
                     (Add, vec!["a"]),
                     (Remove, vec![]),
                     (Mark, vec!["Space"]),
-                    (Register, vec![]),
-                    (Unregister, vec![]),
                     (Clone, vec![]),
                     (CloneRegister, vec![]),
                     (RemoveUnregister, vec![]),
@@ -388,17 +358,6 @@ impl Bindings {
                 }
                 if mode == Mode::Popup {
                     defaults.push((Toggle, vec!["Space"]));
-                }
-                if mode == Mode::Menu {
-                    // These inherit normal-mode shortcuts unless the menu map explicitly
-                    // replaces them. They are added after parsing so menu navigation keeps
-                    // precedence for any conflicting keys.
-                    defaults.extend([
-                        (Search, vec![]),
-                        (Inspect, vec![]),
-                        (Refresh, vec![]),
-                        (ClearSearch, vec![]),
-                    ]);
                 }
             }
             let mut map: BTreeMap<_, _> = defaults
@@ -493,26 +452,6 @@ impl Bindings {
                     bindings.push((event, key));
                 }
                 parsed.insert(action, bindings);
-            }
-            if mode == Mode::Menu {
-                let normal = &maps[&Mode::Normal];
-                let custom = overrides.get(name);
-                for action in [Search, Inspect, Refresh, ClearSearch] {
-                    if custom.is_some_and(|bindings| bindings.contains_key(action.name())) {
-                        continue;
-                    }
-                    for (event, label) in &normal[&action] {
-                        // Menu-local bindings win so a normal shortcut can never make an
-                        // advertised menu action behave as navigation or acceptance instead.
-                        if !used.iter().any(|(used, ..)| used == event) {
-                            used.push((*event, action, label.clone()));
-                            parsed
-                                .get_mut(&action)
-                                .expect("menu action has an effective binding entry")
-                                .push((*event, label.clone()));
-                        }
-                    }
-                }
             }
             maps.insert(mode, parsed);
             config.insert(mode, explicit);
@@ -670,5 +609,27 @@ mod tests {
         let slash = parse_key("/").unwrap();
         assert_eq!(bindings.action(Mode::Worktrees, slash), Some(Action::Fetch));
         assert_eq!(bindings.keys(Mode::Worktrees, Action::Filter), ["n"]);
+    }
+
+    #[test]
+    fn the_menu_mode_and_the_menu_register_and_unregister_actions_are_unknown() {
+        let error = |mode: &str, action: &str| {
+            Bindings::load(
+                [(
+                    mode.to_owned(),
+                    [(action.to_owned(), vec!["x".to_owned()])].into(),
+                )]
+                .into(),
+            )
+            .err()
+            .expect("the name is unknown")
+        };
+        assert_eq!(error("menu", "accept"), "unknown inventory key mode `menu`");
+        for action in ["menu", "register", "unregister"] {
+            assert_eq!(
+                error("normal", action),
+                format!("unknown inventory action `normal.{action}`")
+            );
+        }
     }
 }

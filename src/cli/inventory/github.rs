@@ -1,7 +1,6 @@
-//! The Remote popup on `r`, the GitHub group of the row menu and their dialogs: open in the
-//! browser, rename, archive, visibility, create and publish, and the GitHub delete the Delete
-//! popup confirms. Every rule and check comes from the remote service the CLI verbs use; a
-//! dialog only stands in for the CLI's prompt.
+//! The Remote popup on `r` and its dialogs: open in the browser, rename, archive, visibility,
+//! create and publish, and the GitHub delete the Delete popup confirms. Every rule and check
+//! comes from the remote service the CLI verbs use; a dialog only stands in for the CLI's prompt.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,8 +15,8 @@ use ratatui::widgets::{Paragraph, Wrap};
 use super::keys::{Action, Mode};
 use super::text::TextInput;
 use super::{
-    Available, Entry, InventorySession, Menu, POPUP, Selection, View, WIDE_POPUP, choice_line,
-    cursor, dim, exact_field_lines, field_lines, first_key_hint, focus, home_relative, model,
+    Available, Entry, InventorySession, POPUP, Selection, View, WIDE_POPUP, choice_line, cursor,
+    dim, exact_field_lines, field_lines, first_key_hint, focus, home_relative, model,
     popup_body_width, refresh, rows_hint, start_batch, tint,
 };
 use crate::application::batch::{self, AddChoice, Batch, BatchAction, Eligibility};
@@ -37,7 +36,7 @@ use crate::infrastructure::providers::ConfiguredProviders;
 use crate::infrastructure::shell::Shell;
 use crate::presentation::escape;
 
-/// What a GitHub menu entry or Remote line does.
+/// What a Remote line, "Delete everywhere…" or "New repository on GitHub…" does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Act {
     Rename,
@@ -698,118 +697,18 @@ pub(super) fn draw_popup(
     );
 }
 
-/// The entries of the "On <host>" group of the Repository actions menu; empty for a row without
-/// one GitHub repository.
+/// "Delete everywhere…" for a row with one GitHub repository.
 pub(super) fn group(
     session: &InventorySession,
     row: Option<&model::InventoryRow>,
-) -> Vec<Available> {
-    let Some((row, reference)) = row.and_then(|row| Some((row, target(row, &session.config)?)))
-    else {
-        return Vec::new();
-    };
-    let known = session.github.known.get(&reference.identity());
-    let archived = known.and_then(|(archived, _)| *archived).or(row.archived);
-    let gate = |action| blocked(session, &reference, action);
-    let line = |entry, label: &str, hint: &str, blocked| {
-        let note = Some(hint.to_owned());
-        Available::new(
-            &session.bindings,
-            Menu::Repository,
-            entry,
-            label,
-            note,
-            blocked,
-        )
-    };
-    vec![
-        line(
-            Entry::Github(Act::Rename),
-            "Rename…",
-            if model::worktree_checkout(row).is_ok() {
-                "moves the checkout"
-            } else {
-                ""
-            },
-            gate(RemoteAction::Rename),
-        ),
-        if archived == Some(true) {
-            line(
-                Entry::Github(Act::Archive(false)),
-                "Unarchive",
-                "",
-                gate(RemoteAction::Archive),
-            )
-        } else {
-            line(
-                Entry::Github(Act::Archive(true)),
-                "Archive",
-                "",
-                gate(RemoteAction::Archive),
-            )
-        },
-        match visibility_of(session, &reference) {
-            Some(Visibility::Private) => line(
-                Entry::Github(Act::Visibility(Visibility::Public)),
-                "Make public…",
-                "private",
-                gate(RemoteAction::Visibility),
-            ),
-            Some(Visibility::Public) => line(
-                Entry::Github(Act::Visibility(Visibility::Private)),
-                "Make private…",
-                "public",
-                gate(RemoteAction::Visibility),
-            ),
-            _ => line(
-                Entry::Open(Menu::Visibility),
-                "Change visibility…",
-                "",
-                gate(RemoteAction::Visibility),
-            ),
-        },
-        line(
-            Entry::Github(Act::Delete),
-            "Delete everywhere…",
-            "GitHub, checkout, config",
-            gate(RemoteAction::Delete),
-        ),
-    ]
-}
-
-/// The two choices of "Change visibility…".
-pub(super) fn visibility_lines(
-    session: &InventorySession,
-    row: Option<&model::InventoryRow>,
-) -> Vec<Available> {
-    let gate = row
-        .and_then(|row| target(row, &session.config))
-        .map_or(Some("no GitHub repository".to_owned()), |reference| {
-            blocked(session, &reference, RemoteAction::Visibility)
-        });
-    let line = |entry, label: &str, blocked| {
-        let note = Some(String::new());
-        Available::new(
-            &session.bindings,
-            Menu::Visibility,
-            entry,
-            label,
-            note,
-            blocked,
-        )
-    };
-    vec![
-        line(
-            Entry::Github(Act::Visibility(Visibility::Public)),
-            "Make public…",
-            gate.clone(),
-        ),
-        line(
-            Entry::Github(Act::Visibility(Visibility::Private)),
-            "Make private…",
-            gate,
-        ),
-    ]
+) -> Option<Available> {
+    let reference = target(row?, &session.config)?;
+    Some(Available::new(
+        &session.bindings,
+        Entry::Github(Act::Delete),
+        "Delete everywhere…",
+        blocked(session, &reference, RemoteAction::Delete),
+    ))
 }
 
 /// "New repository on GitHub…" while some github provider allows create.
@@ -817,10 +716,8 @@ pub(super) fn create_line(session: &InventorySession) -> Option<Available> {
     (!create_hosts(&session.config).is_empty()).then(|| {
         Available::new(
             &session.bindings,
-            Menu::Root,
             Entry::Github(Act::Create),
             "New repository on GitHub…",
-            Some(String::new()),
             busy(session),
         )
     })

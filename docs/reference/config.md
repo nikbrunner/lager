@@ -212,7 +212,7 @@ Lager records which session it opened for which checkout in `sessions.json`, bes
 
 ## Inventory key maps
 
-Shortcuts live under `[inventory.keys.<mode>]`. The modes are `normal`, `menu`,
+Shortcuts live under `[inventory.keys.<mode>]`. The modes are `normal`,
 `search`, `input`, `confirmation`, `inspection`, `worktrees`, `filter`, `palette` and `popup`. Omitted actions inherit their
 defaults; an explicit list replaces every default key for that action.
 
@@ -230,21 +230,20 @@ page_down = ["x", "PageDown"]
 ```
 
 Normal actions are `up`, `down`, `refresh` (default `Ctrl+r`), `search`, `clear` (default Esc), `clear_search`, `inspect` (default `i`),
-`menu`, `palette` (default `Ctrl+p`), `mark`, `add`, `delete` (default `d`), `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `toggle_registration` (default `R`), `copy` (default `y`), `remote` (default `r`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `delete` opens the Delete popup of the marks or the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `toggle_registration` unregisters the current row when it is registered and registers it otherwise; with marks, it toggles every marked row by its own registration in one batch. `copy` opens the Yank popup of the current row. `remote` opens the Remote popup of the current row. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `register`, `unregister`,
-`clone`, `clone_register`, `remove`, `remove_unregister`, `open`, `retry`
-and `archives` have no default key. Bound to a key, each runs its menu entry on
-the marked rows or the current row, with the same previews, eligibility and
-outcomes; a disabled entry reports its reason instead. `remove` and
-`remove_unregister` open the Delete popup with Checkout, or Checkout and
-Registration, ticked. `open` runs `o` of the Remote popup; `retry` fetches the failed
-providers again and `archives` switches the archive preference. Menu uses navigation, paging, accept, cancel, help,
-quit, Search, Inspect, Refresh and Clear search. It inherits those last four
-normal shortcuts unless a menu override or a menu-local binding takes precedence.
-Inspection uses navigation, paging, `copy` (default `y`), which opens the Yank
-popup of the inspected row, accept, cancel, help and quit. Help popups use inspection
-bindings to scroll and close while listing the invoking mode's bindings.
-Menu, Inspect, Help and the batch preview default to Esc/q for cancel and Ctrl-Q
-for quit. Normal
+`palette` (default `Ctrl+p`), `mark`, `add`, `delete` (default `d`), `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `toggle_registration` (default `R`), `copy` (default `y`), `remote` (default `r`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `delete` opens the Delete popup of the marks or the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `toggle_registration` unregisters the current row when it is registered and registers it otherwise; with marks, it toggles every marked row by its own registration in one batch. `copy` opens the Yank popup of the current row. `remote` opens the Remote popup of the current row. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `clone`, `clone_register`,
+`remove`, `remove_unregister`, `open`, `retry`, `archives`, `rename`,
+`archive`, `visibility`, `delete_remote` and `create_remote` have no default
+key. Bound to a key, each runs its palette line on the marked rows or the
+current row, with the same previews, eligibility and outcomes; a disabled line
+reports its reason instead. `remove` and `remove_unregister` open the Delete
+popup with Checkout, or Checkout and Registration, ticked. `open`, `rename`,
+`archive` and `visibility` run `o`, `m`, `a` and `v` of the Remote popup;
+`retry` fetches the failed providers again and `archives` switches the archive
+preference. Inspection uses navigation, paging, `copy` (default `y`), which
+opens the Yank popup of the inspected row, accept, cancel, help and quit. Help
+popups use inspection bindings to scroll and close while listing the invoking
+mode's bindings. Inspect, Help and the batch preview default to Esc/q for
+cancel and Ctrl-Q for quit. Normal
 mode uses q for quit. To bind popup quit to q explicitly, also set
 `cancel = ["Esc"]` in that mode so the actions do not collide.
 
@@ -322,7 +321,7 @@ actions:
 A default key collides with an explicit key like any other key. To give a
 default key to another action, rebind or empty the action that has it, for
 example `lazygit = []` before `search = ["g"]`. An emptied action has no key in
-that mode, and Help says so; its menu entry still works.
+that mode, and Help says so; its palette line still works.
 
 At startup an invalid map stops the inventory before raw mode. On refresh (`Ctrl+r`)
 the configuration and bindings are installed together or not at all: an invalid

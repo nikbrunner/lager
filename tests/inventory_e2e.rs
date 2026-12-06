@@ -238,10 +238,10 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
         }
         // At 80 columns the hint line stays one line and drops its least needed hint.
         let footer: &[&str] = if compact {
-            &["  j/k rows  / search  i inspect  m menu  Ctrl+p palette  ? help  q quit"]
+            &["  j/k rows  / search  i inspect  y yank  Ctrl+p palette  ? help  q quit"]
         } else {
             &[
-                "  j/k rows  / search  Space mark  i inspect  y yank  d delete  m menu  Ctrl+p palette  ? help  q quit",
+                "  j/k rows  / search  Space mark  i inspect  y yank  d delete  Ctrl+p palette  ? help  q quit",
             ]
         };
         let status = rows - 1 - footer.len();
@@ -772,14 +772,14 @@ fn inventory_keeps_long_named_copies_and_cross_host_rows_distinct_in_the_narrow_
 
 #[cfg(unix)]
 #[test]
-fn inventory_root_menu_uses_effective_hints_and_preserves_search_and_selection() {
+fn inventory_palette_uses_effective_hints_and_preserves_search_and_selection() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let config = temp.path().join("config.toml");
     fs::create_dir_all(home.join("repos")).unwrap();
     fs::write(
         &config,
-        "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n[[repositories]]\nurl = \"github.com/org/beta\"\n\n[inventory.keys.normal]\nmenu = [\"M\"]\nsearch = [\"s\"]\ninspect = [\"i\"]\n",
+        "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n[[repositories]]\nurl = \"github.com/org/beta\"\n\n[inventory.keys.normal]\npalette = [\"Ctrl+k\"]\nsearch = [\"s\"]\ninspect = [\"I\"]\n",
     )
     .unwrap();
 
@@ -788,26 +788,23 @@ fn inventory_root_menu_uses_effective_hints_and_preserves_search_and_selection()
         &[
             (
                 vec!["Path and origin:", "selected: alpha"],
-                b"jsbeta\rM".to_vec(),
+                b"jsbeta\r\x0b".to_vec(),
             ),
             (
                 vec![
-                    "All actions",
-                    "pair: repository i",
+                    "Actions · beta",
+                    "pair: repository I",
                     "pair: keybindings ?",
-                    "MENU ·",
+                    "PALETTE ·",
                 ],
-                b"i".to_vec(),
+                b"insp\r".to_vec(),
             ),
             (vec!["Inspect / beta"], b"\x1b".to_vec()),
-            (vec!["NORMAL ·", "/ beta", "selected: beta"], b"M".to_vec()),
-            (vec!["All actions", "pair: repository i"], b"s".to_vec()),
             (
-                vec!["SEARCH ·", "/ beta", "selected: beta"],
-                b"\x1b".to_vec(),
+                vec!["NORMAL ·", "/ beta", "selected: beta"],
+                b"\x0b".to_vec(),
             ),
-            (vec!["NORMAL ·", "/ beta", "selected: beta"], b"M".to_vec()),
-            (vec!["All actions"], b"\x1b".to_vec()),
+            (vec!["Actions · beta"], b"\x1b".to_vec()),
             (vec!["NORMAL ·", "/ beta", "selected: beta"], b"q".to_vec()),
         ],
         26,
@@ -877,18 +874,15 @@ fn inventory_palette_lists_the_row_actions_with_their_keys_and_runs_the_chosen_o
             ),
             (vec!["NORMAL ·", "absent: Inspect /"], b"\x10".to_vec()),
             (vec!["Actions · alpha", "> █"], b"\x0e".to_vec()),
-            (vec!["Actions · alpha"], b"\r".to_vec()),
-            (
-                vec!["Inspect / alpha", "absent: Actions ·"],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL ·", "absent: Inspect /"], b"\x10".to_vec()),
+            (vec!["Actions · alpha", "▸ Yank …"], b"\r".to_vec()),
+            (vec!["YANK ·", "absent: Actions ·"], b"\x1b".to_vec()),
+            (vec!["NORMAL ·", "absent: YANK"], b"\x10".to_vec()),
             (vec!["Actions · alpha"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL ·", "absent: Actions ·", "selected: alpha"],
                 b"\x10".to_vec(),
             ),
-            // A normal action without a menu entry is a palette line with its key.
+            // A normal action without a row entry is a palette line with its key.
             (vec!["Actions · alpha", "> █"], b"dirty".to_vec()),
             (vec!["> dirty█", "pair: rows Ctrl+d"], b"\r".to_vec()),
             (
@@ -961,7 +955,7 @@ fn inventory_palette_shows_the_remapped_keys_and_opens_on_its_own_key() {
     fs::create_dir_all(&root).unwrap();
     fs::write(
         &config,
-        "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n[inventory.keys.normal]\nlazygit = [\"G\"]\nregister = [\"x\"]\npalette = [\"Ctrl+k\"]\n\n[inventory.keys.palette]\ndown = [\"Ctrl+j\"]\n",
+        "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n[inventory.keys.normal]\nlazygit = [\"G\"]\nclone = [\"x\"]\npalette = [\"Ctrl+k\"]\n\n[inventory.keys.palette]\ndown = [\"Ctrl+j\"]\n",
     )
     .unwrap();
     init_repo(
@@ -981,7 +975,7 @@ fn inventory_palette_shows_the_remapped_keys_and_opens_on_its_own_key() {
                 vec![
                     "Actions · alpha",
                     "pair: lazygit G",
-                    "pair: Register x",
+                    "pair: only x",
                     "absent: lazygit g",
                     "Ctrl+j/Up select · Enter run · Esc close",
                 ],
@@ -1741,7 +1735,7 @@ fn inventory_empty_and_partial_states_follow_the_canvas_at_both_sizes() {
         );
         assert_eq!(
             lines[rows - 1],
-            "  a add  Ctrl+r refresh  m menu  ? help  q quit",
+            "  a add  Ctrl+r refresh  Ctrl+p palette  ? help  q quit",
             "{screen}"
         );
 
@@ -3524,7 +3518,7 @@ fn inventory_help_paging_overrides_scroll_and_resize_clamps_the_offset() {
         resized.contains("Keyboard / effective bindings"),
         "{resized}"
     );
-    for pair in ["Backspace clear", "m all", "Ctrl+p palette", "q quit"] {
+    for pair in ["Backspace clear", "Ctrl+p palette", "q quit"] {
         assert!(
             screen_has_pair(&resized, pair),
             "missing {pair}:\n{resized}"
@@ -3651,8 +3645,16 @@ fn inventory_validates_all_binding_modes_before_entering_raw_mode() {
             "must remain reachable",
         ),
         (
-            "[inventory.keys.menu]\naccept = []",
+            "[inventory.keys.popup]\naccept = []",
             "must remain reachable",
+        ),
+        (
+            "[inventory.keys.menu]\naccept = [\"Enter\"]",
+            "unknown inventory key mode `menu`",
+        ),
+        (
+            "[inventory.keys.normal]\nmenu = [\"m\"]",
+            "unknown inventory action `normal.menu`",
         ),
         (
             "[inventory.keys.inspection]\ncancel = []",
@@ -3712,7 +3714,7 @@ fn inventory_bindings_survive_symlinked_registration_and_show_direct_actions() {
     let target = temp.path().join("settings.toml");
     let config = temp.path().join("config.toml");
     fs::create_dir_all(home.join("repos")).unwrap();
-    let settings = "[inventory.keys.normal]\nrefresh = [\"x\"]\nregister = [\"e\"]\n[inventory.keys.inspection]\ncancel = [\"Backspace\"]\n";
+    let settings = "[inventory.keys.normal]\nrefresh = [\"x\"]\nclone = [\"e\"]\n[inventory.keys.inspection]\ncancel = [\"Backspace\"]\n";
     fs::write(&target, format!("root = \"repos\"\n{settings}")).unwrap();
     std::os::unix::fs::symlink(&target, &config).unwrap();
     for action in ["register", "unregister"] {
@@ -3731,9 +3733,9 @@ fn inventory_bindings_survive_symlinked_registration_and_show_direct_actions() {
                 vec!["No repositories yet.", "pair: x refresh"],
                 b"e".to_vec(),
             ),
-            (vec!["Register unavailable: no row"], b"?".to_vec()),
+            (vec!["Clone only unavailable: no row"], b"?".to_vec()),
             (
-                vec!["HELP", "pair: Backspace close", "pair: e Register"],
+                vec!["HELP", "pair: Backspace close", "pair: e Clone"],
                 vec![127],
             ),
             (vec!["NORMAL", "pair: x refresh"], b"q".to_vec()),
@@ -3743,7 +3745,7 @@ fn inventory_bindings_survive_symlinked_registration_and_show_direct_actions() {
     );
     assert!(!screen_has_pair(
         &screen_text(&transcript, 40, 100),
-        "e register"
+        "e clone"
     ));
     assert!(
         !fs::read_to_string(&target)
@@ -4006,7 +4008,7 @@ fn inventory_interruptions_restore_the_controlling_terminal_and_reap_active_prob
 
 #[cfg(unix)]
 #[test]
-fn inventory_menu_refresh_uses_effective_binding_and_preserves_filter() {
+fn inventory_palette_refresh_uses_effective_binding_and_preserves_filter() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let config = temp.path().join("config.toml");
@@ -4020,10 +4022,10 @@ fn inventory_menu_refresh_uses_effective_binding_and_preserves_filter() {
     run_inventory_pty_actions_with_hook(
         support::lager(&home, &config).arg("tui"),
         &[
-            (vec!["No active operation"], b"/alpha\rm".to_vec()),
+            (vec!["No active operation"], b"/alpha\r\x10refresh".to_vec()),
             (
-                vec!["All actions", "pair: all x", "Refresh all"],
-                b"jjjjjjjjjj\r".to_vec(),
+                vec!["Actions · alpha", "> refresh█", "pair: all x"],
+                b"\r".to_vec(),
             ),
             (
                 vec![
@@ -4032,18 +4034,16 @@ fn inventory_menu_refresh_uses_effective_binding_and_preserves_filter() {
                     "pair: o refreshes",
                     "selected: alpha",
                 ],
-                b"m".to_vec(),
+                b"\x10refresh".to_vec(),
             ),
-            (vec!["All actions"], b"o".to_vec()),
+            (vec!["> refresh█", "pair: all o"], b"\r".to_vec()),
             (
                 vec!["NORMAL ·", "/ alpha", "pair: z refreshes"],
-                b"m".to_vec(),
+                b"\x10".to_vec(),
             ),
-            (vec!["All actions", "/ alpha"], vec![127]),
-            (
-                vec!["NORMAL ·", "absent: All actions", "/ Search repositories"],
-                b"q".to_vec(),
-            ),
+            (vec!["Actions · alpha", "/ alpha"], b"\x1b".to_vec()),
+            (vec!["NORMAL ·", "absent: Actions ·", "/ alpha"], vec![127]),
+            (vec!["NORMAL ·", "/ Search repositories"], b"q".to_vec()),
         ],
         24,
         132,
@@ -4074,23 +4074,23 @@ fn inventory_compact_hints_keep_actions_and_popup_exit_routes_visible() {
                 vec![
                     "Path and origin:",
                     "pair: i inspect",
-                    "pair: m menu",
+                    "pair: Ctrl+p palette",
                     "pair: / search",
                     "pair: ? help",
                     "pair: q quit",
                 ],
-                b"m".to_vec(),
+                b"\x10".to_vec(),
             ),
             (
-                vec!["All actions", "j/k select · Enter choose · Esc back"],
-                b"j\r".to_vec(),
+                vec!["Actions · alpha", "↑/↓ select · Enter run · Esc close"],
+                b"insp\r".to_vec(),
             ),
             (
                 vec!["Inspect / alpha", "j/k scroll · y yank · Esc close"],
                 b"\x1b".to_vec(),
             ),
             (
-                vec!["NORMAL", "pair: i inspect", "pair: m menu"],
+                vec!["NORMAL", "pair: i inspect", "pair: Ctrl+p palette"],
                 b"q".to_vec(),
             ),
         ],
@@ -4101,7 +4101,7 @@ fn inventory_compact_hints_keep_actions_and_popup_exit_routes_visible() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_menu_holds_its_entries_and_one_hint_row_over_an_empty_hint_bar() {
+fn inventory_palette_holds_its_entries_and_one_hint_row_over_an_empty_hint_bar() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let config = temp.path().join("config.toml");
@@ -4112,47 +4112,50 @@ fn inventory_menu_holds_its_entries_and_one_hint_row_over_an_empty_hint_bar() {
     )
     .unwrap();
     for (rows, cols) in [(32, 132), (24, 80)] {
-        let mut menu = String::new();
+        let mut palette = String::new();
         run_inventory_pty_with_exit_observing(
             support::lager(&home, &config).arg("tui"),
             &[
-                (vec!["NORMAL · 1 row", "absent: Scanning"], b"m".to_vec()),
+                (vec!["NORMAL · 1 row", "absent: Scanning"], b"\x10".to_vec()),
                 (
                     vec![
-                        "All actions",
-                        "j/k select · Enter choose · Esc back",
+                        "Actions · alpha",
+                        "↑/↓ select · Enter run · Esc close",
                         "absent: q quit",
                     ],
                     b"\x1b".to_vec(),
                 ),
-                (vec!["NORMAL", "absent: All actions"], b"q".to_vec()),
+                (vec!["NORMAL", "absent: Actions ·"], b"q".to_vec()),
             ],
             rows,
             cols,
             0,
             |action, _, frame| {
                 if action == 1 {
-                    menu = frame.to_owned();
+                    palette = frame.to_owned();
                 }
             },
         );
         let (rows, cols) = (rows as usize, cols as usize);
-        let screen = screen_text(&menu, rows, cols);
+        let screen = screen_text(&palette, rows, cols);
         let lines = screen.split('\n').collect::<Vec<_>>();
         let body = lines
             .iter()
             .map(|line| line.split('│').nth(1).unwrap_or_default().trim())
             .collect::<Vec<_>>();
         for line in [
-            "Repository actions…",
-            "Selection…",
-            "j/k select · Enter choose · Esc back",
+            "▸ Inspect repository",
+            "Yank …",
+            "↑/↓ select · Enter run · Esc close",
         ] {
-            assert!(body.contains(&line), "{line}:\n{screen}");
+            assert!(
+                body.iter().any(|body| body.starts_with(line)),
+                "{line}:\n{screen}"
+            );
         }
         assert_eq!(lines[rows - 1], "", "{screen}");
         assert!(
-            styled_screen(&menu, rows, cols)[rows - 1]
+            styled_screen(&palette, rows, cols)[rows - 1]
                 .iter()
                 .all(|(_, reversed)| *reversed),
             "the empty hint bar stays a bar:\n{screen}"
@@ -4188,7 +4191,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
                     "Keyboard / effective bindings",
                     "close when done",
                     "pair: unbound Remove",
-                    "only, Register,",
+                    "only, Clone only,",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -4246,7 +4249,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
         })
         .collect::<Vec<_>>();
     assert_eq!(
-        left[..16],
+        left[..15],
         [
             "Inventory",
             "j/k ↑/↓       move",
@@ -4260,7 +4263,6 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "t             toggle display …",
             "Ctrl+r        refresh all",
             "p             problems",
-            "m             all actions",
             "Ctrl+p        palette",
             "?             help",
             "q             quit",
@@ -4334,17 +4336,16 @@ fn inventory_help_uses_the_invoking_mode_and_returns_to_it() {
                 b"\x1b".to_vec(),
             ),
             (vec!["SEARCH ·", "/ alpha"], vec![5]),
-            (vec!["NORMAL ·", "/ alpha"], b"m?".to_vec()),
+            (vec!["NORMAL ·", "/ alpha"], b"\x10\x1bOP".to_vec()),
             (
                 vec![
                     "Keyboard / effective bindings",
-                    "Menu mode",
-                    "j/k ↑/↓ Tab/Shift+Tab",
-                    "pair: Ctrl+r refresh",
+                    "Palette mode",
+                    "↑/↓ Ctrl+n/Ctrl+p",
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["All actions"], b"j\r?".to_vec()),
+            (vec!["Actions · alpha"], b"insp\r?".to_vec()),
             (
                 vec![
                     "Keyboard / effective bindings",
@@ -4446,27 +4447,26 @@ fn inventory_inspect_keeps_wildcard_relationships_on_exact_declarations() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_menu_scrolls_with_visible_title_and_hints_after_resize() {
+fn inventory_palette_scrolls_with_visible_title_and_hints_after_resize() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let config = temp.path().join("config.toml");
     fs::create_dir_all(home.join("repos")).unwrap();
     fs::write(&config, "root = \"repos\"\n").unwrap();
     let mut frames = Vec::new();
+    let mut last = b"\x0e".repeat(40);
+    last.extend(b"\x1bOP");
     run_inventory_pty_with_exit_observing(
         support::lager(&home, &config).arg("tui"),
         &[
-            (vec!["Scan complete · 0 repositories"], b"m".to_vec()),
-            (
-                vec!["All actions", "Inspect repository"],
-                b"\x1b[6~\x1b[6~?".to_vec(),
-            ),
+            (vec!["Scan complete · 0 repositories"], b"\x10".to_vec()),
+            (vec!["Actions", "Inspect repository"], last),
             (vec!["Keyboard / effective bindings"], b"\x1b".to_vec()),
             (
-                vec!["All actions", "pair: Enter choose", "pair: Esc back"],
-                b"\x1b[5~\x1b".to_vec(),
+                vec!["Actions", "pair: Enter run", "pair: Esc close"],
+                b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: All actions"], b"q".to_vec()),
+            (vec!["NORMAL", "absent: Actions"], b"q".to_vec()),
         ],
         12,
         80,
@@ -4486,8 +4486,8 @@ fn inventory_menu_scrolls_with_visible_title_and_hints_after_resize() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        screen_has_pair(&popup, "Quit Ctrl+q"),
-        "menu did not scroll to its final item:\n{small}"
+        popup.contains("▸ Remote …"),
+        "the palette did not scroll to its final item:\n{small}"
     );
     assert!(!popup.contains("Inspect repository"), "{small}");
 }
@@ -4553,7 +4553,7 @@ fn inventory_search_and_inspection_remain_live_during_a_controlled_probe() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_during_a_scan_inspect_and_the_menu_keep_an_unobserved_destination_unknown() {
+fn inventory_during_a_scan_inspect_and_the_palette_keep_an_unobserved_destination_unknown() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -4589,20 +4589,17 @@ fn inventory_during_a_scan_inspect_and_the_menu_keep_an_unobserved_destination_u
                 vec!["INSPECT", "pair: Checkout unknown", "absent: unavailable"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL ·", "/ zphqxjvk"], b"m\r".to_vec()),
+            (vec!["NORMAL ·", "/ zphqxjvk"], b"\x10only".to_vec()),
             (
                 vec![
-                    "Repository actions / zphqxjvk",
+                    "Actions · zphqxjvk",
+                    "> only█",
                     "checkout state is unknown until it is observed",
                     "absent: holds no observed checkout",
                 ],
                 b"\x1b".to_vec(),
             ),
-            (
-                vec!["All actions", "absent: Repository actions /"],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL ·", "absent: All actions"], b"d".to_vec()),
+            (vec!["NORMAL ·", "absent: Actions ·"], b"d".to_vec()),
             (
                 vec!["Delete unavailable: checkout state is unknown until it is observed"],
                 b"q".to_vec(),
@@ -4614,7 +4611,7 @@ fn inventory_during_a_scan_inspect_and_the_menu_keep_an_unobserved_destination_u
             if action == 0 {
                 wait_for_file(&marker);
             }
-            if action == 8 {
+            if action == 7 {
                 fs::write(&release, "go").unwrap();
             }
         },
@@ -4628,29 +4625,30 @@ fn inventory_dialog_overrides_refresh_atomically_and_keep_all_exit_routes_reacha
     let home = temp.path().join("home");
     let config = temp.path().join("config.toml");
     fs::create_dir_all(home.join("repos")).unwrap();
-    let settings = |accept: &str, menu_accept: &str, refresh: &str| {
+    let settings = |accept: &str, popup_accept: &str, refresh: &str| {
         format!(
-            "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n[inventory.keys.normal]\nrefresh = [\"{refresh}\"]\n[inventory.keys.menu]\naccept = [{menu_accept}]\ncancel = [\"Ctrl+e\"]\nhelp = [\"F1\"]\nquit = [\"Ctrl+q\"]\n[inventory.keys.inspection]\naccept = [\"{accept}\"]\ncancel = [\"Ctrl+e\"]\nhelp = [\"F1\"]\nquit = [\"Ctrl+q\"]\n"
+            "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n[inventory.keys.normal]\nrefresh = [\"{refresh}\"]\n[inventory.keys.popup]\naccept = [{popup_accept}]\ncancel = [\"Ctrl+e\"]\nhelp = [\"F1\"]\nquit = [\"Ctrl+q\"]\n[inventory.keys.inspection]\naccept = [\"{accept}\"]\ncancel = [\"Ctrl+e\"]\nhelp = [\"F1\"]\nquit = [\"Ctrl+q\"]\n"
         )
     };
     fs::write(&config, settings("Ctrl+b", "\"Ctrl+a\"", "X")).unwrap();
     run_inventory_pty_with_exit(
         support::lager(&home, &config).arg("tui"),
         &[
-            (vec!["No active operation"], b"m".to_vec()),
+            (vec!["No active operation"], b"y".to_vec()),
             (
-                vec!["All actions", "pair: Ctrl+a choose", "pair: Ctrl+e back"],
-                vec![b'j', 1],
+                vec!["YANK ·", "pair: Ctrl+a copy", "pair: Ctrl+e close"],
+                vec![5],
             ),
+            (vec!["NORMAL", "absent: YANK"], b"i".to_vec()),
             (vec!["Inspect / alpha", "pair: Ctrl+e close"], vec![2]),
             (vec!["NORMAL", "absent: INSPECT"], b"X".to_vec()),
-            (vec!["NORMAL ·", "pair: o refreshes"], b"m\x1bOP".to_vec()),
+            (vec!["NORMAL ·", "pair: o refreshes"], b"y\x1bOP".to_vec()),
             (
                 vec!["Keyboard / effective bindings", "pair: Ctrl+e close"],
                 vec![4],
             ),
-            (vec!["All actions", "absent: HELP"], vec![5]),
-            (vec!["NORMAL", "absent: MENU"], b"i".to_vec()),
+            (vec!["YANK ·", "absent: HELP"], vec![5]),
+            (vec!["NORMAL", "absent: YANK"], b"i".to_vec()),
             (
                 vec!["Inspect / alpha", "pair: Ctrl+e close"],
                 b"\x1bOP".to_vec(),
@@ -4663,9 +4661,10 @@ fn inventory_dialog_overrides_refresh_atomically_and_keep_all_exit_routes_reacha
             (vec!["NORMAL", "absent: INSPECT"], b"o".to_vec()),
             (
                 vec!["refresh failed:", "must remain reachable"],
-                b"m".to_vec(),
+                b"y".to_vec(),
             ),
-            (vec!["All actions", "pair: Ctrl+a choose"], vec![b'j', 1]),
+            (vec!["YANK ·", "pair: Ctrl+a copy"], vec![5]),
+            (vec!["NORMAL", "absent: YANK"], b"i".to_vec()),
             (vec!["INSPECT", "pair: Ctrl+e close"], b"\x1bOP".to_vec()),
             (
                 vec!["Keyboard / effective bindings", "pair: Ctrl+d close"],
@@ -4676,8 +4675,8 @@ fn inventory_dialog_overrides_refresh_atomically_and_keep_all_exit_routes_reacha
         100,
         1,
         |action| match action {
-            3 => fs::write(&config, settings("Ctrl+d", "\"Ctrl+a\"", "o")).unwrap(),
-            11 => fs::write(&config, settings("Ctrl+b", "", "z")).unwrap(),
+            4 => fs::write(&config, settings("Ctrl+d", "\"Ctrl+a\"", "o")).unwrap(),
+            12 => fs::write(&config, settings("Ctrl+b", "", "z")).unwrap(),
             _ => {}
         },
     );
@@ -4753,9 +4752,9 @@ fn inventory_no_color_applies_to_rows_and_popups() {
         &[
             (
                 vec!["No active operation", "explicit", "missing"],
-                b"m".to_vec(),
+                b"\x10".to_vec(),
             ),
-            (vec!["All actions"], b"j\r".to_vec()),
+            (vec!["Actions · alpha"], b"\r".to_vec()),
             (vec!["Inspect / alpha"], b"?".to_vec()),
             (vec!["Keyboard / effective bindings"], vec![17]),
         ],
@@ -4876,13 +4875,13 @@ fn inventory_popup_q_returns_to_the_previous_view() {
             (vec!["Path and origin:"], b"/org/beta\r".to_vec()),
             (
                 vec!["NORMAL ·", "/ org/beta", "selected: beta"],
-                b"m".to_vec(),
+                b"t".to_vec(),
             ),
-            (vec!["All actions"], b"?".to_vec()),
+            (vec!["Toggle display"], b"?".to_vec()),
             (vec!["Keyboard / effective bindings"], b"q".to_vec()),
-            (vec!["All actions", "absent: HELP"], b"q".to_vec()),
+            (vec!["Toggle display", "absent: HELP"], b"q".to_vec()),
             (
-                vec!["NORMAL ·", "/ org/beta", "selected: beta", "absent: MENU"],
+                vec!["NORMAL ·", "/ org/beta", "selected: beta", "absent: TOGGLE"],
                 b"i".to_vec(),
             ),
             (vec!["Inspect / beta"], b"?".to_vec()),
@@ -4929,7 +4928,7 @@ fn inventory_popup_quit_routes_and_explicit_overrides_remain_effective() {
     for (overrides, quit) in [
         ("", vec![17]),
         (
-            "[inventory.keys.menu]\ncancel = [\"Esc\"]\nquit = [\"q\"]\n[inventory.keys.inspection]\ncancel = [\"Esc\"]\nquit = [\"q\"]\n",
+            "[inventory.keys.popup]\ncancel = [\"Esc\"]\nquit = [\"q\"]\n[inventory.keys.inspection]\ncancel = [\"Esc\"]\nquit = [\"q\"]\n",
             b"q".to_vec(),
         ),
     ] {
@@ -4941,7 +4940,7 @@ fn inventory_popup_quit_routes_and_explicit_overrides_remain_effective() {
         )
         .unwrap();
         for (open, title) in [
-            (b"m", "All actions"),
+            (b"t", "Toggle display"),
             (b"i", "Inspect / alpha"),
             (b"?", "Keyboard / effective bindings"),
         ] {
@@ -5011,24 +5010,9 @@ fn inventory_marks_survive_filtering_and_refresh_and_report_vanished_entries() {
             ),
             (
                 vec!["NORMAL · 2 rows", "absent: gone", "▌alpha", "   beta"],
-                b"mjjjjjj\r".to_vec(),
+                b"kj ".to_vec(),
             ),
-            (
-                vec![
-                    "Selection / 1 marked",
-                    "Mark visible concrete rows",
-                    "Clear all marks",
-                ],
-                b"j\r".to_vec(),
-            ),
-            (
-                vec![
-                    "Marked visible concrete rows",
-                    "▌beta",
-                    "2 marked · 0 hidden",
-                ],
-                b"mjjjjjj\rjj\r".to_vec(),
-            ),
+            (vec!["▌beta", "2 marked · 0 hidden"], b"\x1b".to_vec()),
             (
                 vec!["Cleared 2 marks", "absent: marked ·", "absent: ▌"],
                 b"q".to_vec(),
@@ -5458,7 +5442,8 @@ fn inventory_y_keeps_a_value_the_row_lacks_disabled_and_the_palette_lists_each_y
                     "PALETTE",
                     "pair: path y",
                     "pair: y p",
-                    "pair: remote no",
+                    "pair: y r",
+                    "absent: remote no",
                     "pair: identity identity",
                     "absent: Identity",
                     "pair: y b",
@@ -5475,6 +5460,15 @@ fn inventory_y_keeps_a_value_the_row_lacks_disabled_and_the_palette_lists_each_y
             (vec!["NORMAL", "absent: YANK"], b"\x10yank bra\r".to_vec()),
             (
                 vec!["Copied branch of scratch", "NORMAL", "absent: PALETTE"],
+                b"\x10yank rem\r".to_vec(),
+            ),
+            // Git, not the scan, says the checkout has no remote.
+            (
+                vec![
+                    "Yank remote unavailable: no remote observed",
+                    "NORMAL",
+                    "absent: YANK",
+                ],
                 b"q".to_vec(),
             ),
         ],
@@ -5528,16 +5522,17 @@ fn inventory_open_origin_opens_only_a_derived_https_address() {
         &[
             (
                 vec!["NORMAL · 2 rows", "absent: Scanning"],
-                b"kkjmjjj\r".to_vec(),
+                b"kkjro".to_vec(),
             ),
             (
                 vec!["Opening https://github.com/org/alpha in the browser"],
-                b"kmjjj\r".to_vec(),
+                b"kro".to_vec(),
             ),
             (
                 vec!["Open in browser unavailable: the repository identity has characters"],
-                b"q".to_vec(),
+                b"\x1b".to_vec(),
             ),
+            (vec!["NORMAL", "absent: REMOTE"], b"q".to_vec()),
         ],
         32,
         132,
@@ -5561,7 +5556,7 @@ fn inventory_open_origin_opens_only_a_derived_https_address() {
         &[
             (
                 vec!["NORMAL · 2 rows", "absent: Scanning"],
-                b"kkjmjjj\r".to_vec(),
+                b"kkjro".to_vec(),
             ),
             (
                 vec!["Open in browser unavailable: no URL opener found"],
@@ -5575,7 +5570,7 @@ fn inventory_open_origin_opens_only_a_derived_https_address() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
+fn inventory_palette_reaches_every_entry_on_the_row() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -5591,57 +5586,38 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
         "git@github.com:org/alpha.git",
         true,
     );
-    let repository = |down: usize| format!("m\r{}\r", "j".repeat(down)).into_bytes();
-    let root_entry = |down: usize| format!("m{}\r", "j".repeat(down)).into_bytes();
+    // The palette's n-th line with an empty query, as the list orders the row's actions.
+    let entry = |down: usize| format!("\x10{}\r", "\x0e".repeat(down)).into_bytes();
 
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
             (
                 vec!["NORMAL · 1 row", "absent: Scanning", "selected: alpha"],
-                b"m".to_vec(),
+                b"\x10".to_vec(),
             ),
             (
                 vec![
-                    "All actions",
-                    "This row · alpha",
-                    "absent: clone, register",
+                    "Actions · alpha",
+                    "▸ Inspect repository",
                     "pair: repository i",
-                    "Yank …",
-                    "Open origin in browser",
+                    "pair: … y",
                     "Worktrees…",
                     "pair: lazygit g",
-                    "Selection · 0 marked",
-                    "absent: marks the row",
-                    "Inventory",
-                    "Add …",
                     "pair: … a",
                     "pair: Filter… f",
-                    "pair: discovery… off",
                     "pair: all Ctrl+r",
                     "pair: Problems… none",
                     "pair: batch no",
                     "pair: keybindings ?",
+                    "absent: Repository actions",
+                    "absent: Selection…",
+                    "absent: Remote discovery",
+                    "absent: Mark visible",
                 ],
-                b"\r".to_vec(),
-            ),
-            (
-                vec![
-                    "Repository actions / alpha",
-                    "Register",
-                    "Unregister",
-                    "Clone only",
-                    "Clone + register",
-                    "Remove only",
-                    "Remove + unregister",
-                ],
-                b"\r".to_vec(),
-            ),
-            (
-                vec!["Batch / Register", "pair: NO-OP alpha"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Batch /"], repository(1)),
+            (vec!["NORMAL", "absent: Actions ·"], entry(25)),
             (
                 vec!["Batch / Unregister", "pair: SUCCEEDED alpha"],
                 b"\x1b".to_vec(),
@@ -5649,7 +5625,7 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
             // Cloning needs the observed checkout: wait out the refresh that follows a batch.
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                repository(2),
+                entry(11),
             ),
             (
                 vec!["Batch / Clone only", "pair: NO-OP alpha"],
@@ -5657,7 +5633,7 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
             ),
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                repository(3),
+                entry(12),
             ),
             (
                 vec![
@@ -5670,7 +5646,7 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
             // Removal needs the observed checkout too.
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                repository(4),
+                entry(13),
             ),
             (
                 vec![
@@ -5686,7 +5662,7 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
             ),
             (
                 vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
-                repository(5),
+                entry(14),
             ),
             (
                 vec!["[x] Checkout", "[x] Registration · explicit"],
@@ -5694,14 +5670,10 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
             ),
             (
                 vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
-                b"m\r\x1b".to_vec(),
-            ),
-            (
-                vec!["All actions", "absent: Repository actions /"],
-                b"j\r".to_vec(),
+                entry(0),
             ),
             (vec!["Inspect / alpha"], b"\x1b".to_vec()),
-            (vec!["NORMAL", "absent: Inspect /"], b"mjj\r".to_vec()),
+            (vec!["NORMAL", "absent: Inspect /"], entry(1)),
             (
                 vec![
                     "YANK",
@@ -5709,68 +5681,56 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
                     "pair: r Remote",
                     "pair: i Identity",
                     "pair: b Branch",
-                    "absent: All actions",
+                    "absent: Actions ·",
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: YANK"], root_entry(3)),
+            (vec!["NORMAL", "absent: YANK"], entry(28)),
             (
                 vec!["Open in browser unavailable: no URL opener found"],
-                root_entry(4),
+                entry(2),
             ),
             (vec!["Worktrees / alpha", "WORKTREES"], b"\x1b".to_vec()),
-            (vec!["NORMAL", "absent: Worktrees /"], root_entry(5)),
-            (vec!["lazygit not found on PATH"], root_entry(6)),
-            (
-                vec![
-                    "Selection / 0 marked",
-                    "Mark this row",
-                    "Mark visible concrete rows",
-                    "Clear all marks",
-                ],
-                b"\r".to_vec(),
-            ),
-            (
-                vec!["Marked alpha", "1 marked · 0 hidden"],
-                b"mjjjjjj\rjj\r".to_vec(),
-            ),
-            (
-                vec!["Cleared 1 mark", "absent: marked ·"],
-                b"mjjjjjj\rj\r".to_vec(),
-            ),
-            (
-                vec!["Marked visible concrete rows", "1 marked · 0 hidden"],
-                root_entry(7),
-            ),
+            (vec!["NORMAL", "absent: Worktrees /"], entry(3)),
+            (vec!["lazygit not found on PATH"], entry(21)),
+            (vec!["Marked alpha", "1 marked · 0 hidden"], entry(24)),
+            (vec!["Cleared 1 mark", "absent: marked ·"], entry(4)),
             (vec!["URL or reference"], b"\x1b".to_vec()),
             (
                 vec!["Add cancelled · nothing changed", "absent: Add /"],
-                root_entry(8),
+                entry(5),
             ),
             (
-                vec!["FILTER · 1 row", "absent: All actions"],
+                vec!["FILTER · 1 row", "absent: Actions ·"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Filter"], root_entry(9)),
-            // Without a configured provider the submenu opens and explains itself.
+            (vec!["NORMAL", "absent: Filter"], entry(19)),
+            // Without remote discovery the palette answers, as t r and Ctrl+r stand for it.
+            (
+                vec!["Retry failed providers unavailable: remote is off"],
+                b"\x0e\r".to_vec(),
+            ),
+            (
+                vec!["Archived repositories included · applies when remote is on"],
+                entry(6),
+            ),
+            (vec!["NORMAL", "absent: Actions ·"], entry(7)),
+            (
+                vec!["Problems unavailable: none", "Actions · alpha"],
+                b"\x0e\r".to_vec(),
+            ),
             (
                 vec![
-                    "Remote discovery",
-                    "Enable remote",
-                    "no providers configured",
-                    "[ ] Include archived",
+                    "Cancel active batch unavailable: no batch",
+                    "Actions · alpha",
                 ],
-                b"qq".to_vec(),
+                b"\x0e\r".to_vec(),
             ),
-            (vec!["NORMAL", "absent: All actions"], root_entry(10)),
-            (vec!["NORMAL", "absent: All actions"], root_entry(11)),
-            (vec!["All actions", "pair: Problems… none"], b"j\r".to_vec()),
-            (vec!["All actions", "pair: batch no"], b"j\r".to_vec()),
             (
-                vec!["Keyboard / effective bindings", "Menu mode"],
+                vec!["Keyboard / effective bindings", "Inventory"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["All actions", "absent: Keyboard"], b"j\r".to_vec()),
+            (vec!["NORMAL", "absent: Keyboard"], entry(10)),
         ],
         26,
         80,
@@ -5792,7 +5752,6 @@ fn inventory_session_problems_list_every_failure_behind_exit_one() {
         "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n",
     )
     .unwrap();
-    let problems = format!("m{}\r", "j".repeat(11)).into_bytes();
     let mut popup = String::new();
 
     run_inventory_pty_with_exit_observing(
@@ -5804,11 +5763,11 @@ fn inventory_session_problems_list_every_failure_behind_exit_one() {
                     "NORMAL · 1 row · 1 problem",
                     "absent: Scanning",
                 ],
-                b"m".to_vec(),
+                b"\x10".to_vec(),
             ),
             (
-                vec!["All actions", "pair: Problems… 1"],
-                problems[1..].to_vec(),
+                vec!["Actions · alpha", "pair: Problems… p"],
+                b"problems\r".to_vec(),
             ),
             (
                 vec![
@@ -5829,7 +5788,7 @@ fn inventory_session_problems_list_every_failure_behind_exit_one() {
             ),
             (
                 vec!["refresh failed:", "NORMAL · 1 row · 2 problems"],
-                problems.clone(),
+                b"p".to_vec(),
             ),
             (
                 vec![
@@ -5898,13 +5857,13 @@ fn inventory_keeps_drawing_while_the_opener_and_clipboard_hang() {
         &[
             (
                 vec!["NORMAL · 2 rows", "absent: Scanning"],
-                b"kkmjjj\r".to_vec(),
+                b"kkro".to_vec(),
             ),
             (
                 vec!["Opening https://github.com/org/alpha in the browser"],
                 b"j".to_vec(),
             ),
-            (vec!["selected: beta"], b"mjj\r\r".to_vec()),
+            (vec!["selected: beta"], b"y\r".to_vec()),
             (
                 vec!["Copy unavailable:", "did not finish within 2 s"],
                 b"k".to_vec(),
@@ -5944,11 +5903,7 @@ fn inventory_registers_and_unregisters_the_current_row_without_touching_files() 
                     "selected: beta",
                     "unregistered",
                 ],
-                b"m\r".to_vec(),
-            ),
-            (
-                vec!["Repository actions / beta", "Register", "Unregister"],
-                b"\r".to_vec(),
+                b"R".to_vec(),
             ),
             (
                 vec![
@@ -5968,7 +5923,7 @@ fn inventory_registers_and_unregisters_the_current_row_without_touching_files() 
                     "explicit",
                     "absent: unregistered",
                 ],
-                b"m\rj\r".to_vec(),
+                b"R".to_vec(),
             ),
             (
                 vec![
@@ -5980,23 +5935,14 @@ fn inventory_registers_and_unregisters_the_current_row_without_touching_files() 
                 b"\x1b".to_vec(),
             ),
             (
-                vec!["NORMAL", "absent: Scanning", "unregistered"],
-                b"m\rj\r".to_vec(),
+                vec!["NORMAL", "absent: Batch /", "unregistered"],
+                b"q".to_vec(),
             ),
-            (
-                vec![
-                    "Batch / Unregister",
-                    "pair: NO-OP beta",
-                    "Unregister: 1 no-op",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
         ],
         32,
         132,
         |action| {
-            if matches!(action, 2 | 4 | 6) {
+            if matches!(action, 1 | 3) {
                 configs.push(fs::read_to_string(&config).unwrap());
             }
         },
@@ -6013,7 +5959,7 @@ fn inventory_registers_and_unregisters_the_current_row_without_touching_files() 
         registered
     );
     let unregistered = cli_config(&home, registered, &["unregister", "github.com/org/beta"]);
-    assert_eq!(configs, [registered, &unregistered, &unregistered]);
+    assert_eq!(configs, [registered, &unregistered]);
     assert_eq!(fs::read_to_string(&config).unwrap(), unregistered);
     assert_eq!(checkout_tree(&root), tree);
 }
@@ -6297,12 +6243,12 @@ fn inventory_r_shows_in_help_and_the_palette_and_refuses_an_originless_row() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_direct_bindings_run_their_menu_actions_on_the_current_row() {
+fn inventory_a_remapped_registration_key_registers_and_unregisters_the_current_row() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
     let config = temp.path().join("config.toml");
-    let keys = "[inventory.keys.normal]\nregister = [\"x\"]\nunregister = [\"u\"]\n";
+    let keys = "[inventory.keys.normal]\ntoggle_registration = [\"x\"]\n";
     fs::write(&config, format!("root = \"repos\"\n{keys}")).unwrap();
     init_repo(&root.join("org/beta"), "git@github.com:org/beta.git", false);
     let tree = checkout_tree(&root);
@@ -6315,26 +6261,10 @@ fn inventory_direct_bindings_run_their_menu_actions_on_the_current_row() {
                 b"kk?".to_vec(),
             ),
             (
-                vec![
-                    "Keyboard / effective bindings",
-                    "pair: x Register",
-                    "pair: u Unregister",
-                ],
+                vec!["Keyboard / effective bindings", "pair: x register"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Keyboard /"], b"u".to_vec()),
-            (
-                vec![
-                    "Batch / Unregister",
-                    "pair: NO-OP beta",
-                    "Unregister: 1 no-op",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                b"x".to_vec(),
-            ),
+            (vec!["NORMAL", "absent: Keyboard /"], b"x".to_vec()),
             (
                 vec![
                     "Batch / Register",
@@ -6345,7 +6275,7 @@ fn inventory_direct_bindings_run_their_menu_actions_on_the_current_row() {
             ),
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning", "explicit"],
-                b"u".to_vec(),
+                b"x".to_vec(),
             ),
             (
                 vec![
@@ -6382,7 +6312,7 @@ fn inventory_direct_bindings_cover_marks_copy_open_and_remote_actions() {
     let home = temp.path().join("home");
     let root = home.join("repos");
     let config = temp.path().join("config.toml");
-    let original = "root = \"repos\"\n[inventory.keys.normal]\nregister = [\"x\"]\ncopy = [\"y\"]\n\
+    let original = "root = \"repos\"\n[inventory.keys.normal]\ntoggle_registration = [\"x\"]\ncopy = [\"y\"]\n\
                     open = [\"o\"]\nremote = [\"e\"]\nretry = [\"z\"]\narchives = [\"v\"]\n";
     fs::write(&config, original).unwrap();
     init_repo(
@@ -6414,19 +6344,10 @@ fn inventory_direct_bindings_cover_marks_copy_open_and_remote_actions() {
             ),
             // Copy opens the Yank popup alone; cancelling it returns to the table.
             (vec!["YANK", "pair: i Identity"], b"\x1b".to_vec()),
-            (
-                vec!["NORMAL", "absent: YANK", "absent: All actions"],
-                b"e".to_vec(),
-            ),
+            (vec!["NORMAL", "absent: YANK"], b"e".to_vec()),
             // Remote opens the Remote popup alone; retry and archives run their entries.
-            (
-                vec!["REMOTE", "Remote · alpha", "absent: All actions"],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["NORMAL", "absent: REMOTE", "absent: All actions"],
-                b"z".to_vec(),
-            ),
+            (vec!["REMOTE", "Remote · alpha"], b"\x1b".to_vec()),
+            (vec!["NORMAL", "absent: REMOTE"], b"z".to_vec()),
             (
                 vec![
                     "Retry failed providers unavailable: remote is off",
@@ -6444,11 +6365,18 @@ fn inventory_direct_bindings_cover_marks_copy_open_and_remote_actions() {
             // With a mark the direct key previews, and Cancel is the default.
             (vec!["1 marked"], b"x".to_vec()),
             (
-                vec!["Register / preview", "ELIGIBLE alpha", "Register 1 target"],
+                vec![
+                    "Toggle registration / preview",
+                    "alpha",
+                    "Toggle registration 1 target",
+                ],
                 b"\r".to_vec(),
             ),
             (
-                vec!["Register cancelled · nothing changed", "absent: problem"],
+                vec![
+                    "Toggle registration cancelled · nothing changed",
+                    "absent: problem",
+                ],
                 b"q".to_vec(),
             ),
         ],
@@ -6479,8 +6407,8 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
     let root = home.join("repos");
     let config = temp.path().join("config.toml");
     let original = "root = \"repos\"\n\
-        [inventory.keys.normal]\ndelete = [\"x\"]\nmenu = [\"M\"]\n\
-        [inventory.keys.menu]\ncancel = [\"b\"]\n\
+        [inventory.keys.normal]\ndelete = [\"x\"]\npalette = [\"M\"]\n\
+        [inventory.keys.palette]\ncancel = [\"Ctrl+b\"]\n\
         [inventory.keys.search]\naccept = [\"Ctrl+a\"]\n\
         [inventory.keys.input]\naccept = [\"Ctrl+p\"]\n\
         [inventory.keys.confirmation]\ncancel = [\"n\"]\n\
@@ -6493,25 +6421,25 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            // Normal: d and m are dead, so ? opens Help on the normal map.
+            // Normal: d and Ctrl+p are dead, so ? opens Help on the normal map.
             (
                 vec![
                     "NORMAL · 1 row",
                     "absent: Scanning",
                     "pair: x delete",
-                    "pair: M menu",
+                    "pair: M palette",
                 ],
-                b"kkdm?".to_vec(),
+                b"kkd\x10?".to_vec(),
             ),
             (
                 vec![
                     "Keyboard / effective bindings",
                     "Inventory",
                     "delete … (config: delete = [\"x\"])",
-                    "all actions (config: menu = [\"M\"])",
+                    "palette (config: palette = [\"M\"])",
                     "pair: x delete",
-                    "pair: M all",
-                    "pair: Ctrl+p palette",
+                    "pair: M palette",
+                    "absent: Ctrl+p palette",
                     "Batch progress",
                     "return to browsing (config: cancel = [\"h\"])",
                     "pair: Enter/h close",
@@ -6528,20 +6456,21 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
             ),
             (vec!["Delete · beta", "absent: Keyboard /"], b"n".to_vec()),
             (vec!["Delete cancelled · nothing changed"], b"M".to_vec()),
-            // Menu: q is dead, so ? opens Help on the menu map.
-            (vec!["All actions", "pair: b back"], b"q?".to_vec()),
+            // Palette: q is typed, so F1 opens Help on the palette map.
             (
-                vec!["Menu mode", "back (config: cancel = [\"b\"])"],
+                vec!["Actions · beta", "pair: Ctrl+b close"],
+                b"q\x1bOP".to_vec(),
+            ),
+            (
+                vec!["Palette mode", "close (config: cancel = [\"Ctrl+b\"])"],
                 b"h".to_vec(),
             ),
-            (vec!["All actions", "absent: Keyboard /"], b"\r".to_vec()),
-            (vec!["Repository actions / beta"], b"b".to_vec()),
             (
-                vec!["All actions", "absent: Repository actions /"],
-                b"b".to_vec(),
+                vec!["Actions · beta", "> q█", "absent: Keyboard /"],
+                vec![2],
             ),
             // Inspection: q is dead, so y opens Yank over Inspect and closing it returns there.
-            (vec!["NORMAL", "absent: All actions"], b"i".to_vec()),
+            (vec!["NORMAL", "absent: Actions ·"], b"i".to_vec()),
             (vec!["Inspect / beta", "pair: h close"], b"qy".to_vec()),
             (vec!["YANK", "pair: n close"], b"n".to_vec()),
             (vec!["Inspect / beta", "absent: YANK"], b"h".to_vec()),
@@ -6856,7 +6785,7 @@ fn inventory_help_scrolls_to_every_group_and_the_keyless_actions_at_80_columns()
             (
                 vec![
                     "pair: unbound Remove",
-                    "Register, Unregister",
+                    "Clone + register",
                     "Every popup",
                     "Scan complete · 0 repositories",
                 ],
@@ -6920,11 +6849,7 @@ fn inventory_invalid_binding_refresh_keeps_the_previous_map_and_is_a_session_pro
                 b"x".to_vec(),
             ),
             (vec!["Delete · beta"], b"\x1b".to_vec()),
-            (vec!["Delete cancelled"], b"m".to_vec()),
-            (
-                vec!["All actions", "pair: 1 problem"],
-                b"jjjjjjjjjjj\r".to_vec(),
-            ),
+            (vec!["Delete cancelled", "1 problem"], b"p".to_vec()),
             (
                 vec![
                     "Problems /",
@@ -6988,7 +6913,7 @@ fn inventory_scan_leaves_a_stat_dirty_index_untouched() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_registers_every_marked_row_including_hidden_ones_and_reports_each_outcome() {
+fn inventory_toggles_every_marked_row_including_hidden_ones_and_reports_each_outcome() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -7022,21 +6947,21 @@ fn inventory_registers_every_marked_row_including_hidden_ones_and_reports_each_o
             ),
             (
                 vec!["NORMAL · 1 row", "3 marked · 2 hidden", "selected: beta"],
-                b"m\r\r".to_vec(),
+                b"R".to_vec(),
             ),
             (
                 vec![
                     "CONFIRM",
-                    "Register / preview",
+                    "Toggle registration / preview",
                     "absent: exact target",
-                    "NO-OP alpha (hidden)",
-                    "~/repos/org/alpha · github.com/org/alpha · identity is already registered",
+                    "ELIGIBLE alpha (hidden)",
+                    "~/repos/org/alpha · github.com/org/alpha · unregisters",
                     "ELIGIBLE beta",
-                    "~/repos/org/beta · github.com/org/beta",
+                    "~/repos/org/beta · github.com/org/beta · registers",
                     "BLOCKED local (hidden)",
                     "~/repos/scratch/local · no identity · no supported origin observed",
                     "absent: default",
-                    "Register 1 target",
+                    "Toggle registration 2 targets",
                     "absent: stay unchanged",
                     "No active operation",
                 ],
@@ -7044,27 +6969,26 @@ fn inventory_registers_every_marked_row_including_hidden_ones_and_reports_each_o
             ),
             (
                 vec![
-                    "Batch / Register",
+                    "Batch / Toggle registration",
                     "j/k scroll · Esc return",
-                    "pair: NO-OP alpha",
-                    "already registered",
+                    "pair: SUCCEEDED alpha",
                     "pair: SUCCEEDED beta",
-                    "pair: beta updated",
+                    "pair: beta registered",
                     "pair: BLOCKED local",
-                    "Register: 1 succeeded, 1 no-op, 1 blocked",
+                    "Toggle registration: 2 succeeded, 1 blocked",
                     "· 1 problem",
                 ],
                 b"\x1b".to_vec(),
             ),
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                format!("m{}\r", "j".repeat(11)).into_bytes(),
+                b"p".to_vec(),
             ),
             (
                 vec![
                     "Problems / 1",
                     "batch · local",
-                    "Register blocked: no supported origin observed",
+                    "Toggle registration blocked: no supported origin observed",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -7080,14 +7004,14 @@ fn inventory_registers_every_marked_row_including_hidden_ones_and_reports_each_o
         },
     );
 
-    let registered = cli_config(
+    let toggled = cli_config(
         &home,
-        original,
+        &cli_config(&home, original, &["unregister", "github.com/org/alpha"]),
         &["register", "git@github.com:org/beta.git"],
     );
-    assert_ne!(registered, original);
-    assert_eq!(configs, [original, registered.as_str()]);
-    assert_eq!(fs::read_to_string(&config).unwrap(), registered);
+    assert_ne!(toggled, original);
+    assert_eq!(configs, [original, toggled.as_str()]);
+    assert_eq!(fs::read_to_string(&config).unwrap(), toggled);
     assert_eq!(checkout_tree(&root), tree);
 }
 
@@ -7101,7 +7025,7 @@ fn inventory_preview_and_outcomes_name_hidden_targets_at_80_by_24() {
     fs::write(
         &config,
         "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n\n\
-         [inventory.keys.normal]\nregister = [\"x\"]\n",
+         [inventory.keys.normal]\ntoggle_registration = [\"x\"]\n",
     )
     .unwrap();
     for index in 1..=14 {
@@ -7126,15 +7050,15 @@ fn inventory_preview_and_outcomes_name_hidden_targets_at_80_by_24() {
             ),
             (
                 vec![
-                    "Register / preview",
+                    "Toggle registration / preview",
                     "more lines",
-                    "Register 14 targets  13 hidden",
+                    "Toggle registration 14 targets  13 hidden",
                 ],
                 b"j\r".to_vec(),
             ),
             (
                 vec![
-                    "Batch / Register",
+                    "Batch / Toggle registration",
                     "j/k scroll · Esc return",
                     "r02 (hidden)",
                     "absent: r01 (hidden",
@@ -7176,7 +7100,7 @@ fn inventory_registration_edits_wildcard_exclusions() {
         &[
             (
                 vec!["NORMAL · 2 rows", "absent: Scanning", "excluded"],
-                b"kkjm\r\r".to_vec(),
+                b"kkjR".to_vec(),
             ),
             (
                 vec![
@@ -7194,7 +7118,7 @@ fn inventory_registration_edits_wildcard_exclusions() {
                     "absent: excluded",
                     "selected: gamma",
                 ],
-                b"km\rj\r".to_vec(),
+                b"kR".to_vec(),
             ),
             (
                 vec![
@@ -7278,38 +7202,43 @@ fn inventory_cancelled_preview_changes_nothing_and_keeps_query_cursor_and_marks(
             ),
             (
                 vec!["NORMAL · 2 rows", "1 marked · 1 hidden", "selected: alpha1"],
-                b"m\r\r".to_vec(),
+                b"R".to_vec(),
             ),
             (
                 vec![
-                    "Register / preview",
+                    "Toggle registration / preview",
                     "absent: exact target",
                     "ELIGIBLE zeta (hidden)",
-                    "~/repos/org/zeta · github.com/org/zeta",
-                    "Register 1 target",
+                    "~/repos/org/zeta · github.com/org/zeta · registers",
+                    "Toggle registration 1 target",
                 ],
                 b"q".to_vec(),
             ),
             (
-                kept("Register cancelled · nothing changed", "selected: alpha1"),
-                b"km\rj\r".to_vec(),
+                kept(
+                    "Toggle registration cancelled · nothing changed",
+                    "selected: alpha1",
+                ),
+                b"kR".to_vec(),
             ),
             (
-                vec![
-                    "Unregister / preview",
-                    "NO-OP zeta (hidden)",
-                    "identity is not registered",
-                ],
+                vec!["Toggle registration / preview", "ELIGIBLE zeta (hidden)"],
                 b"\r".to_vec(),
             ),
             (
-                kept("Unregister cancelled · nothing changed", "selected: alpha1"),
-                b"jm\r\r".to_vec(),
+                kept(
+                    "Toggle registration cancelled · nothing changed",
+                    "selected: alpha1",
+                ),
+                b"jR".to_vec(),
             ),
-            (vec!["Register / preview"], b"j".to_vec()),
-            (vec!["Register / preview"], b"\x1b".to_vec()),
+            (vec!["Toggle registration / preview"], b"j".to_vec()),
+            (vec!["Toggle registration / preview"], b"\x1b".to_vec()),
             (
-                kept("Register cancelled · nothing changed", "selected: alpha2"),
+                kept(
+                    "Toggle registration cancelled · nothing changed",
+                    "selected: alpha2",
+                ),
                 b"q".to_vec(),
             ),
         ],
@@ -7639,7 +7568,7 @@ fn inventory_cancelled_add_changes_nothing_and_keeps_query_cursor_and_marks() {
                 vec!["URL or reference", "qam/new", "absent: to the reference"],
                 b"\x1b".to_vec(),
             ),
-            (kept.clone(), b"mjjjjjjj\r".to_vec()),
+            (kept.clone(), b"a".to_vec()),
             (
                 vec!["URL or reference", "absent: qam/new"],
                 b"x/y\r".to_vec(),
@@ -7978,7 +7907,7 @@ fn inventory_clone_register_hands_the_terminal_to_git_and_returns_with_the_new_s
                 ],
                 b"\x1b".to_vec(),
             ),
-            // Had `q` closed the popup, this Esc would have quit and the menu would never open.
+            // Had `q` closed the popup, this Esc would have quit and the palette would never open.
             (
                 vec![
                     "NORMAL · 1 row",
@@ -7987,10 +7916,10 @@ fn inventory_clone_register_hands_the_terminal_to_git_and_returns_with_the_new_s
                     "pair: clean explicit",
                     "absent: problem",
                 ],
-                b"m".to_vec(),
+                b"\x10".to_vec(),
             ),
-            (vec!["All actions"], b"\x1b".to_vec()),
-            (vec!["NORMAL · 1 row", "absent: All actions"], b"q".to_vec()),
+            (vec!["Actions ·"], b"\x1b".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: Actions ·"], b"q".to_vec()),
         ],
         32,
         132,
@@ -8031,7 +7960,7 @@ fn inventory_clone_register_hands_the_terminal_to_git_and_returns_with_the_new_s
 
 #[cfg(unix)]
 #[test]
-fn inventory_clone_only_from_the_row_menu_runs_the_hook_on_the_terminal_and_keeps_config() {
+fn inventory_clone_only_from_the_palette_runs_the_hook_on_the_terminal_and_keeps_config() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -8051,12 +7980,9 @@ fn inventory_clone_only_from_the_row_menu_runs_the_hook_on_the_terminal_and_keep
         &[
             (
                 vec!["NORMAL · 1 row", "absent: Scanning", "missing"],
-                b"kkm\r".to_vec(),
+                b"kk\x10clone only".to_vec(),
             ),
-            (
-                vec!["Repository actions / alpha", "Clone only"],
-                b"jj\r".to_vec(),
-            ),
+            (vec!["Actions · alpha", "▸ Clone only"], b"\r".to_vec()),
             // The second line is typed during the clone; it must not answer the hook.
             (
                 vec!["Passphrase for alpha:"],
@@ -8183,12 +8109,9 @@ fn inventory_clone_only_clones_a_remote_only_row_and_leaves_the_config_alone() {
         &[
             (
                 vec!["github.com: ready, 2 candidates", "remote only"],
-                b"jjm\r".to_vec(),
+                b"jj\x10clone only".to_vec(),
             ),
-            (
-                vec!["Repository actions / zebra", "Clone only"],
-                b"jj\r".to_vec(),
-            ),
+            (vec!["Actions · zebra", "▸ Clone only"], b"\r".to_vec()),
             (
                 vec!["Batch / Clone only", "Clone only: 1 succeeded"],
                 b"\x1b".to_vec(),
@@ -8217,11 +8140,11 @@ fn inventory_clone_register_clones_a_remote_only_row_and_registers_it() {
         &[
             (
                 vec!["github.com: ready, 2 candidates", "remote only"],
-                b"jjm\r".to_vec(),
+                b"jj\x10clone + register".to_vec(),
             ),
             (
-                vec!["Repository actions / zebra", "Clone + register"],
-                b"jjj\r".to_vec(),
+                vec!["Actions · zebra", "▸ Clone + register"],
+                b"\r".to_vec(),
             ),
             (
                 vec!["Batch / Clone + register", "Clone + register: 1 succeeded"],
@@ -8271,7 +8194,7 @@ fn inventory_clone_batch_reports_each_target_and_continues_past_a_failed_and_a_s
                 vec!["NORMAL · 4 rows", "absent: Scanning"],
                 b"kkk j j j ".to_vec(),
             ),
-            (vec!["4 marked · 0 hidden"], b"m\rjj\r".to_vec()),
+            (vec!["4 marked · 0 hidden"], b"\x10clone only\r".to_vec()),
             (
                 vec![
                     "CONFIRM",
@@ -8311,7 +8234,7 @@ fn inventory_clone_batch_reports_each_target_and_continues_past_a_failed_and_a_s
             ),
             (
                 vec!["NORMAL · 4 rows", "absent: Batch /", "absent: Scanning"],
-                format!("m{}\r", "j".repeat(11)).into_bytes(),
+                b"p".to_vec(),
             ),
             (
                 vec![
@@ -8391,7 +8314,10 @@ fn inventory_ctrl_c_during_a_clone_handoff_exits_130_and_keeps_the_earlier_clone
                 vec!["NORMAL · 2 rows", "absent: Scanning", "absent: pending"],
                 b"kk j ".to_vec(),
             ),
-            (vec!["2 marked · 0 hidden"], b"m\rjjj\r".to_vec()),
+            (
+                vec!["2 marked · 0 hidden"],
+                b"\x10clone + register\r".to_vec(),
+            ),
             (
                 vec![
                     "Clone + register / preview",
@@ -8593,7 +8519,10 @@ fn inventory_failed_hook_keeps_the_clone_skips_registration_and_lets_the_next_ta
                 vec!["NORMAL · 2 rows", "absent: Scanning"],
                 b"kk j ".to_vec(),
             ),
-            (vec!["2 marked · 0 hidden"], b"m\rjjj\r".to_vec()),
+            (
+                vec!["2 marked · 0 hidden"],
+                b"\x10clone + register\r".to_vec(),
+            ),
             (
                 vec![
                     "Clone + register / preview",
@@ -8671,12 +8600,9 @@ fn inventory_ctrl_c_during_a_hook_exits_130_and_keeps_the_clone() {
         &[
             (
                 vec!["NORMAL · 1 row", "absent: Scanning", "missing"],
-                b"kkm\r".to_vec(),
+                b"kk\x10clone only".to_vec(),
             ),
-            (
-                vec!["Repository actions / alpha", "Clone only"],
-                b"jj\r".to_vec(),
-            ),
+            (vec!["Actions · alpha", "▸ Clone only"], b"\r".to_vec()),
             (vec!["Passphrase for alpha:"], b"open\r".to_vec()),
             (vec!["hook ready:"], vec![3]),
         ],
@@ -8710,12 +8636,9 @@ fn inventory_ctrl_c_while_a_failed_clone_waits_for_enter_exits_130() {
         &[
             (
                 vec!["NORMAL · 1 row", "absent: Scanning", "missing"],
-                b"kkm\r".to_vec(),
+                b"kk\x10clone only".to_vec(),
             ),
-            (
-                vec!["Repository actions / broken", "Clone only"],
-                b"jj\r".to_vec(),
-            ),
+            (vec!["Actions · broken", "▸ Clone only"], b"\r".to_vec()),
             (vec!["Enter returns to the inventory."], vec![3]),
         ],
         32,
@@ -8818,20 +8741,24 @@ fn recheck_blocks_a_vanished_checkout(exported_git: bool) {
         &[
             (
                 vec!["NORMAL · 2 rows", "absent: Scanning"],
-                b"kk j m\r\r".to_vec(),
+                b"kk j R".to_vec(),
             ),
             (
-                vec!["Register / preview", "ELIGIBLE alpha", "ELIGIBLE beta"],
+                vec![
+                    "Toggle registration / preview",
+                    "ELIGIBLE alpha",
+                    "ELIGIBLE beta",
+                ],
                 b"j\r".to_vec(),
             ),
             (
                 vec![
-                    "Batch / Register",
+                    "Batch / Toggle registration",
                     "j/k scroll · Esc return",
                     "pair: SUCCEEDED alpha",
                     "pair: BLOCKED beta",
                     "stale: checkout is gone",
-                    "Register: 1 succeeded, 1 blocked",
+                    "Toggle registration: 1 succeeded, 1 blocked",
                     "· 1 problem",
                 ],
                 b"\x1b".to_vec(),
@@ -8866,7 +8793,7 @@ fn recheck_blocks_a_vanished_checkout(exported_git: bool) {
 
 #[cfg(unix)]
 #[test]
-fn inventory_blocks_a_previewed_no_op_whose_registration_changed_before_its_write() {
+fn inventory_blocks_a_previewed_target_whose_registration_changed_before_its_write() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -8888,26 +8815,26 @@ fn inventory_blocks_a_previewed_no_op_whose_registration_changed_before_its_writ
         &[
             (
                 vec!["NORMAL · 2 rows", "absent: Scanning"],
-                b"kk j m\rj\r".to_vec(),
+                b"kk j R".to_vec(),
             ),
             (
                 vec![
-                    "Unregister / preview",
+                    "Toggle registration / preview",
                     "ELIGIBLE alpha",
-                    "NO-OP zeta",
-                    "identity is not registered",
-                    "Unregister 1 target",
+                    "ELIGIBLE zeta",
+                    "~/repos/org/zeta · github.com/org/zeta · registers",
+                    "Toggle registration 2 targets",
                 ],
                 b"j\r".to_vec(),
             ),
             (
                 vec![
-                    "Batch / Unregister",
+                    "Batch / Toggle registration",
                     "j/k scroll · Esc return",
                     "pair: SUCCEEDED alpha",
                     "pair: BLOCKED zeta",
                     "stale: registration changed after preview",
-                    "Unregister: 1 succeeded, 1 blocked",
+                    "Toggle registration: 1 succeeded, 1 blocked",
                     "· 1 problem",
                 ],
                 b"\x1b".to_vec(),
@@ -8948,20 +8875,20 @@ fn inventory_long_preview_scrolls_its_targets_while_the_choices_stay_in_view() {
         );
     }
     let tree = checkout_tree(&root);
-    let choices = ["Cancel", "Register 12 targets"];
+    let choices = ["Cancel", "Toggle registration 12 targets"];
 
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
             (
                 vec!["NORMAL · 12 rows", "absent: Scanning"],
-                b"mjjjjjj\rj\r".to_vec(),
+                [b"k".repeat(12), b" j".repeat(12)].concat(),
             ),
-            (vec!["12 marked · 0 hidden"], b"m\r\r".to_vec()),
+            (vec!["12 marked · 0 hidden"], b"R".to_vec()),
             (
                 [
                     &[
-                        "Register / preview",
+                        "Toggle registration / preview",
                         "ELIGIBLE r00",
                         "absent: ELIGIBLE r11",
                         "PageUp/PageDown scroll",
@@ -8977,7 +8904,7 @@ fn inventory_long_preview_scrolls_its_targets_while_the_choices_stay_in_view() {
             ),
             (
                 vec![
-                    "Batch / Register",
+                    "Batch / Toggle registration",
                     "j/k scroll · Esc return",
                     "pair: SUCCEEDED r11",
                 ],
@@ -9029,20 +8956,20 @@ fn inventory_failed_registration_write_is_one_problem_per_identity_and_keeps_col
                     vec!["NORMAL · 2 rows", "absent: Scanning"],
                     b"kk j ".to_vec(),
                 ),
-                (vec!["2 marked · 0 hidden"], b"m\r\r".to_vec()),
+                (vec!["2 marked · 0 hidden"], b"R".to_vec()),
                 (
-                    vec!["Register / preview", "ELIGIBLE beta (copy)"],
+                    vec!["Toggle registration / preview", "ELIGIBLE beta (copy)"],
                     b"j\r".to_vec(),
                 ),
                 (
                     vec![
-                        "Batch / Register",
+                        "Batch / Toggle registration",
                         "j/k scroll · Esc return",
                         "pair: FAILED beta",
                         "write failed",
                         "could not write config",
                         "shared with beta",
-                        "Register: 2 failed",
+                        "Toggle registration: 2 failed",
                         "· 1 problem",
                     ],
                     b"\x1b".to_vec(),
@@ -9890,7 +9817,10 @@ fn inventory_remove_unregister_reports_a_deleted_checkout_and_a_failed_config_wr
                     vec!["NORMAL · 3 rows", "absent: Scanning"],
                     b"kk j ".to_vec(),
                 ),
-                (vec!["2 marked · 0 hidden"], b"m\rjjjjj\r".to_vec()),
+                (
+                    vec!["2 marked · 0 hidden"],
+                    b"\x10remove + unregister\r".to_vec(),
+                ),
                 (
                     vec![
                         "Delete · 2 marked",
@@ -9964,7 +9894,10 @@ fn inventory_remove_unregister_keeps_registration_while_a_selected_checkout_of_t
                 vec!["NORMAL · 2 rows", "absent: Scanning"],
                 b"kk j ".to_vec(),
             ),
-            (vec!["2 marked · 0 hidden"], b"m\rjjjjj\r".to_vec()),
+            (
+                vec!["2 marked · 0 hidden"],
+                b"\x10remove + unregister\r".to_vec(),
+            ),
             (
                 vec![
                     "Delete · 2 marked",
@@ -10031,7 +9964,10 @@ fn inventory_remove_unregister_writes_once_per_identity_and_previews_the_unselec
                 // Rows run archive/beta, keep/beta, org/beta, org/gone: mark all but keep/beta.
                 b"kk jj j ".to_vec(),
             ),
-            (vec!["3 marked · 0 hidden"], b"m\rjjjjj\r".to_vec()),
+            (
+                vec!["3 marked · 0 hidden"],
+                b"\x10remove + unregister\r".to_vec(),
+            ),
             (
                 vec![
                     "Delete · 3 marked",
@@ -10111,7 +10047,10 @@ fn inventory_removal_blocks_targets_whose_origin_path_or_registration_changed_af
                 vec!["NORMAL · 4 rows", "absent: Scanning"],
                 b"kk j j j ".to_vec(),
             ),
-            (vec!["4 marked · 0 hidden"], b"m\rjjjjj\r".to_vec()),
+            (
+                vec!["4 marked · 0 hidden"],
+                b"\x10remove + unregister\r".to_vec(),
+            ),
             (
                 vec![
                     "Delete · 4 marked",
@@ -10286,23 +10225,30 @@ fn inventory_keys_typed_before_a_confirmation_is_drawn_never_answer_it() {
                     "absent: Batch /",
                     "absent: problem",
                 ],
-                b"kkm\r\r".to_vec(),
+                b"kkR".to_vec(),
             ),
             (
                 vec!["Batch / Register", "pair: SUCCEEDED alpha"],
                 b"\x1b".to_vec(),
             ),
-            // The same holds for a registration preview opened from the menu with marks.
+            // The same holds for a registration preview opened with marks.
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                b"kk m\rj\rj\r".to_vec(),
+                b"kk R\r".to_vec(),
             ),
             (
-                vec!["Unregister / preview", "ELIGIBLE alpha", "absent: default"],
+                vec![
+                    "Toggle registration / preview",
+                    "github.com/org/alpha · unregisters",
+                    "absent: default",
+                ],
                 b"\r".to_vec(),
             ),
             (
-                vec!["Unregister cancelled · nothing changed", "absent: Batch /"],
+                vec![
+                    "Toggle registration cancelled · nothing changed",
+                    "absent: Batch /",
+                ],
                 b"q".to_vec(),
             ),
         ],
@@ -10486,32 +10432,25 @@ fn inventory_remove_unregister_waits_for_a_complete_scan_and_then_previews_every
         &[
             (
                 vec!["Scanning", "clean", "selected: org/alpha"],
-                b"kkm\rjjjjj".to_vec(),
+                b"kk\x10remove + unregister".to_vec(),
             ),
-            // The entry says why it is unavailable, and choosing it does nothing: Esc then
-            // leaves the submenu, not a confirmation.
+            // The entry says why it is unavailable, and choosing it does nothing: the palette
+            // stays open, with no confirmation.
             (
                 vec![
-                    "Repository actions /",
+                    "Actions ·",
                     "Scanning",
+                    "▸ Remove + unregister",
                     "pair: unregister the",
                     "the scan is not complete",
                 ],
-                b"\r\x1b".to_vec(),
+                b"\r".to_vec(),
             ),
             (
-                vec![
-                    "All actions",
-                    "Scanning",
-                    "absent: Repository actions /",
-                    "absent: Delete ·",
-                ],
+                vec!["Actions ·", "Scanning", "absent: Delete ·"],
                 Vec::new(),
             ),
-            (
-                vec!["All actions", "absent: Scanning"],
-                b"\rjjjjj\r".to_vec(),
-            ),
+            (vec!["Actions ·", "absent: Scanning"], b"\r".to_vec()),
             (
                 vec![
                     "Delete · alpha",
@@ -10757,13 +10696,13 @@ fn cancelled_batch_outcomes() -> Vec<(Vec<&'static str>, Vec<u8>)> {
 
 #[cfg(unix)]
 #[test]
-fn inventory_menu_cancellation_stops_the_remaining_targets_and_keeps_completed_ones() {
-    // Sixteen keys typed while the batch is held: all are read, in order, before gamma starts.
-    // Esc directly before `m` reaches the inventory as one Alt+m and still is both keys. The
-    // extra `j` and the `k` end on Cancel active batch in the menu only: in the batch popup
-    // they would end on Return to browsing.
+fn inventory_palette_cancellation_stops_the_remaining_targets_and_keeps_completed_ones() {
+    // Nine keys typed while the batch is held: all are read, in order, before gamma starts.
+    // Esc directly before Ctrl+p reaches the inventory as one Alt+Ctrl+p and still is both
+    // keys. The typed query ends on Cancel active batch in the palette only: in the batch
+    // popup the letters do nothing and Enter would choose Return to browsing.
     let (_temp, root, _) =
-        removal_held_at_its_second_target(b"\x1bmjjjjjjjjjjjjjk\r", cancelled_batch_outcomes());
+        removal_held_at_its_second_target(b"\x1b\x10cancel\r", cancelled_batch_outcomes());
     assert!(root.join("org/gamma/.git").is_dir());
 }
 
@@ -11226,7 +11165,8 @@ fn inventory_search_applies_on_top_of_the_filter() {
 #[cfg(unix)]
 #[test]
 fn inventory_marks_on_rows_the_filter_hides_count_as_hidden_in_a_batch() {
-    let (_temp, home, config) = filter_fixture("[inventory.keys.normal]\nregister = [\"x\"]\n");
+    let (_temp, home, config) =
+        filter_fixture("[inventory.keys.normal]\ntoggle_registration = [\"x\"]\n");
 
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
@@ -11238,8 +11178,14 @@ fn inventory_marks_on_rows_the_filter_hides_count_as_hidden_in_a_batch() {
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL · 3 of 5 rows"], b"x".to_vec()),
-            (vec!["Register / preview", "1 hidden"], b"\x1b".to_vec()),
-            (vec!["NORMAL", "absent: Register /"], b"q".to_vec()),
+            (
+                vec!["Toggle registration / preview", "1 hidden"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "absent: Toggle registration /"],
+                b"q".to_vec(),
+            ),
         ],
         32,
         132,
@@ -11303,19 +11249,19 @@ fn inventory_filter_keys_can_be_rebound_and_an_emptied_filter_frees_f() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_menu_opens_the_filter() {
+fn inventory_palette_opens_the_filter() {
     let (_temp, home, config) = filter_fixture("");
 
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (vec!["NORMAL · 5 rows", "absent: Scanning"], b"m".to_vec()),
             (
-                vec!["All actions", "pair: Filter… f"],
-                format!("{}\r", "j".repeat(8)).into_bytes(),
+                vec!["NORMAL · 5 rows", "absent: Scanning"],
+                b"\x10".to_vec(),
             ),
+            (vec!["Actions ·", "pair: Filter… f"], b"filter\r".to_vec()),
             (
-                vec!["FILTER · 5 rows", "absent: All actions"],
+                vec!["FILTER · 5 rows", "absent: Actions ·"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL", "absent: Filter"], b"q".to_vec()),
@@ -13605,21 +13551,18 @@ fn inventory_worktree_popup_is_unavailable_on_rows_without_a_checkout() {
                 ],
                 b"k".to_vec(),
             ),
-            // The menu entry is disabled with the same reason.
-            (vec!["selected: ghost"], b"mjjjj\r".to_vec()),
+            // The palette line is disabled with the same reason.
+            (vec!["selected: ghost"], b"\x10worktrees\r".to_vec()),
             (
                 vec![
-                    "All actions",
+                    "Actions · ghost",
                     "pair: Worktrees… no",
                     "checkout at the destination",
                     "absent: Worktrees /",
                 ],
                 b"\x1b".to_vec(),
             ),
-            (
-                vec!["NORMAL · 3 rows", "absent: All actions"],
-                b"q".to_vec(),
-            ),
+            (vec!["NORMAL · 3 rows", "absent: Actions ·"], b"q".to_vec()),
         ],
         32,
         132,
@@ -13937,7 +13880,7 @@ fn inventory_worktree_popup_keys_follow_the_configured_maps() {
     );
 
     // A default key the configuration moves to another action leaves its action without a key;
-    // the menu still reaches the popup, and Help names the action left without a key.
+    // the palette still reaches the popup, and Help names the action left without a key.
     fs::write(
         &config,
         "root = \"repos\"\n\n[inventory.keys.normal]\nmark = [\"w\"]\nworktrees = []\n\n[inventory.keys.worktrees]\ndown = [\"a\"]\nadd = []\n",
@@ -13961,7 +13904,7 @@ fn inventory_worktree_popup_keys_follow_the_configured_maps() {
             ),
             (
                 vec!["NORMAL · 1 row", "absent: Keyboard /"],
-                b"mjjjj\r".to_vec(),
+                b"\x10worktrees\r".to_vec(),
             ),
             (
                 vec![
@@ -14558,10 +14501,6 @@ impl RemoteFixture {
     }
 }
 
-/// Opens "Remote discovery…" from the action menu.
-#[cfg(unix)]
-const REMOTE_MENU: &[u8] = b"mjjjjjjjjj\r";
-
 #[cfg(unix)]
 const REMOTE_READY: [&str; 3] = [
     "NORMAL · 6 rows",
@@ -14691,10 +14630,9 @@ fn inventory_remote_keeps_local_rows_usable_while_providers_load_and_keeps_rows_
 
 #[cfg(unix)]
 #[test]
-fn inventory_remote_menu_retries_only_the_failed_provider() {
+fn inventory_palette_retries_only_the_failed_provider() {
     let fixture = RemoteFixture::new();
     fixture.bitbucket.fail.store(true, Ordering::Relaxed);
-    let mut frames = Vec::new();
     let mut before_retry = (0, 0);
     run_inventory_pty_with_exit_observing(
         &mut fixture.command(&["tui", "--remote"]),
@@ -14705,17 +14643,10 @@ fn inventory_remote_menu_retries_only_the_failed_provider() {
                     "github.com: ready, 3 candidates",
                     "bitbucket.org: failed",
                 ],
-                [&b"kk"[..], REMOTE_MENU].concat(),
+                b"kk\x10retry".to_vec(),
             ),
             (
-                vec![
-                    "MENU · 5 rows · 1 problem",
-                    "Remote discovery",
-                    "pair: providers bitbucket.org",
-                    "absent: bitbucket.org only",
-                    "Disable remote",
-                    "j/k select · Enter choose · Esc back",
-                ],
+                vec!["PALETTE · 5 rows · 1 problem", "▸ Retry failed providers"],
                 b"\r".to_vec(),
             ),
             (
@@ -14723,22 +14654,25 @@ fn inventory_remote_menu_retries_only_the_failed_provider() {
                     "NORMAL · 6 rows · 1 problem",
                     "bitbucket.org: ready, 1 candidate",
                     "github.com: ready, 3 candidates",
-                    "absent: Remote discovery",
+                    "absent: Actions ·",
                 ],
-                REMOTE_MENU.to_vec(),
+                b"\x10retry".to_vec(),
             ),
             // Nothing failed any more: retrying is unavailable and asks no provider.
-            // `q` closes a menu level; two ESC bytes in a row would read as one Alt chord.
             (
-                vec!["Retry failed providers", "none failed"],
-                b"\rqqq".to_vec(),
+                vec!["▸ Retry failed providers", "none failed"],
+                b"\r".to_vec(),
             ),
+            (
+                vec!["Retry failed providers unavailable: none failed"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Actions ·"], b"q".to_vec()),
         ],
         32,
         132,
         1,
-        |action, _, frame| {
-            frames.push(screen_text(frame, 32, 132));
+        |action, _, _| {
             if action == 1 {
                 fixture.bitbucket.fail.store(false, Ordering::Relaxed);
                 before_retry = (fixture.gh_requests(), fixture.bitbucket.requests());
@@ -14748,48 +14682,6 @@ fn inventory_remote_menu_retries_only_the_failed_provider() {
     assert_eq!(before_retry, (2, 1));
     assert_eq!(fixture.gh_requests(), 2, "retry asked the ready provider");
     assert_eq!(fixture.bitbucket.requests(), 3);
-
-    // RemoteControls: the menu over the table, the failure as the current state.
-    let controls = &frames[1];
-    assert_remote_regions(
-        controls,
-        "MENU · 5 rows · 1 problem",
-        "Local: ready · bitbucket.org: failed · github.com: ready, 3 candidates",
-        "! bitbucket.org failed: bitbucket request failed with status 500 Internal Server Error",
-        "",
-    );
-    let position = |text: &str| {
-        controls
-            .lines()
-            .position(|line| line.contains(text))
-            .unwrap_or_else(|| panic!("{text}: {controls}"))
-    };
-    let order = [
-        position("Remote discovery"),
-        position("failed · bitbucket request failed"),
-        position("ready · 3 candidates · "),
-        position("Retry failed providers"),
-        position("Refresh all enabled providers"),
-        position("[ ] Include archived"),
-        position("Disable remote"),
-        position("j/k select · Enter choose · Esc back"),
-    ];
-    assert!(order.is_sorted(), "{order:?}: {controls}");
-    for absent in [
-        "fetched",
-        "shown stale",
-        "refetches",
-        "refreshes local/config only",
-        "never registers",
-    ] {
-        assert!(!controls.contains(absent), "{absent}: {controls}");
-    }
-    assert!(
-        controls
-            .lines()
-            .any(|line| line.contains("Disable remote") && line.contains("hides 3 rows")),
-        "{controls}"
-    );
 }
 
 #[cfg(unix)]
@@ -14829,11 +14721,8 @@ fn inventory_remote_refresh_keeps_cached_rows_stale_while_every_provider_reloads
     run_inventory_pty_with_exit_observing(
         &mut fixture.command(&["tui", "--remote"]),
         &[
-            (REMOTE_READY.to_vec(), [&b"kk"[..], REMOTE_MENU].concat()),
-            (
-                vec!["Refresh all enabled providers", "absent: cached rows stay"],
-                b"j\r".to_vec(),
-            ),
+            (REMOTE_READY.to_vec(), b"kk".to_vec()),
+            (REMOTE_READY.to_vec(), vec![0x12]),
             (
                 vec![
                     "NORMAL · 6 rows",
@@ -14884,26 +14773,27 @@ fn inventory_remote_disable_hides_candidates_removes_their_marks_and_keeps_the_c
     run_inventory_pty_with_exit_observing(
         &mut fixture.command(&["tui", "--remote"]),
         &[
-            (REMOTE_READY.to_vec(), b"kkmjjjjjj\r".to_vec()),
-            (vec!["Mark visible concrete rows"], b"j\r".to_vec()),
-            (vec!["6 marked · 0 hidden"], REMOTE_MENU.to_vec()),
             (
-                vec!["Disable remote", "hides 4 rows, removes 4 marks"],
-                b"jjj\r".to_vec(),
+                REMOTE_READY.to_vec(),
+                [b"k".repeat(6), b" j".repeat(6)].concat(),
             ),
+            (vec!["6 marked · 0 hidden"], b"tr".to_vec()),
+            (vec!["r [ ] Remotes"], b"\x1b".to_vec()),
+            // The removed marks are named once the popup closes.
             (
                 vec![
                     "NORMAL · 2 rows",
                     "Remote off · 4 remote-only rows hidden · 4 marks removed: ",
                     "2 marked · 0 hidden",
                     "remote off · 4 cached, fetched ",
+                    "absent: Toggle display",
                     "absent: vanished",
                     "absent: remote only",
                 ],
-                REMOTE_MENU.to_vec(),
+                b"tr".to_vec(),
             ),
             // Enabling again brings the rows back; the marks stay removed.
-            (vec!["Enable remote", "fetches 2 providers"], b"\r".to_vec()),
+            (vec!["r [x] Remotes"], b"\x1b".to_vec()),
             (
                 [&REMOTE_READY[..], &["2 marked · 0 hidden"][..]].concat(),
                 b"q".to_vec(),
@@ -14915,7 +14805,7 @@ fn inventory_remote_disable_hides_candidates_removes_their_marks_and_keeps_the_c
         |_, _, frame| frames.push(screen_text(frame, 32, 132)),
     );
     // RemoteOff: local and declaration rows, the cache named in the source line.
-    let off = &frames[4];
+    let off = &frames[3];
     let status = off
         .lines()
         .find(|line| line.contains("Remote off · "))
@@ -14942,7 +14832,7 @@ fn inventory_remote_disable_hides_candidates_removes_their_marks_and_keeps_the_c
             .collect::<Vec<_>>()
     };
     assert_eq!(names(off), ["explicit", "local"], "{off}");
-    assert_eq!(names(&frames[6]).len(), 6, "{}", frames[6]);
+    assert_eq!(names(&frames[5]).len(), 6, "{}", frames[5]);
     assert_eq!(
         (fixture.gh_requests(), fixture.bitbucket.requests()),
         (4, 4)
@@ -15160,14 +15050,14 @@ fn inventory_add_leaves_remote_discovery_as_it_was() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_opening_add_from_the_menu_leaves_remote_off_and_without_providers_asks_nothing() {
+fn inventory_opening_add_from_the_palette_leaves_remote_off_and_without_providers_asks_nothing() {
     let fixture = RemoteFixture::new();
     run_inventory_pty_actions(
         &mut fixture.command(&["tui"]),
         &[
             (
                 vec!["NORMAL · 2 rows", "Local + declarations · remote off"],
-                b"kkmjjjjjjj\r".to_vec(),
+                b"kk\x10add\r".to_vec(),
             ),
             (
                 vec!["URL or reference", "Local + declarations · remote off"],
@@ -15236,22 +15126,20 @@ fn inventory_remote_archive_toggle_refetches_and_survives_disabling() {
         &[
             (
                 [&REMOTE_READY[..], &["absent: attic"][..]].concat(),
-                [&b"kk"[..], REMOTE_MENU].concat(),
+                b"kkt".to_vec(),
             ),
+            (vec!["a [ ] Archived repositories"], b"a".to_vec()),
+            (vec!["a [x] Archived repositories"], b"\x1b".to_vec()),
+            (with_archives.to_vec(), b"tr".to_vec()),
             (
-                vec!["[ ] Include archived", "absent: refetches"],
-                b"jj\r".to_vec(),
+                vec!["r [ ] Remotes", "a [x] Archived repositories"],
+                b"\x1b".to_vec(),
             ),
-            (with_archives.to_vec(), REMOTE_MENU.to_vec()),
-            (
-                vec!["[x] Include archived", "Disable remote"],
-                b"jjj\r".to_vec(),
-            ),
-            (vec!["NORMAL · 2 rows", "remote off"], REMOTE_MENU.to_vec()),
+            (vec!["NORMAL · 2 rows", "remote off"], b"tr".to_vec()),
             // The preference outlives disabling and applies to the next fetch.
             (
-                vec!["[x] Include archived", "Enable remote"],
-                b"\r".to_vec(),
+                vec!["r [x] Remotes", "a [x] Archived repositories"],
+                b"\x1b".to_vec(),
             ),
             (with_archives.to_vec(), b"q".to_vec()),
         ],
@@ -15360,20 +15248,21 @@ fn inventory_remote_ignores_answers_to_requests_that_were_invalidated() {
                     "github.com: ready, 3 candidates",
                     "bitbucket.org: loading…",
                 ],
-                [&b"kk"[..], REMOTE_MENU].concat(),
+                b"kktr".to_vec(),
             ),
-            (vec!["Disable remote", "hides 3 rows"], b"jjj\r".to_vec()),
+            (vec!["r [ ] Remotes"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 2 rows", "remote off · 3 cached, fetched "],
                 b"j".to_vec(),
             ),
             (
                 vec!["NORMAL · 2 rows", "remote off · 3 cached, fetched "],
-                REMOTE_MENU.to_vec(),
+                b"t".to_vec(),
             ),
+            (vec!["r [ ] Remotes"], b"\x1b".to_vec()),
             (
-                vec!["Enable remote", "pair: bitbucket.org not", "off · fetched"],
-                b"qqq".to_vec(),
+                vec!["NORMAL · 2 rows", "absent: Toggle display"],
+                b"q".to_vec(),
             ),
         ],
         32,
@@ -15397,9 +15286,9 @@ fn inventory_remote_ignores_answers_to_requests_that_were_invalidated() {
         &[
             (
                 vec!["github.com: ready, 3 candidates", "bitbucket.org: loading…"],
-                [&b"kk"[..], REMOTE_MENU].concat(),
+                b"kkta".to_vec(),
             ),
-            (vec!["[ ] Include archived"], b"jj\r".to_vec()),
+            (vec!["a [x] Archived repositories"], b"\x1b".to_vec()),
             (
                 vec!["github.com: ready, 4 candidates", "bitbucket.org: loading…"],
                 b"j".to_vec(),
@@ -15525,11 +15414,8 @@ fn inventory_registers_a_remote_candidate_without_asking_a_provider_again() {
         &mut fixture.command(&["tui", "--remote"]),
         &[
             // The candidate `tool` has the owner `team`, the last of the rows.
-            (REMOTE_READY.to_vec(), b"jjjjjjjm\r".to_vec()),
-            (
-                vec!["Repository actions / tool", "Register"],
-                b"\r".to_vec(),
-            ),
+            (REMOTE_READY.to_vec(), b"jjjjjjj".to_vec()),
+            (vec!["selected: tool"], b"R".to_vec()),
             (
                 vec![
                     "RESULTS · 6 rows",
@@ -15615,12 +15501,9 @@ fn inventory_remote_keeps_a_provider_catalog_when_one_of_its_wildcards_fails() {
                     "github.com: failed, 1 cached, fetched ",
                     "! github.com failed: github.com/org/*: gh: rate limited",
                 ],
-                [&b"kk"[..], REMOTE_MENU].concat(),
+                b"kk\x10retry".to_vec(),
             ),
-            (
-                vec!["pair: providers github.com", "absent: github.com only"],
-                b"\r".to_vec(),
-            ),
+            (vec!["▸ Retry failed providers"], b"\r".to_vec()),
             (REMOTE_READY.to_vec(), b"q".to_vec()),
         ],
         32,
@@ -16156,7 +16039,7 @@ impl GhFixture {
 
 #[cfg(unix)]
 #[test]
-fn inventory_github_rows_show_the_remote_group_and_bitbucket_rows_do_not() {
+fn inventory_github_rows_offer_the_remote_actions_and_bitbucket_rows_do_not() {
     let fixture = GhFixture::new(
         "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"archive\"]\n\n\
          [providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\n\n\
@@ -16170,38 +16053,38 @@ fn inventory_github_rows_show_the_remote_group_and_bitbucket_rows_do_not() {
                 vec!["NORMAL · 2 rows", "absent: Scanning"],
                 b"/demo\r".to_vec(),
             ),
-            (vec!["NORMAL · 1 row", "/ demo"], b"m".to_vec()),
-            (vec!["All actions"], b"\r".to_vec()),
+            (vec!["NORMAL · 1 row", "/ demo"], b"r".to_vec()),
             (
                 vec![
-                    "Repository actions / demo",
-                    "On github.com",
-                    "pair: Rename… not",
-                    "pair: Delete everywhere…",
-                    "Change visibility…",
-                    "not in remote_actions",
-                    "Archive",
+                    "Remote · demo",
+                    "github.com",
+                    "not in remote_actions (add \"visibility\")",
+                    "not in remote_actions (add \"rename\")",
+                    "pair: a Archive",
                     "absent: Unarchive",
                 ],
                 b"\x1b".to_vec(),
             ),
-            (
-                vec!["All actions", "absent: Repository actions /"],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL", "absent: All actions"], b"\x7f".to_vec()),
+            (vec!["NORMAL", "absent: REMOTE"], b"\x10everywhere".to_vec()),
+            (vec!["PALETTE", "▸ Delete everywhere…"], b"\x1b".to_vec()),
+            (vec!["NORMAL", "absent: PALETTE"], b"\x7f".to_vec()),
             (vec!["NORMAL · 2 rows"], b"/tool\r".to_vec()),
-            (vec!["NORMAL · 1 row", "/ tool"], b"m".to_vec()),
-            (vec!["All actions"], b"\r".to_vec()),
+            (vec!["NORMAL · 1 row", "/ tool"], b"\x10everywhere".to_vec()),
+            (
+                vec!["PALETTE", "> everywhere█", "absent: Delete everywhere"],
+                [vec![127; 10], b"delete".to_vec()].concat(),
+            ),
+            // The row's own Delete stays: the palette lists it, only GitHub's line is missing.
             (
                 vec![
-                    "Repository actions / tool",
-                    "Register",
-                    "absent: On bitbucket.org",
+                    "PALETTE",
+                    "> delete█",
+                    "▸ Delete …",
                     "absent: Delete everywhere",
                 ],
-                vec![17],
+                b"\x1b".to_vec(),
             ),
+            (vec!["NORMAL", "absent: PALETTE"], b"q".to_vec()),
         ],
         32,
         132,
@@ -16256,22 +16139,20 @@ fn inventory_remote_states_come_from_the_catalog_and_lookups_and_missing_blocks_
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL · 1 row", "absent: Inspect /"], b"m".to_vec()),
-            (vec!["All actions"], b"\r".to_vec()),
+            (
+                vec!["NORMAL · 1 row", "absent: Inspect /"],
+                b"\x10clone".to_vec(),
+            ),
             (
                 vec![
-                    "Repository actions / gone",
+                    "Actions · gone",
                     "pair: only not",
                     "pair: register not",
                     "not found on github.com",
                 ],
                 b"\x1b".to_vec(),
             ),
-            (
-                vec!["All actions", "absent: Repository actions /"],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL", "absent: All actions"], b"\x7f".to_vec()),
+            (vec!["NORMAL", "absent: Actions ·"], b"\x7f".to_vec()),
             (vec!["NORMAL · 5 rows"], b"/kept\r".to_vec()),
             (vec!["NORMAL · 1 row", "/ kept"], b"i".to_vec()),
             (
@@ -16438,12 +16319,15 @@ fn inventory_creates_a_github_repository_and_clones_it_into_a_new_row() {
     run_inventory_pty_actions(
         &mut command,
         &[
-            (vec!["NORMAL", "absent: Scanning"], b"m".to_vec()),
             (
-                vec!["All actions", "New repository on GitHub…"],
+                vec!["NORMAL", "absent: Scanning"],
+                b"\x10new repository".to_vec(),
+            ),
+            (
+                vec!["PALETTE", "▸ New repository on GitHub…"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: All actions"], b"N".to_vec()),
+            (vec!["NORMAL", "absent: PALETTE"], b"N".to_vec()),
             (
                 vec![
                     "New repository on GitHub",
@@ -16505,7 +16389,7 @@ fn inventory_renames_a_github_repository_and_moves_its_row() {
         &[
             (
                 vec!["NORMAL · 1 row", "absent: Scanning", "selected: demo"],
-                b"m\rjjjjjj\r".to_vec(),
+                b"rm".to_vec(),
             ),
             (
                 vec!["Rename on github.com", "absent: same owner"],
@@ -16994,7 +16878,7 @@ fn inventory_delete_stays_disabled_until_the_typed_name_matches() {
         &[
             (
                 vec!["NORMAL · 1 row", "absent: Scanning", "selected: jqk"],
-                b"m\rjjjjjjjjj\r".to_vec(),
+                b"\x10everywhere\r".to_vec(),
             ),
             (
                 vec![
@@ -17456,8 +17340,9 @@ fn inventory_bound_archive_key_archives_the_current_row() {
         &mut fixture.command(),
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"A".to_vec()),
-            (vec!["org/demo: archived"], b"m\r".to_vec()),
-            (vec!["Repository actions / demo", "Unarchive"], vec![17]),
+            (vec!["org/demo: archived"], b"r".to_vec()),
+            (vec!["REMOTE", "pair: a Unarchive"], b"\x1b".to_vec()),
+            (vec!["NORMAL", "absent: REMOTE"], b"q".to_vec()),
         ],
         32,
         132,
@@ -17496,8 +17381,10 @@ fn inventory_github_failure_names_the_fix_in_session_problems_and_exits_one() {
         &mut fixture.command(),
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"A".to_vec()),
-            (vec!["org/demo: failed, see Problems"], b"m".to_vec()),
-            (vec!["All actions", "1 problem"], b"jjjjjjjjjjj\r".to_vec()),
+            (
+                vec!["org/demo: failed, see Problems", "1 problem"],
+                b"p".to_vec(),
+            ),
             (
                 vec!["Problems / 1", "gh auth login --hostname github.com"],
                 b"\x1b".to_vec(),
@@ -17520,7 +17407,7 @@ fn inventory_github_failure_names_the_fix_in_session_problems_and_exits_one() {
 fn inventory_batches_wait_while_a_github_action_runs() {
     let fixture = GhFixture::new(
         "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"archive\"]\n\n\
-         [inventory.keys.normal]\narchive = [\"A\"]\nunregister = [\"u\"]\n\n\
+         [inventory.keys.normal]\narchive = [\"A\"]\n\n\
          [[repositories]]\nurl = \"github.com/org/demo\"\n",
     );
     let hold = fixture.state.join("hold");
@@ -17529,7 +17416,7 @@ fn inventory_batches_wait_while_a_github_action_runs() {
         &mut fixture.command(),
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"A".to_vec()),
-            (vec!["Archiving org/demo on github.com…"], b"u".to_vec()),
+            (vec!["Archiving org/demo on github.com…"], b"R".to_vec()),
             (
                 vec!["A GitHub action is running", "absent: Batch /"],
                 Vec::new(),
@@ -17601,7 +17488,7 @@ fn inventory_make_private_asks_first_with_its_consequences() {
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"V".to_vec()),
             (
-                vec!["Change visibility / demo", "Make private…", "absent: asks"],
+                vec!["Remote · demo", "Make public…", "Make private…"],
                 b"j\r".to_vec(),
             ),
             (
@@ -17616,11 +17503,9 @@ fn inventory_make_private_asks_first_with_its_consequences() {
                 b"j".to_vec(),
             ),
             (vec!["Make private / org/demo"], b"\r".to_vec()),
-            (vec!["org/demo: made private"], b"m\r".to_vec()),
-            (
-                vec!["Repository actions / demo", "pair: public… private"],
-                vec![17],
-            ),
+            (vec!["org/demo: made private"], b"r".to_vec()),
+            (vec!["REMOTE", "pair: Visibility private"], b"\x1b".to_vec()),
+            (vec!["NORMAL", "absent: REMOTE"], b"q".to_vec()),
         ],
         32,
         132,
@@ -18474,12 +18359,12 @@ fn inventory_enter_opens_the_session_closes_and_names_it() {
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL · 1 row", "absent: Keyboard /"], b"m".to_vec()),
-            (vec!["All actions", "pair: session Enter"], b"\x1b".to_vec()),
             (
-                vec!["NORMAL · 1 row", "absent: All actions"],
-                b"\r".to_vec(),
+                vec!["NORMAL · 1 row", "absent: Keyboard /"],
+                b"\x10".to_vec(),
             ),
+            (vec!["PALETTE", "pair: session Enter"], b"\x1b".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: PALETTE"], b"\r".to_vec()),
         ],
         44,
         132,
@@ -18539,18 +18424,14 @@ fn inventory_enter_stays_open_with_the_reason_or_the_failure() {
             (vec!["NORMAL · 1 row", "selected: ghost"], b"\r".to_vec()),
             (
                 vec!["Open session unavailable: no checkout at the destination"],
-                b"m".to_vec(),
+                b"\x10open session".to_vec(),
             ),
             (
-                vec![
-                    "All actions",
-                    "pair: session no",
-                    "checkout at the destination",
-                ],
+                vec!["PALETTE", "pair: session no", "checkout at the destination"],
                 b"\x1b".to_vec(),
             ),
             (
-                vec!["NORMAL · 1 row", "absent: All actions"],
+                vec!["NORMAL · 1 row", "absent: PALETTE"],
                 b"\x7f/core\r".to_vec(),
             ),
             (vec!["NORMAL · 1 row", "selected: core"], b"\r".to_vec()),
@@ -18743,13 +18624,13 @@ fn inventory_a_configured_s_searches_and_leaves_the_session_on_enter() {
             (vec!["SEARCH · 1 row"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Enter accept"],
-                b"m".to_vec(),
+                b"\x10open session".to_vec(),
             ),
             (
-                vec!["All actions", "pair: session Enter", "absent: session s"],
+                vec!["PALETTE", "pair: session Enter", "absent: session s"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL · 1 row", "absent: All actions"], b"q".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: PALETTE"], b"q".to_vec()),
         ],
         32,
         132,
@@ -18783,12 +18664,12 @@ fn inventory_without_a_session_section_shows_and_asks_nothing_about_sessions() {
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL · 1 row", "absent: Keyboard /"], b"m".to_vec()),
             (
-                vec!["All actions", "absent: Open session"],
-                b"\x1b".to_vec(),
+                vec!["NORMAL · 1 row", "absent: Keyboard /"],
+                b"\x10".to_vec(),
             ),
-            (vec!["NORMAL · 1 row", "absent: All actions"], b"q".to_vec()),
+            (vec!["PALETTE", "absent: Open session"], b"\x1b".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: PALETTE"], b"q".to_vec()),
         ],
         32,
         132,
@@ -19331,9 +19212,8 @@ fn inventory_worktree_popup_keeps_the_session_when_the_removal_is_refused_after_
     assert_eq!(rex_calls(&state, "session.destroy"), 0);
 }
 
-/// The menu keys that open Problems… from a row with a checkout and sessions configured.
 #[cfg(unix)]
-const OPEN_PROBLEMS: &[u8] = b"mjjjjjjjjjjjj\r";
+const OPEN_PROBLEMS: &[u8] = b"p";
 
 #[cfg(unix)]
 #[test]
@@ -19885,7 +19765,7 @@ fn inventory_actions_on_a_cached_checkout_deleted_between_runs_observe_it_first(
             ),
             (
                 vec!["Worktrees unavailable: not a Git checkout"],
-                b"m\rj\r".to_vec(),
+                b"R".to_vec(),
             ),
             (
                 vec![
@@ -20000,18 +19880,11 @@ fn inventory_kept_catalogs_show_at_once_on_a_remote_launch_and_never_fetch_with_
                     "Local + declarations · remote off",
                     "absent: cached, fetched",
                 ],
-                REMOTE_MENU.to_vec(),
+                b"t".to_vec(),
             ),
+            (vec!["r [ ] Remotes"], b"\x1b".to_vec()),
             (
-                vec!["Enable remote", "pair: bitbucket.org off", "off · fetched "],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["All actions", "absent: Enable remote"],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["NORMAL · 2 rows", "absent: All actions"],
+                vec!["NORMAL · 2 rows", "absent: Toggle display"],
                 b"q".to_vec(),
             ),
         ],

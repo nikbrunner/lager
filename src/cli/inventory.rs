@@ -1593,7 +1593,6 @@ impl TerminalSession {
             );
             let visible_rows = visible.rows;
             selection.best = visible.best;
-            selection.context = visible.context;
             selection.reconcile(&visible_rows, session.complete);
             // A confirmation is answered only by keys typed once it is on screen.
             if matches!(
@@ -1805,16 +1804,25 @@ impl TerminalSession {
                                 );
                             }
                             Some(
-                                action @ (Action::Register
-                                | Action::Unregister
-                                | Action::Clone
-                                | Action::CloneRegister
-                                | Action::Open
-                                | Action::Retry
-                                | Action::Archives
+                                action @ (Action::Open
                                 | Action::Rename
                                 | Action::Archive
-                                | Action::Visibility
+                                | Action::Visibility),
+                            ) if view == View::Normal => {
+                                let row = selection.selected_row(&visible_rows);
+                                let item = match action {
+                                    Action::Open => github::Item::Open,
+                                    Action::Rename => github::Item::Move,
+                                    Action::Archive => github::Item::Archive,
+                                    _ => github::Item::Visibility,
+                                };
+                                github::run(session, &mut selection, row, item);
+                            }
+                            Some(
+                                action @ (Action::Clone
+                                | Action::CloneRegister
+                                | Action::Retry
+                                | Action::Archives
                                 | Action::DeleteRemote
                                 | Action::CreateRemote
                                 | Action::Lazygit
@@ -1860,16 +1868,6 @@ impl TerminalSession {
                                     form.rejected = None;
                                 }
                             }
-                            Some(Action::Accept) if view == View::Menu => {
-                                if let Some(code) = activate_menu_entry(
-                                    session,
-                                    &mut selection,
-                                    &report,
-                                    &visible_rows,
-                                ) {
-                                    return code;
-                                }
-                            }
                             Some(Action::Accept) if view == View::Palette => {
                                 if let Some(code) =
                                     run_palette(session, &mut selection, &report, &visible_rows)
@@ -1898,19 +1896,14 @@ impl TerminalSession {
                                     }
                                 }
                             }
-                            Some(Action::Refresh) => {
-                                selection.menu.clear();
-                                refresh_all(session);
-                            }
-                            Some(Action::Menu) if view == View::Normal => {
-                                selection.open_menu(Menu::Root, &visible_rows);
-                            }
+                            Some(Action::Refresh) => refresh_all(session),
                             Some(Action::Palette) if view == View::Normal => {
-                                selection.menu_target = selection
-                                    .selected_row(&visible_rows)
-                                    .map(|row| row.key.clone());
-                                selection.menu_scroll = 0;
-                                selection.palette = Some(Palette::default());
+                                selection.palette = Some(Palette {
+                                    target: selection
+                                        .selected_row(&visible_rows)
+                                        .map(|row| row.key.clone()),
+                                    ..Palette::default()
+                                });
                             }
                             Some(Action::Filter) if view == View::Normal => {
                                 selection.filtering = true;
@@ -1925,6 +1918,7 @@ impl TerminalSession {
                             }
                             Some(Action::Cancel) if view == View::Toggle => {
                                 selection.toggle = None;
+                                session.message = selection.toggle_notice.take();
                             }
                             Some(action @ (Action::Up | Action::Down)) if view == View::Toggle => {
                                 selection.toggle = selection.toggle.map(|line| {
@@ -1937,7 +1931,12 @@ impl TerminalSession {
                             }
                             Some(Action::Accept | Action::Toggle) if view == View::Toggle => {
                                 if let Some(line) = selection.toggle {
-                                    toggle_display(session, &report, TOGGLES[line].0);
+                                    toggle_display(
+                                        session,
+                                        &mut selection,
+                                        &report,
+                                        TOGGLES[line].0,
+                                    );
                                 }
                             }
                             None if view == View::Toggle => {
@@ -1945,7 +1944,7 @@ impl TerminalSession {
                                     && key.modifiers.is_empty()
                                     && TOGGLES.iter().any(|(fixed, _)| *fixed == letter)
                                 {
-                                    toggle_display(session, &report, letter);
+                                    toggle_display(session, &mut selection, &report, letter);
                                 }
                             }
                             Some(Action::Copy) if view == View::Normal => {
@@ -2031,14 +2030,8 @@ impl TerminalSession {
                                 }
                                 .min(last);
                             }
-                            Some(Action::Search) => {
-                                selection.menu.clear();
-                                selection.search = true;
-                            }
-                            Some(Action::ClearSearch) => {
-                                selection.menu.clear();
-                                selection.query.clear();
-                            }
+                            Some(Action::Search) => selection.search = true,
+                            Some(Action::ClearSearch) => selection.query.clear(),
                             Some(Action::Help) => {
                                 if !selection.help {
                                     selection.help_mode = mode;
@@ -2048,10 +2041,6 @@ impl TerminalSession {
                             }
                             Some(Action::Cancel | Action::Accept) if view == View::Help => {
                                 selection.help = false;
-                            }
-                            Some(Action::Cancel) if view == View::Menu => {
-                                selection.menu.pop();
-                                selection.menu_scroll = 0;
                             }
                             Some(Action::Cancel | Action::Accept) if view == View::Problems => {
                                 selection.problems = false;
@@ -2145,7 +2134,6 @@ impl TerminalSession {
                                 selection.search = false;
                             }
                             Some(Action::Inspect) if view != View::Search => {
-                                selection.menu.clear();
                                 selection.open_inspection(&visible_rows);
                             }
                             Some(Action::Mark) if view == View::Normal => {
@@ -2234,14 +2222,6 @@ impl TerminalSession {
                                     .unwrap_or(0);
                                 selection.inspection_scroll =
                                     selection.inspection_scroll.saturating_add(10).min(limit);
-                            }
-                            Some(Action::Up) if view == View::Menu => selection.move_menu_by(-1),
-                            Some(Action::Down) if view == View::Menu => selection.move_menu_by(1),
-                            Some(Action::PageUp) if view == View::Menu => {
-                                selection.move_menu_by(-10)
-                            }
-                            Some(Action::PageDown) if view == View::Menu => {
-                                selection.move_menu_by(10)
                             }
                             Some(Action::Up) => selection.move_by(&visible_rows, -1),
                             Some(Action::Down) => selection.move_by(&visible_rows, 1),
@@ -2377,36 +2357,11 @@ impl TerminalSession {
                 .min(self.inspection_scroll_limit(row, &report.rows, &session.home));
         }
         let names = short_names(&report.rows);
-        let menu = selection.menu.last().map(|(menu, _)| {
-            let row = selection.menu_target_row(&report.rows);
-            let name = row.map(|row| names[&row.key].clone()).unwrap_or_default();
-            let markable = markable(visible_rows, &selection.context).count();
-            let lines = menu_lines(*menu, row, &name, session, markable, &report.rows);
-            (menu_title(*menu, &name, session.marks.len()), lines)
-        });
-        if let Some((_, lines)) = &menu {
-            let entries = lines.iter().filter(|line| line.entry.is_some()).count();
-            let selected = selection.clamp_menu_index(entries);
-            let line = lines
-                .iter()
-                .enumerate()
-                .filter(|(_, line)| line.entry.is_some())
-                .nth(selected)
-                .map_or(0, |(index, _)| index);
-            let body = menu_widget(lines, line, popup_body_width(self.area(), POPUP));
-            let [_, _, content, _] = popup_regions(self.area(), POPUP, &body);
-            let viewport = content.height.max(1);
-            selection.clamp_menu_scroll(
-                (lines.len() as u16).saturating_sub(viewport),
-                viewport,
-                line as u16,
-            );
-        }
-        let palette_row = selection.menu_target_row(&report.rows);
-        let palette_list = selection.palette.is_some().then(|| {
-            let markable = markable(visible_rows, &selection.context).count();
-            palette_list(palette_row, session, &report.rows, markable)
-        });
+        let palette_row = selection.palette_row(&report.rows);
+        let palette_list = selection
+            .palette
+            .is_some()
+            .then(|| palette_list(palette_row, session, &report.rows));
         let palette = palette_list.as_deref().map(|list| {
             let query = selection
                 .palette
@@ -2417,18 +2372,16 @@ impl TerminalSession {
                 palette_entries(list, "").len(),
             )
         });
-        if let Some((entries, total)) = &palette {
-            let cursor = selection.palette.as_mut().map_or(0, |palette| {
-                palette.cursor = palette.cursor.min(entries.len().saturating_sub(1));
-                palette.cursor
-            });
+        if let (Some((entries, total)), Some(open)) = (&palette, selection.palette.as_mut()) {
+            open.cursor = open.cursor.min(entries.len().saturating_sub(1));
             let area = above_status(self.area(), self.below_help);
             let [_, _, content, _] = palette_regions(area, *total, entries.len());
             let viewport = content.height.saturating_sub(1).max(1);
-            selection.clamp_menu_scroll(
+            clamp_scroll(
+                &mut open.scroll,
                 (entries.len() as u16).saturating_sub(viewport),
                 viewport,
-                cursor as u16,
+                open.cursor as u16,
             );
         }
         let items = filter::items(&report.rows, &session.root, session.hosted_paths());
@@ -2440,11 +2393,11 @@ impl TerminalSession {
             popup_body_width(self.area(), POPUP),
         );
         if selection.filtering {
-            // No menu is open beside the popup, so its scroll offset serves the list.
             let area = above_status(self.area(), self.below_help);
             let [_, _, content, _] = popup_regions(area, POPUP, &filter_body);
             let viewport = content.height.max(1);
-            selection.clamp_menu_scroll(
+            clamp_scroll(
+                &mut selection.filter_scroll,
                 (filter_body.line_count(content.width) as u16).saturating_sub(viewport),
                 viewport,
                 filter_line as u16,
@@ -2460,15 +2413,9 @@ impl TerminalSession {
             .filter(|batch| !batch.finished() && view != View::Preview)
             .map(|batch| {
                 format!(
-                    "Batch: {} / {} processed{}",
+                    "Batch: {} / {} processed",
                     batch.processed(),
-                    batch.targets.len(),
-                    bindings
-                        .keys(Mode::Normal, Action::Menu)
-                        .first()
-                        .filter(|_| view == View::Normal)
-                        .map(|key| format!(" · {key} → cancel batch"))
-                        .unwrap_or_default()
+                    batch.targets.len()
                 )
             })
             .or_else(|| github::status(session))
@@ -2732,28 +2679,6 @@ impl TerminalSession {
                             ),
                         }
                     }
-                    View::Menu => {
-                        let (title, lines) = menu.as_ref().expect("an open menu has lines");
-                        let line = lines
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, line)| line.entry.is_some())
-                            .nth(shown.menu.last().map_or(0, |(_, index)| *index))
-                            .map_or(0, |(index, _)| index);
-                        draw_popup(
-                            frame,
-                            POPUP,
-                            title,
-                            menu_widget(lines, line, popup_body_width(area, POPUP))
-                                .scroll((shown.menu_scroll, 0)),
-                            format!(
-                                "{} select · {} · {}",
-                                rows_hint(bindings, Mode::Menu),
-                                first_key_hint(bindings, Mode::Menu, Action::Accept, "choose"),
-                                first_key_hint(bindings, Mode::Menu, Action::Cancel, "back")
-                            ),
-                        )
-                    }
                     View::Palette => {
                         if let (Some(open), Some((entries, total))) = (&shown.palette, &palette) {
                             let [popup, title, content, footer] = palette_regions(
@@ -2784,7 +2709,7 @@ impl TerminalSession {
                             );
                             frame.render_widget(
                                 palette_widget(entries, open.cursor, list.width)
-                                    .scroll((shown.menu_scroll, 0)),
+                                    .scroll((open.scroll, 0)),
                                 list,
                             );
                             let select = select_hint(bindings, Mode::Palette);
@@ -2891,7 +2816,7 @@ impl TerminalSession {
                         above_status(frame.area(), below_help),
                         POPUP,
                         "Filter",
-                        filter_body.scroll((shown.menu_scroll, 0)),
+                        filter_body.scroll((shown.filter_scroll, 0)),
                         [
                             format!("{} move", rows_hint(bindings, Mode::Filter)),
                             first_key_hint(bindings, Mode::Filter, Action::Toggle, "toggle"),
@@ -3204,7 +3129,6 @@ enum View {
     Normal,
     Search,
     Inspect,
-    Menu,
     Palette,
     Toggle,
     Yank,
@@ -3235,7 +3159,6 @@ impl View {
             Self::Normal => "NORMAL",
             Self::Search => "SEARCH",
             Self::Inspect => "INSPECT",
-            Self::Menu => "MENU",
             Self::Palette => "PALETTE",
             Self::Toggle => "TOGGLE",
             Self::Yank => "YANK",
@@ -3260,7 +3183,6 @@ impl View {
         match self {
             Self::Normal => Mode::Normal,
             Self::Search => Mode::Search,
-            Self::Menu => Mode::Menu,
             Self::Palette => Mode::Palette,
             Self::Toggle | Self::Yank | Self::Remote | Self::Delete => Mode::Popup,
             Self::Filter => Mode::Filter,
@@ -3481,7 +3403,7 @@ fn footer_widget(
         View::Normal if !has_rows => [
             (Action::Add, "add"),
             (Action::Refresh, "refresh"),
-            (Action::Menu, "menu"),
+            (Action::Palette, "palette"),
             (Action::Help, "help"),
             (Action::Quit, "quit"),
         ]
@@ -3501,7 +3423,6 @@ fn footer_widget(
                     (Action::Inspect, "inspect"),
                     (Action::Copy, "yank"),
                     (Action::Delete, "delete"),
-                    (Action::Menu, "menu"),
                     (Action::Palette, "palette"),
                     (Action::Help, "help"),
                     (Action::Quit, "quit"),
@@ -3526,7 +3447,7 @@ fn footer_widget(
             .sum::<usize>()
             .saturating_sub(2)
     };
-    // Least needed first; exit, help, the menu, the palette and clear marks always stay visible.
+    // Least needed first; exit, help, the palette and clear marks always stay visible.
     for dropped in [
         "session", "mark", "delete", "yank", "add", "rows", "refresh", "search", "inspect",
     ] {
@@ -3578,18 +3499,6 @@ fn remote_state(remote: &RemoteDiscovery<ConfiguredProviders>) -> Option<RemoteS
     (!failures.is_empty()).then(|| RemoteState::Failed(failures.join(" · ")))
 }
 
-/// The visible rows Mark visible concrete rows marks: repositories that matched search and
-/// filter themselves, not worktree rows nor repositories shown only above one (`context`).
-fn markable<'a>(
-    visible: &'a [&'a model::InventoryRow],
-    context: &'a HashSet<model::RowKey>,
-) -> impl Iterator<Item = &'a model::InventoryRow> {
-    visible
-        .iter()
-        .copied()
-        .filter(|row| row.worktree_of().is_none() && !context.contains(&row.key))
-}
-
 /// The rows among `rows` that show a repository rather than a linked worktree.
 fn count_repositories<'a>(rows: impl IntoIterator<Item = &'a model::InventoryRow>) -> usize {
     rows.into_iter()
@@ -3613,46 +3522,28 @@ fn candidates(session: &InventorySession, host: &str) -> usize {
         .count()
 }
 
-/// A provider's state as the source line and the Remote discovery menu word it.
-fn provider_text(
-    provider: &ProviderState,
-    enabled: bool,
-    candidates: usize,
-    separator: &str,
-    detailed: bool,
-) -> String {
+/// An enabled provider's state as the source line words it.
+fn provider_text(provider: &ProviderState, candidates: usize) -> String {
     let fetched = provider
         .cached
         .as_ref()
         .map(|cache| format!("fetched {}", fetched_at(cache.fetched)));
     let stale = match fetched.as_ref().filter(|_| provider.stale()) {
-        Some(fetched) => format!("{separator}{candidates} cached, {fetched}"),
+        Some(fetched) => format!(", {candidates} cached, {fetched}"),
         None => String::new(),
     };
     match (&provider.phase, fetched) {
-        (_, Some(fetched)) if !enabled => format!("off{separator}{fetched}"),
-        (_, None) if !enabled => "not fetched".to_owned(),
         (_, Some(_)) if provider.config_changed => {
-            format!("{candidates} cached (stale){separator}config changed")
+            format!("{candidates} cached (stale), config changed")
         }
-        (_, None) if provider.config_changed => format!("config changed{separator}not fetched"),
+        (_, None) if provider.config_changed => "config changed, not fetched".to_owned(),
         (ProviderPhase::Idle, _) => format!("not fetched{stale}"),
         (ProviderPhase::Loading { .. }, Some(_)) => format!("refreshing{stale}"),
         (ProviderPhase::Loading { since }, None) => {
             format!("loading… {} s", since.elapsed().as_secs())
         }
         (ProviderPhase::Ready, _) => {
-            let ready = format!(
-                "ready{separator}{}",
-                counted(candidates, "candidate", "candidates")
-            );
-            match provider.cached.as_ref().filter(|_| detailed) {
-                Some(cache) => format!("{ready}{separator}{}", clock(cache.fetched)),
-                None => ready,
-            }
-        }
-        (ProviderPhase::Failed(error), _) if detailed => {
-            format!("failed{separator}{}", escape(model::problem_reason(error)))
+            format!("ready, {}", counted(candidates, "candidate", "candidates"))
         }
         (ProviderPhase::Failed(_), _) => format!("failed{stale}"),
     }
@@ -3704,7 +3595,7 @@ fn source_line(session: &InventorySession, report: &InventoryReport) -> String {
         parts.push(format!(
             "{}: {}",
             escape(host),
-            provider_text(provider, true, candidates(session, host), ", ", false)
+            provider_text(provider, candidates(session, host))
         ));
     }
     parts.join(" · ")
@@ -3833,7 +3724,7 @@ fn status_lines(
                 bindings
                     .keys(Mode::Normal, Action::Copy)
                     .first()
-                    .unwrap_or(&"menu")
+                    .unwrap_or(&"the palette")
             )
         }
         View::Normal if refresh.is_empty() => state.to_owned(),
@@ -4054,7 +3945,6 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 entry(single(ToggleDisplay), "toggle display …", &[ToggleDisplay]),
                 entry(single(Refresh), "refresh all", &[Refresh]),
                 entry(single(Problems), "problems", &[Problems]),
-                entry(single(Menu), "all actions", &[Menu]),
                 entry(single(Palette), "palette", &[Palette]),
                 entry(single(Help), "help", &[Help]),
                 entry(single(Quit), "quit", &[Quit]),
@@ -4138,25 +4028,6 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
             entries.push(entry(help_quit(), "help / quit", &[Help, Quit]));
             entries
         }
-        Mode::Menu => vec![
-            entry(pair(Down, Up), "previous / next entry", &[Down, Up]),
-            entry(
-                pair(PageUp, PageDown),
-                "page up / down",
-                &[PageUp, PageDown],
-            ),
-            entry(single(Accept), "choose", &[Accept]),
-            entry(single(Cancel), "back", &[Cancel]),
-            entry(
-                single(Search),
-                "ranked search by name and owner, / by path",
-                &[Search],
-            ),
-            entry(single(ClearSearch), "clear search", &[ClearSearch]),
-            entry(single(Inspect), "Inspect repository", &[Inspect]),
-            entry(single(Refresh), "refresh all", &[Refresh]),
-            entry(help_quit(), "help / quit", &[Help, Quit]),
-        ],
         Mode::Search => {
             let mut entries = vec![entry(
                 [keys(Accept), keys(Cancel)].concat().join(" / "),
@@ -4290,7 +4161,6 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
     let title = match mode {
         Mode::Normal => "Inventory",
         Mode::Popup => "Popup mode",
-        Mode::Menu => "Menu mode",
         Mode::Search => "Search mode",
         Mode::Input => "Input mode",
         Mode::Confirmation => "Confirmation mode",
@@ -4378,7 +4248,6 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
     }
     for (other, name) in [
         (Mode::Normal, "normal"),
-        (Mode::Menu, "menu"),
         (Mode::Search, "search"),
         (Mode::Input, "input"),
         (Mode::Confirmation, "confirmation"),
@@ -4388,18 +4257,14 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
         (Mode::Palette, "palette"),
         (Mode::Popup, "popup"),
     ] {
-        // The menu borrows these normal keys only where its own keys leave them free.
         let missing = bindings
             .unbound(other)
             .into_iter()
             .filter(|action| sessions || !matches!(action, Session | OpenSessions))
-            .filter(|action| match other {
-                Mode::Normal => {
-                    !DIRECT_ACTIONS.contains(action)
-                        || bindings.configured(other, *action).is_some()
-                }
-                Mode::Menu => !matches!(action, Search | Inspect | Refresh | ClearSearch),
-                _ => true,
+            .filter(|action| {
+                other != Mode::Normal
+                    || !DIRECT_ACTIONS.contains(action)
+                    || bindings.configured(other, *action).is_some()
             })
             .map(Action::name)
             .collect::<Vec<_>>();
@@ -4420,10 +4285,8 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
 /// What the session key does in a worktree's plan or removal summary.
 const SESSION_TICK: &str = "plan: open the session after · removal: close it after";
 
-/// Normal-mode actions that run a menu entry; none has a default key.
-const DIRECT_ACTIONS: [Action; 14] = [
-    Action::Register,
-    Action::Unregister,
+/// Normal-mode actions without a default key; each runs as its palette or Remote popup line.
+const DIRECT_ACTIONS: [Action; 12] = [
     Action::Clone,
     Action::CloneRegister,
     Action::Remove,
@@ -4440,8 +4303,6 @@ const DIRECT_ACTIONS: [Action; 14] = [
 
 fn direct_label(action: Action) -> &'static str {
     match action {
-        Action::Register => "Register",
-        Action::Unregister => "Unregister",
         Action::Clone => "Clone only",
         Action::CloneRegister => "Clone + register",
         Action::Remove => "Remove only",
@@ -4892,20 +4753,10 @@ fn worktree_inspection(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Menu {
-    Root,
-    Repository,
-    Copy,
-    Selection,
-    Remote,
-    Visibility,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Entry {
-    Open(Menu),
     Inspect,
-    OpenOrigin,
+    /// Opens the y popup.
+    Yank,
     Refresh,
     Problems,
     Add,
@@ -4915,54 +4766,25 @@ enum Entry {
     OpenSession,
     Help,
     Quit,
-    /// Reports the message instead of acting.
-    Unavailable(&'static str),
     Copy(CopyField),
     ToggleMark,
-    MarkVisible,
-    ClearMarks,
     Run(BatchAction),
     CancelBatch,
-    RemoteEnable,
-    RemoteDisable,
     RemoteRetry,
-    RemoteRefresh,
     RemoteArchives,
     Github(github::Act),
-    /// A normal-mode action no menu lists; the palette runs it as its key does.
+    /// A normal-mode action no other entry stands for; the palette runs it as its key does.
     Key(Action),
     /// A line of the Remote popup; the palette runs it as its letter there does.
     Remote(github::Item),
 }
 
-/// One popup line: a group heading or spacer without an entry, or an entry with its hint.
-struct MenuLine {
-    entry: Option<Entry>,
-    label: String,
-    hint: String,
-    enabled: bool,
-}
-
-fn menu_title(menu: Menu, name: &str, marked: usize) -> String {
-    match menu {
-        Menu::Root => "All actions".to_owned(),
-        Menu::Repository => format!("Repository actions / {name}"),
-        Menu::Copy => format!("Copy value / {name}"),
-        Menu::Selection => format!("Selection / {marked} marked"),
-        Menu::Remote => "Remote discovery".to_owned(),
-        Menu::Visibility => format!("Change visibility / {name}"),
-    }
-}
-
-/// One thing the row, or the marks, can do: where the menu lists it, whether it applies and
-/// why not, and the key that reaches it directly.
+/// One thing the row, or the marks, can do: whether it applies and why not, and the key that
+/// reaches it directly.
 struct Available {
-    menu: Menu,
     entry: Entry,
     action: Option<Action>,
     label: String,
-    /// The menu's hint while the entry applies; `None` shows its key instead.
-    note: Option<String>,
     /// Why the entry does not apply; `None` while it does.
     reason: Option<String>,
     /// The first normal-mode key of `action`.
@@ -4970,21 +4792,12 @@ struct Available {
 }
 
 impl Available {
-    fn new(
-        bindings: &Bindings,
-        menu: Menu,
-        entry: Entry,
-        label: &str,
-        note: Option<String>,
-        reason: Option<String>,
-    ) -> Self {
-        let action = entry_action(menu, entry);
+    fn new(bindings: &Bindings, entry: Entry, label: &str, reason: Option<String>) -> Self {
+        let action = entry_action(entry);
         Self {
-            menu,
             entry,
             action,
             label: label.to_owned(),
-            note,
             reason,
             key: action.and_then(|action| {
                 bindings
@@ -4996,13 +4809,11 @@ impl Available {
     }
 }
 
-/// The action whose key reaches `entry` of `menu` without opening the menu. Each action
-/// reaches at most one entry.
-fn entry_action(menu: Menu, entry: Entry) -> Option<Action> {
+/// The action whose key reaches `entry`. Each action reaches at most one entry.
+fn entry_action(entry: Entry) -> Option<Action> {
     Some(match entry {
         Entry::Inspect => Action::Inspect,
-        Entry::Open(Menu::Copy) => Action::Copy,
-        Entry::OpenOrigin => Action::Open,
+        Entry::Yank => Action::Copy,
         Entry::Worktrees => Action::Worktrees,
         Entry::Lazygit => Action::Lazygit,
         Entry::OpenSession => Action::Session,
@@ -5015,16 +4826,10 @@ fn entry_action(menu: Menu, entry: Entry) -> Option<Action> {
         Entry::ToggleMark => Action::Mark,
         Entry::RemoteRetry => Action::Retry,
         Entry::RemoteArchives => Action::Archives,
-        Entry::Run(BatchAction::Register) => Action::Register,
-        Entry::Run(BatchAction::Unregister) => Action::Unregister,
         Entry::Run(BatchAction::Clone) => Action::Clone,
         Entry::Run(BatchAction::CloneRegister) => Action::CloneRegister,
         Entry::Run(BatchAction::Remove) => Action::Remove,
         Entry::Run(BatchAction::RemoveUnregister) => Action::RemoveUnregister,
-        Entry::Github(github::Act::Rename) => Action::Rename,
-        Entry::Github(github::Act::Archive(_)) => Action::Archive,
-        Entry::Open(Menu::Visibility) => Action::Visibility,
-        Entry::Github(github::Act::Visibility(_)) if menu == Menu::Repository => Action::Visibility,
         Entry::Github(github::Act::Delete) => Action::DeleteRemote,
         Entry::Github(github::Act::Create) => Action::CreateRemote,
         Entry::Key(action) => action,
@@ -5032,34 +4837,198 @@ fn entry_action(menu: Menu, entry: Entry) -> Option<Action> {
     })
 }
 
-/// Everything the row, or the marks, can do, in the order each menu lists it.
+/// Everything the row, or the marks, can do.
 fn available(
     row: Option<&model::InventoryRow>,
     session: &InventorySession,
     rows: &[model::InventoryRow],
-    markable: usize,
 ) -> Vec<Available> {
-    [
-        Menu::Root,
-        Menu::Repository,
-        Menu::Visibility,
-        Menu::Copy,
-        Menu::Remote,
-        Menu::Selection,
-    ]
-    .into_iter()
-    .flat_map(|menu| menu_entries(menu, row, session, rows, markable))
-    .collect()
+    let item = |entry, label: &str, reason: Option<String>| {
+        Available::new(&session.bindings, entry, label, reason)
+    };
+    let no_row = || row.is_none().then(|| "no row".to_owned());
+    // Unregistering changes every checkout of an identity; all of them must be known.
+    let scanning = |action| {
+        action == BatchAction::RemoveUnregister && (!session.complete || session.scan.incomplete)
+    };
+    let mut list = vec![
+        item(Entry::Inspect, "Inspect repository", no_row()),
+        item(Entry::Yank, "Yank …", no_row()),
+        item(
+            Entry::Worktrees,
+            "Worktrees…",
+            match row.map(model::worktree_checkout) {
+                Some(Err(reason)) => Some(reason.to_owned()),
+                _ => no_row(),
+            },
+        ),
+        item(
+            Entry::Lazygit,
+            "Open lazygit",
+            match row.map(model::working_tree) {
+                Some(Err(reason)) => Some(reason.to_owned()),
+                _ if session.running() => Some("a batch is running".to_owned()),
+                _ => no_row(),
+            },
+        ),
+    ];
+    list.extend(session.session_layout.as_ref().map(|_| {
+        let refused = match (row.map(model::working_tree), &session.hosted) {
+            (None, _) => Some("no row".to_owned()),
+            (Some(Err(reason)), _) => Some(reason.to_owned()),
+            (_, Some(Err(reason))) => Some(reason.clone()),
+            _ if session.opening.is_some() => Some("a session is opening".to_owned()),
+            _ if session.running() => Some("a batch is running".to_owned()),
+            _ if session.github.running() => Some("a GitHub action is running".to_owned()),
+            _ => None,
+        };
+        item(Entry::OpenSession, "Open session", refused)
+    }));
+    list.extend([
+        item(Entry::Add, "Add …", None),
+        item(Entry::Filter, "Filter…", None),
+    ]);
+    list.extend(github::create_line(session));
+    list.extend([
+        item(Entry::Refresh, "Refresh all", None),
+        item(
+            Entry::Problems,
+            "Problems…",
+            session
+                .problems
+                .entries()
+                .is_empty()
+                .then(|| "none".to_owned()),
+        ),
+        item(
+            Entry::CancelBatch,
+            "Cancel active batch",
+            session
+                .batch
+                .as_ref()
+                .is_none_or(|batch| batch.finished())
+                .then(|| "no batch".to_owned()),
+        ),
+        item(Entry::Help, "Help / keybindings", None),
+        item(Entry::Quit, "Quit", None),
+    ]);
+    list.extend(
+        [
+            BatchAction::Clone,
+            BatchAction::CloneRegister,
+            BatchAction::Remove,
+            BatchAction::RemoveUnregister,
+        ]
+        .map(|action| {
+            let entry = Entry::Run(action);
+            let label = action.label();
+            let Some(row) = row.filter(|_| session.marks.is_empty()) else {
+                let reason = if session.marks.is_empty() {
+                    no_row()
+                } else {
+                    scanning(action).then(|| "the scan is not complete".to_owned())
+                };
+                return item(entry, label, reason);
+            };
+            let unavailable = |eligibility| match eligibility {
+                Eligibility::Unavailable(reason) => Some(reason.to_owned()),
+                _ => None,
+            };
+            let reason = if row.worktree_of().is_some() {
+                Some(if action.removes() {
+                    model::WORKTREE_REMOVAL.to_owned()
+                } else {
+                    model::WORKTREE_ROW.to_owned()
+                })
+            } else if action.clones() {
+                match batch::clone_preview(
+                    row,
+                    &session.config,
+                    &session.root,
+                    rows,
+                    session.complete,
+                    &LocalInventoryFilesystem,
+                ) {
+                    Ok(preview) => preview.absent().or_else(|| {
+                        unavailable(preview.eligibility(if action == BatchAction::Clone {
+                            AddChoice::Clone
+                        } else {
+                            AddChoice::CloneRegister
+                        }))
+                    }),
+                    Err(reason) => Some(reason.to_owned()),
+                }
+            } else if scanning(action) {
+                Some("the scan is not complete".to_owned())
+            } else {
+                unavailable(batch::removal_eligibility(row, action, &session.config))
+            };
+            item(entry, label, reason)
+        }),
+    );
+    list.extend(github::group(session, row));
+    // The palette lists each value as its key sequence in the y popup.
+    let yank = session.bindings.keys(Mode::Normal, Action::Copy);
+    list.extend(CopyField::ALL.map(|field| {
+        let reason = match row {
+            None => no_row(),
+            // The y popup reads the remotes from Git, which the scan may not have seen.
+            Some(row) if field == CopyField::Origin && model::working_tree(row).is_ok() => None,
+            Some(row) => model::copy_value(row, field).err().map(str::to_owned),
+        };
+        let mut available = item(
+            Entry::Copy(field),
+            &format!("Yank {}", field.label().to_lowercase()),
+            reason,
+        );
+        available.key = yank
+            .first()
+            .map(|key| format!("{key} {}", yank_letter(field)));
+        available
+    }));
+    let remote = &session.remote;
+    list.extend([
+        item(
+            Entry::RemoteRetry,
+            "Retry failed providers",
+            match (remote.enabled(), remote.failed().is_empty()) {
+                (false, _) => Some("remote is off".to_owned()),
+                (true, true) => Some("none failed".to_owned()),
+                (true, false) => None,
+            },
+        ),
+        item(
+            Entry::RemoteArchives,
+            if remote.include_archived() {
+                "[x] Include archived"
+            } else {
+                "[ ] Include archived"
+            },
+            None,
+        ),
+        item(
+            Entry::ToggleMark,
+            if row.is_some_and(|row| session.marks.contains(&row.key)) {
+                "Unmark this row"
+            } else {
+                "Mark this row"
+            },
+            match row {
+                Some(row) if row.worktree_of().is_some() => Some(UNMARKABLE.to_owned()),
+                _ => no_row(),
+            },
+        ),
+    ]);
+    list
 }
 
-/// What the palette lists: every menu entry, then the normal actions no menu lists.
+/// What the palette lists: every entry, then the normal actions no entry stands for.
 fn palette_list(
     row: Option<&model::InventoryRow>,
     session: &InventorySession,
     rows: &[model::InventoryRow],
-    markable: usize,
 ) -> Vec<Available> {
-    let mut list = available(row, session, rows, markable);
+    let mut list = available(row, session, rows);
     list.extend(
         [
             (Action::ToggleDisplay, "Toggle display…"),
@@ -5091,14 +5060,7 @@ fn palette_list(
                 }
                 _ => None,
             };
-            Available::new(
-                &session.bindings,
-                Menu::Root,
-                Entry::Key(action),
-                label,
-                None,
-                reason,
-            )
+            Available::new(&session.bindings, Entry::Key(action), label, reason)
         }),
     );
     // Each Remote line once, as its key sequence in the r popup.
@@ -5109,10 +5071,8 @@ fn palette_list(
             .map(|line| {
                 let mut available = Available::new(
                     &session.bindings,
-                    Menu::Root,
                     Entry::Remote(line.item),
                     &line.label,
-                    None,
                     line.reason,
                 );
                 available.key = remote
@@ -5122,474 +5082,6 @@ fn palette_list(
             }),
     );
     list
-}
-
-fn menu_lines(
-    menu: Menu,
-    row: Option<&model::InventoryRow>,
-    name: &str,
-    session: &InventorySession,
-    markable: usize,
-    rows: &[model::InventoryRow],
-) -> Vec<MenuLine> {
-    let heading = |label: String| MenuLine {
-        entry: None,
-        label,
-        hint: String::new(),
-        enabled: false,
-    };
-    let mut lines = match menu {
-        Menu::Root => vec![heading(format!(
-            "This row · {}",
-            if row.is_some() { name } else { "—" }
-        ))],
-        Menu::Remote => {
-            let enabled = session.remote.enabled();
-            let mut facts = session
-                .remote
-                .providers()
-                .iter()
-                .map(|(host, provider)| MenuLine {
-                    entry: None,
-                    label: escape(host),
-                    hint: provider_text(provider, enabled, candidates(session, host), " · ", true),
-                    enabled: false,
-                })
-                .collect::<Vec<_>>();
-            if !facts.is_empty() {
-                facts.push(heading(String::new()));
-            }
-            facts
-        }
-        _ => Vec::new(),
-    };
-    for available in available(row, session, rows, markable)
-        .into_iter()
-        .filter(|available| available.menu == menu)
-    {
-        match available.entry {
-            Entry::Open(Menu::Selection) => lines.extend([
-                heading(String::new()),
-                heading(format!("Selection · {} marked", session.marks.len())),
-            ]),
-            Entry::Add => lines.extend([heading(String::new()), heading("Inventory".to_owned())]),
-            Entry::Github(github::Act::Rename) => {
-                let host = row
-                    .and_then(|row| github::target(row, &session.config))
-                    .map(|reference| escape(&reference.host))
-                    .unwrap_or_default();
-                lines.extend([heading(String::new()), heading(format!("On {host}"))]);
-            }
-            _ => {}
-        }
-        let enabled = available.reason.is_none();
-        let hint = available.reason.or(available.note).unwrap_or_else(|| {
-            available
-                .action
-                .and_then(|action| {
-                    session
-                        .bindings
-                        .keys(Mode::Menu, action)
-                        .first()
-                        .map(|key| (*key).to_owned())
-                })
-                .or(available.key)
-                .unwrap_or_default()
-        });
-        lines.push(MenuLine {
-            entry: Some(available.entry),
-            label: available.label,
-            hint,
-            enabled,
-        });
-    }
-    lines
-}
-
-/// The entries of one menu, without its headings.
-fn menu_entries(
-    menu: Menu,
-    row: Option<&model::InventoryRow>,
-    session: &InventorySession,
-    rows: &[model::InventoryRow],
-    markable: usize,
-) -> Vec<Available> {
-    let item = |entry, label: &str, hint: String, enabled: bool| {
-        let (note, reason) = if enabled {
-            (Some(hint), None)
-        } else {
-            (None, Some(hint))
-        };
-        Available::new(&session.bindings, menu, entry, label, note, reason)
-    };
-    let keyed =
-        |entry, label: &str| Available::new(&session.bindings, menu, entry, label, None, None);
-    let on_row = |entry, label: &str, note: Option<String>| match row {
-        Some(_) => Available::new(&session.bindings, menu, entry, label, note, None),
-        None => item(entry, label, "no row".to_owned(), false),
-    };
-    // Unregistering changes every checkout of an identity; all of them must be known.
-    let scanning = |action| {
-        action == BatchAction::RemoveUnregister && (!session.complete || session.scan.incomplete)
-    };
-    match menu {
-        Menu::Root => {
-            let problems = session.problems.entries().len();
-            vec![
-                on_row(
-                    Entry::Open(Menu::Repository),
-                    "Repository actions…",
-                    Some(String::new()),
-                ),
-                on_row(Entry::Inspect, "Inspect repository", None),
-                on_row(Entry::Open(Menu::Copy), "Yank …", Some(String::new())),
-                on_row(
-                    Entry::OpenOrigin,
-                    "Open origin in browser",
-                    Some(String::new()),
-                ),
-                match row.map(model::worktree_checkout) {
-                    Some(Err(reason)) => {
-                        item(Entry::Worktrees, "Worktrees…", reason.to_owned(), false)
-                    }
-                    _ => on_row(Entry::Worktrees, "Worktrees…", None),
-                },
-                match row.map(model::working_tree) {
-                    Some(Err(reason)) => {
-                        item(Entry::Lazygit, "Open lazygit", reason.to_owned(), false)
-                    }
-                    _ if session.running() => item(
-                        Entry::Lazygit,
-                        "Open lazygit",
-                        "a batch is running".to_owned(),
-                        false,
-                    ),
-                    _ => on_row(Entry::Lazygit, "Open lazygit", None),
-                },
-            ]
-            .into_iter()
-            .chain(session.session_layout.as_ref().map(|_| {
-                let refused = match (row.map(model::working_tree), &session.hosted) {
-                    (None, _) => Some("no row".to_owned()),
-                    (Some(Err(reason)), _) => Some(reason.to_owned()),
-                    (_, Some(Err(reason))) => Some(reason.clone()),
-                    _ if session.opening.is_some() => Some("a session is opening".to_owned()),
-                    _ if session.running() => Some("a batch is running".to_owned()),
-                    _ if session.github.running() => Some("a GitHub action is running".to_owned()),
-                    _ => None,
-                };
-                match refused {
-                    Some(reason) => item(Entry::OpenSession, "Open session", reason, false),
-                    None => keyed(Entry::OpenSession, "Open session"),
-                }
-            }))
-            .chain([
-                item(
-                    Entry::Open(Menu::Selection),
-                    "Selection…",
-                    String::new(),
-                    true,
-                ),
-                keyed(Entry::Add, "Add …"),
-                keyed(Entry::Filter, "Filter…"),
-            ])
-            .chain(github::create_line(session))
-            .chain([
-                item(
-                    Entry::Open(Menu::Remote),
-                    "Remote discovery…",
-                    match remote_state(&session.remote) {
-                        _ if !session.remote.enabled() => "off".to_owned(),
-                        Some(RemoteState::Loading) => "on · loading".to_owned(),
-                        Some(RemoteState::Failed(_)) => {
-                            format!("on · {} failed", session.remote.failed().len())
-                        }
-                        None => "on".to_owned(),
-                    },
-                    true,
-                ),
-                keyed(Entry::Refresh, "Refresh all"),
-                item(
-                    Entry::Problems,
-                    "Problems…",
-                    match problems {
-                        0 => "none".to_owned(),
-                        1 => "1 problem".to_owned(),
-                        count => format!("{count} problems"),
-                    },
-                    problems > 0,
-                ),
-                match session.batch.as_ref().filter(|batch| !batch.finished()) {
-                    Some(batch) => item(
-                        Entry::CancelBatch,
-                        "Cancel active batch",
-                        format!("{} / {} processed", batch.processed(), batch.targets.len()),
-                        true,
-                    ),
-                    None => item(
-                        Entry::Unavailable("No batch is active"),
-                        "Cancel active batch",
-                        "no batch".to_owned(),
-                        false,
-                    ),
-                },
-                keyed(Entry::Help, "Help / keybindings"),
-                keyed(Entry::Quit, "Quit"),
-            ])
-            .collect()
-        }
-        Menu::Repository => [
-            BatchAction::Register,
-            BatchAction::Unregister,
-            BatchAction::Clone,
-            BatchAction::CloneRegister,
-            BatchAction::Remove,
-            BatchAction::RemoveUnregister,
-        ]
-        .into_iter()
-        .map(|action| {
-            let entry = Entry::Run(action);
-            let label = action.label();
-            let Some(row) = row.filter(|_| session.marks.is_empty()) else {
-                return if session.marks.is_empty() {
-                    on_row(entry, label, Some(String::new()))
-                } else if scanning(action) {
-                    item(entry, label, "the scan is not complete".to_owned(), false)
-                } else {
-                    item(
-                        entry,
-                        label,
-                        format!("{} marked", session.marks.len()),
-                        true,
-                    )
-                };
-            };
-            if row.worktree_of().is_some() {
-                let reason = if action.removes() {
-                    model::WORKTREE_REMOVAL
-                } else {
-                    model::WORKTREE_ROW
-                };
-                return item(entry, label, reason.to_owned(), false);
-            }
-            let mut elsewhere = None;
-            let mut absent = None;
-            let eligibility = if action.clones() {
-                match batch::clone_preview(
-                    row,
-                    &session.config,
-                    &session.root,
-                    rows,
-                    session.complete,
-                    &LocalInventoryFilesystem,
-                ) {
-                    Ok(preview) => {
-                        elsewhere = row
-                            .observed_path
-                            .as_ref()
-                            .is_some_and(|found| *found != preview.destination)
-                            .then(|| home_relative(&preview.destination, &session.home));
-                        absent = preview.absent();
-                        preview.eligibility(if action == BatchAction::Clone {
-                            AddChoice::Clone
-                        } else {
-                            AddChoice::CloneRegister
-                        })
-                    }
-                    Err(reason) => Eligibility::Unavailable(reason),
-                }
-            } else if scanning(action) {
-                Eligibility::Unavailable("the scan is not complete")
-            } else if action.removes() {
-                batch::removal_eligibility(row, action, &session.config)
-            } else {
-                batch::eligibility(row, action, &session.config)
-            };
-            if let Some(reason) = absent {
-                return item(entry, label, reason, false);
-            }
-            match (eligibility, elsewhere) {
-                (Eligibility::Available, Some(destination)) => {
-                    item(entry, label, format!("clones at {destination}"), true)
-                }
-                (Eligibility::Available, None) => item(entry, label, String::new(), true),
-                (Eligibility::Noop(reason), _) => {
-                    item(entry, label, format!("no-op · {reason}"), true)
-                }
-                (Eligibility::Unavailable(reason), _) => {
-                    item(entry, label, reason.to_owned(), false)
-                }
-            }
-        })
-        .chain(github::group(session, row))
-        .collect(),
-        Menu::Visibility => github::visibility_lines(session, row),
-        // The palette lists each value as its key sequence in the y popup.
-        Menu::Copy => {
-            let yank = session.bindings.keys(Mode::Normal, Action::Copy);
-            CopyField::ALL
-                .into_iter()
-                .map(|field| {
-                    let entry = Entry::Copy(field);
-                    let label = format!("Yank {}", field.label().to_lowercase());
-                    let mut available = match row.map(|row| model::copy_value(row, field)) {
-                        Some(Err(reason)) => item(entry, &label, reason.to_owned(), false),
-                        _ => on_row(entry, &label, None),
-                    };
-                    available.key = yank
-                        .first()
-                        .map(|key| format!("{key} {}", yank_letter(field)));
-                    available
-                })
-                .collect()
-        }
-        Menu::Remote => {
-            let remote = &session.remote;
-            let enabled = remote.enabled();
-            let providers = remote.providers().len();
-            let failed = remote.failed();
-            let off = |entry, label: &str| item(entry, label, "remote is off".to_owned(), false);
-            let retry = match (enabled, failed.is_empty()) {
-                (false, _) => off(Entry::RemoteRetry, "Retry failed providers"),
-                (true, true) => item(
-                    Entry::RemoteRetry,
-                    "Retry failed providers",
-                    "none failed".to_owned(),
-                    false,
-                ),
-                (true, false) => item(
-                    Entry::RemoteRetry,
-                    "Retry failed providers",
-                    escape(failed.join(", ")),
-                    true,
-                ),
-            };
-            let refresh = if enabled {
-                item(
-                    Entry::RemoteRefresh,
-                    "Refresh all enabled providers",
-                    String::new(),
-                    providers > 0,
-                )
-            } else {
-                off(Entry::RemoteRefresh, "Refresh all enabled providers")
-            };
-            let archives = item(
-                Entry::RemoteArchives,
-                if remote.include_archived() {
-                    "[x] Include archived"
-                } else {
-                    "[ ] Include archived"
-                },
-                String::new(),
-                true,
-            );
-            if enabled {
-                let marks = session
-                    .remote_rows
-                    .iter()
-                    .filter(|key| session.marks.contains(key))
-                    .count();
-                vec![
-                    retry,
-                    refresh,
-                    archives,
-                    item(
-                        Entry::RemoteDisable,
-                        "Disable remote",
-                        format!(
-                            "hides {}, removes {}",
-                            counted(session.remote_rows.len(), "row", "rows"),
-                            counted(marks, "mark", "marks")
-                        ),
-                        true,
-                    ),
-                ]
-            } else {
-                vec![
-                    if providers == 0 {
-                        item(
-                            Entry::RemoteEnable,
-                            "Enable remote",
-                            "no providers configured".to_owned(),
-                            false,
-                        )
-                    } else {
-                        item(
-                            Entry::RemoteEnable,
-                            "Enable remote",
-                            format!("fetches {}", counted(providers, "provider", "providers")),
-                            true,
-                        )
-                    },
-                    archives,
-                    retry,
-                    refresh,
-                ]
-            }
-        }
-        Menu::Selection => {
-            let marked = session.marks.len();
-            let label = if row.is_some_and(|row| session.marks.contains(&row.key)) {
-                "Unmark this row"
-            } else {
-                "Mark this row"
-            };
-            vec![
-                match row {
-                    Some(row) if row.worktree_of().is_some() => {
-                        item(Entry::ToggleMark, label, UNMARKABLE.to_owned(), false)
-                    }
-                    Some(_) => keyed(Entry::ToggleMark, label),
-                    None => item(Entry::ToggleMark, label, "no row".to_owned(), false),
-                },
-                item(
-                    Entry::MarkVisible,
-                    "Mark visible concrete rows",
-                    format!("{markable} visible"),
-                    true,
-                ),
-                item(
-                    Entry::ClearMarks,
-                    "Clear all marks",
-                    if marked == 0 {
-                        "none marked".to_owned()
-                    } else {
-                        format!("{marked} marked")
-                    },
-                    marked > 0,
-                ),
-            ]
-        }
-    }
-}
-
-fn menu_widget(lines: &[MenuLine], selected: usize, width: u16) -> Paragraph<'static> {
-    let width = usize::from(width);
-    Paragraph::new(
-        lines
-            .iter()
-            .enumerate()
-            .map(|(index, line)| {
-                if line.entry.is_none() && line.hint.is_empty() {
-                    return Line::styled(line.label.clone(), dim());
-                }
-                if line.entry.is_none() {
-                    // A fact with its state, as the providers of the Remote discovery menu.
-                    let mut fact = choice_line(&line.label, &line.hint, true, false, width);
-                    fact.spans[1].style = Style::default();
-                    return fact;
-                }
-                choice_line(
-                    &line.label,
-                    &line.hint,
-                    line.enabled,
-                    index == selected,
-                    width,
-                )
-            })
-            .collect::<Vec<_>>(),
-    )
 }
 
 /// A choice with its hint at the right edge; the focused choice is reversed, a disabled one dim.
@@ -5619,54 +5111,45 @@ fn choice_line(
     ])
 }
 
-/// Runs the selected menu entry. Returns the exit code when the entry quits.
-fn activate_menu_entry(
+/// Runs `found` on `row`, or on the marks; a disabled one reports its reason instead. Returns
+/// the exit code when it quits.
+fn run_entry(
     session: &mut InventorySession,
     selection: &mut Selection,
     report: &InventoryReport,
     visible_rows: &[&model::InventoryRow],
+    row: Option<&model::InventoryRow>,
+    found: &Available,
 ) -> Option<i32> {
-    let (menu, index) = *selection.menu.last()?;
-    let names = short_names(&report.rows);
-    let row = selection.menu_target_row(&report.rows);
-    let name = row.map(|row| names[&row.key].clone()).unwrap_or_default();
-    let markable_rows = markable(visible_rows, &selection.context).count();
-    let chosen = available(row, session, &report.rows, markable_rows)
-        .into_iter()
-        .filter(|available| available.menu == menu)
-        .nth(index)?;
-    if chosen.reason.is_some() {
+    if let Some(reason) = &found.reason {
+        session.message = Some(format!(
+            "{} unavailable: {reason}",
+            found.label.trim_end_matches('…').trim_end()
+        ));
         return None;
     }
-    let entry = chosen.entry;
-    match entry {
-        Entry::Open(Menu::Copy) => {
-            selection.menu.clear();
-            selection.yank = row.map(Yank::open);
-            return None;
-        }
-        Entry::Open(menu) => {
-            selection.menu.push((menu, 0));
-            selection.menu_scroll = 0;
-            return None;
-        }
-        Entry::Help => {
-            selection.help_mode = Mode::Menu;
+    let name = row
+        .map(|row| short_names(&report.rows)[&row.key].clone())
+        .unwrap_or_default();
+    let entry = found.entry;
+    session.message = match (entry, row) {
+        (Entry::Help, _) => {
+            selection.help_mode = Mode::Normal;
             selection.help = true;
             selection.help_scroll = 0;
-            return None;
+            None
         }
-        Entry::Quit if session.running() => {
-            selection.menu.clear();
+        (Entry::Quit, _) if session.running() => {
             selection.ask_quit();
-            return None;
+            None
         }
-        Entry::Quit => return Some(quit(session)),
-        _ => selection.menu.clear(),
-    }
-    session.message = match (entry, row) {
+        (Entry::Quit, _) => return Some(quit(session)),
         (Entry::Inspect, _) => {
             selection.open_inspection(visible_rows);
+            None
+        }
+        (Entry::Yank, row) => {
+            selection.yank = row.map(Yank::open);
             None
         }
         (Entry::Refresh, _) => {
@@ -5678,7 +5161,6 @@ fn activate_menu_entry(
             return None;
         }
         (Entry::Filter, _) => {
-            selection.menu.clear();
             selection.filtering = true;
             return None;
         }
@@ -5718,25 +5200,11 @@ fn activate_menu_entry(
             selection.problems_scroll = 0;
             None
         }
-        (Entry::Unavailable(message), _) => Some(message.to_owned()),
-        (Entry::RemoteEnable, _) => {
-            enable_remote(session);
-            None
-        }
-        (Entry::RemoteDisable, _) => Some(disable_remote(session, report)),
         (Entry::RemoteRetry, _) => {
             let failed = escape(session.remote.failed().join(", "));
             session.remote.retry();
             session.cached_report = None;
             Some(format!("Retrying {failed}"))
-        }
-        (Entry::RemoteRefresh, _) => {
-            session.remote.refresh();
-            session.cached_report = None;
-            Some(format!(
-                "Refreshing {} · cached rows stay, shown stale",
-                counted(session.remote.providers().len(), "provider", "providers")
-            ))
         }
         (Entry::RemoteArchives, _) => {
             let include = !session.remote.include_archived();
@@ -5752,34 +5220,17 @@ fn activate_menu_entry(
                 }
             ))
         }
-        (Entry::OpenOrigin, row) => {
-            github::run(session, selection, row, github::Item::Open);
+        (Entry::Copy(field), Some(row)) => {
+            selection.yank = Some(Yank::open(row));
+            yank(session, selection, &report.rows, Some(yank_letter(field)));
+            selection.yank = None;
             return None;
         }
-        (Entry::Copy(field), Some(row)) => Some(
-            match model::copy_value(row, field)
-                .map_err(str::to_owned)
-                .and_then(|value| NativeDesktop.copy(&value))
-            {
-                Ok(()) => format!("Copied {} of {name}", field.label().to_lowercase()),
-                Err(reason) => format!("Copy unavailable: {}", escape(reason)),
-            },
-        ),
         (Entry::ToggleMark, Some(row)) => Some(if session.marks.toggle(row) {
             format!("Marked {name}")
         } else {
             format!("Unmarked {name}")
         }),
-        (Entry::MarkVisible, _) => {
-            session
-                .marks
-                .mark_all(markable(visible_rows, &selection.context));
-            Some(format!(
-                "Marked visible concrete rows · {} marked",
-                session.marks.len()
-            ))
-        }
-        (Entry::ClearMarks, _) => Some(cleared(session.marks.clear())),
         (Entry::CancelBatch, _) => {
             session.cancel_batch();
             // The outcomes show what was completed and what was left.
@@ -5802,6 +5253,26 @@ fn activate_menu_entry(
         (Entry::Run(action), row) => {
             start_or_preview(session, selection, report, visible_rows, row, action);
             None
+        }
+        (Entry::Remote(item), row) => {
+            github::run(session, selection, row, item);
+            return None;
+        }
+        (Entry::Key(Action::ToggleRegistration), row) => {
+            toggle_registration(session, selection, report, visible_rows, row);
+            return None;
+        }
+        (Entry::Key(Action::Delete), row) => {
+            delete::open(session, selection, report, visible_rows, row, None);
+            return None;
+        }
+        (Entry::Key(Action::Remote), row) => {
+            github::open(session, selection, row);
+            return None;
+        }
+        (Entry::Key(action), _) => {
+            root_key(session, selection, action);
+            return None;
         }
         _ => None,
     };
@@ -5906,8 +5377,8 @@ fn toggle_registration(
 
 const TOGGLE_LABEL: &str = "Register / unregister";
 
-/// Runs the menu entry of a direct key on the current row or the marks, with the entry's
-/// eligibility: a disabled entry reports its reason instead.
+/// Runs the entry of a direct key on the current row or the marks; a disabled entry reports
+/// its reason instead.
 fn run_direct(
     session: &mut InventorySession,
     selection: &mut Selection,
@@ -5915,15 +5386,12 @@ fn run_direct(
     visible_rows: &[&model::InventoryRow],
     action: Action,
 ) -> Option<i32> {
-    selection.open_menu(Menu::Root, visible_rows);
-    let row = selection.menu_target_row(&report.rows);
-    let markable_rows = markable(visible_rows, &selection.context).count();
-    let list = available(row, session, &report.rows, markable_rows);
+    let row = selection.selected_row(visible_rows);
+    let list = available(row, session, &report.rows);
     let Some(found) = list
         .iter()
         .find(|available| available.action == Some(action))
     else {
-        selection.menu.clear();
         session.message = Some(format!(
             "{} unavailable: {}",
             direct_label(action),
@@ -5937,10 +5405,10 @@ fn run_direct(
         ));
         return None;
     };
-    run_available(session, selection, report, visible_rows, &list, found)
+    run_entry(session, selection, report, visible_rows, row, found)
 }
 
-/// Runs a normal-mode action that no menu lists, from its key or from the palette.
+/// Runs a normal-mode action that no entry stands for, from its key or from the palette.
 fn root_key(session: &mut InventorySession, selection: &mut Selection, action: Action) {
     match action {
         Action::OpenSessions => match (&session.hosted, session.session_layout.is_some()) {
@@ -5961,43 +5429,14 @@ fn root_key(session: &mut InventorySession, selection: &mut Selection, action: A
             }
         },
         Action::Dirty => selection.filter.toggle(&filter::Value::Dirty),
-        Action::ToggleDisplay => selection.toggle = Some(0),
+        Action::ToggleDisplay => {
+            selection.toggle = Some(0);
+            selection.toggle_notice = None;
+        }
         Action::Clear if session.marks.is_empty() => selection.query.clear(),
         Action::Clear => session.message = Some(cleared(session.marks.clear())),
         _ => {}
     }
-}
-
-/// Runs `found`, one item of `list`, as its menu entry; a disabled one reports its reason.
-fn run_available(
-    session: &mut InventorySession,
-    selection: &mut Selection,
-    report: &InventoryReport,
-    visible_rows: &[&model::InventoryRow],
-    list: &[Available],
-    found: &Available,
-) -> Option<i32> {
-    if let Some(reason) = &found.reason {
-        selection.menu.clear();
-        session.message = Some(format!(
-            "{} unavailable: {reason}",
-            found.label.trim_end_matches('…').trim_end()
-        ));
-        return None;
-    }
-    if let Entry::Open(submenu) = found.entry
-        && submenu != Menu::Copy
-    {
-        selection.menu = vec![(submenu, 0)];
-        selection.menu_scroll = 0;
-        return None;
-    }
-    let index = list
-        .iter()
-        .filter(|available| available.menu == found.menu)
-        .position(|available| available.entry == found.entry)?;
-    selection.menu = vec![(found.menu, index)];
-    activate_menu_entry(session, selection, report, visible_rows)
 }
 
 #[derive(Default)]
@@ -6005,30 +5444,31 @@ struct Palette {
     query: TextInput,
     /// The selected line, counted among the matching actions.
     cursor: usize,
+    /// The row the palette acts on, fixed when it opens.
+    target: Option<model::RowKey>,
+    scroll: u16,
 }
 
-/// The palette's actions out of `list`, best match of `query` first. The Remote lines stand for
-/// the menu's Open origin, its GitHub entries but delete, and the Visibility submenu, so those
-/// stay out.
+/// Keeps `selected` within the `viewport` lines that `scroll` shows, and `scroll` within `limit`.
+fn clamp_scroll(scroll: &mut u16, limit: u16, viewport: u16, selected: u16) {
+    *scroll = (*scroll).min(limit);
+    if selected < *scroll {
+        *scroll = selected;
+    } else if selected >= scroll.saturating_add(viewport) {
+        *scroll = selected.saturating_add(1).saturating_sub(viewport);
+    }
+}
+
+/// The palette's actions out of `list`, best match of `query` first.
 fn palette_entries<'a>(list: &'a [Available], query: &str) -> Vec<&'a Available> {
-    let entries = list.iter().filter(|available| {
-        available.menu != Menu::Visibility
-            && !matches!(
-                available.entry,
-                Entry::OpenOrigin
-                    | Entry::Open(Menu::Visibility)
-                    | Entry::Github(
-                        github::Act::Rename | github::Act::Archive(_) | github::Act::Visibility(_)
-                    )
-            )
-    });
     if query.is_empty() {
-        return entries.collect();
+        return list.iter().collect();
     }
     let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
     let mut matcher = Matcher::new(Config::DEFAULT);
     let mut buffer = Vec::new();
-    let mut scored = entries
+    let mut scored = list
+        .iter()
         .filter_map(|available| {
             pattern
                 .score(Utf32Str::new(&available.label, &mut buffer), &mut matcher)
@@ -6040,46 +5480,21 @@ fn palette_entries<'a>(list: &'a [Available], query: &str) -> Vec<&'a Available>
 }
 
 /// Runs the selected palette action. A disabled one reports its reason and the palette stays
-/// open, as the menu does.
+/// open.
 fn run_palette(
     session: &mut InventorySession,
     selection: &mut Selection,
     report: &InventoryReport,
     visible_rows: &[&model::InventoryRow],
 ) -> Option<i32> {
-    let row = selection.menu_target_row(&report.rows);
-    let markable_rows = markable(visible_rows, &selection.context).count();
-    let list = palette_list(row, session, &report.rows, markable_rows);
+    let row = selection.palette_row(&report.rows);
+    let list = palette_list(row, session, &report.rows);
     let palette = selection.palette.as_ref()?;
     let found = *palette_entries(&list, palette.query.as_str()).get(palette.cursor)?;
     if found.reason.is_none() {
         selection.palette = None;
     }
-    if found.reason.is_none()
-        && let Entry::Remote(item) = found.entry
-    {
-        github::run(session, selection, row, item);
-        return None;
-    }
-    if found.reason.is_none()
-        && let Entry::Key(action) = found.entry
-    {
-        if action == Action::ToggleRegistration {
-            toggle_registration(session, selection, report, visible_rows, row);
-        } else if action == Action::Delete {
-            delete::open(session, selection, report, visible_rows, row, None);
-        } else if action == Action::Remote {
-            github::open(session, selection, row);
-        } else {
-            root_key(session, selection, action);
-        }
-        return None;
-    }
-    let code = run_available(session, selection, report, visible_rows, &list, found);
-    if selection.help {
-        selection.help_mode = Mode::Normal;
-    }
-    code
+    run_entry(session, selection, report, visible_rows, row, found)
 }
 
 fn palette_widget(entries: &[&Available], cursor: usize, width: u16) -> Paragraph<'static> {
@@ -6492,7 +5907,12 @@ fn toggles(session: &InventorySession) -> [(bool, Option<&'static str>); 3] {
 }
 
 /// Flips the toggle of `letter`; one that cannot change says why.
-fn toggle_display(session: &mut InventorySession, report: &InventoryReport, letter: char) {
+fn toggle_display(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    report: &InventoryReport,
+    letter: char,
+) {
     let Some(line) = TOGGLES.iter().position(|(fixed, _)| *fixed == letter) else {
         return;
     };
@@ -6503,9 +5923,12 @@ fn toggle_display(session: &mut InventorySession, report: &InventoryReport, lett
     match letter {
         'w' => session.toggle_worktrees(),
         'r' if session.remote.enabled() => {
-            disable_remote(session, report);
+            selection.toggle_notice = Some(disable_remote(session, report));
         }
-        'r' => enable_remote(session),
+        'r' => {
+            enable_remote(session);
+            selection.toggle_notice = None;
+        }
         _ => {
             let include = !session.remote.include_archived();
             session.remote.set_include_archived(include);
@@ -7186,20 +6609,12 @@ struct Selection {
     moved: bool,
     /// The visible row that matches the search best.
     best: Option<usize>,
-    /// Repository rows shown only above a worktree row that matches; Mark visible concrete
-    /// rows leaves them out.
-    context: HashSet<model::RowKey>,
     key: Option<model::RowKey>,
     repository_path: Option<RepositoryPath>,
     pending_path: Option<PathBuf>,
     table: TableState,
     search: bool,
     query: TextInput,
-    /// Open menus, innermost last, each with its entry cursor.
-    menu: Vec<(Menu, usize)>,
-    /// The row the open menu acts on, fixed when the menu opens.
-    menu_target: Option<model::RowKey>,
-    menu_scroll: u16,
     problems: bool,
     problems_scroll: u16,
     batch: bool,
@@ -7225,10 +6640,11 @@ struct Selection {
     /// The open GitHub dialog.
     github: Option<github::Dialog>,
     delete: Option<delete::Delete>,
-    /// The open palette; it acts on `menu_target`.
     palette: Option<Palette>,
     /// The open Toggle display popup, with its selected line.
     toggle: Option<usize>,
+    /// What turning Remotes off hid and unmarked; the status line shows it once the popup closes.
+    toggle_notice: Option<String>,
     yank: Option<Yank>,
     remote: Option<github::Popup>,
     /// The ticked filter values; they last for the run.
@@ -7236,6 +6652,7 @@ struct Selection {
     /// The Filter popup is open; its cursor counts values, headings excluded.
     filtering: bool,
     filter_cursor: usize,
+    filter_scroll: u16,
     help: bool,
     help_mode: Mode,
     help_scroll: u16,
@@ -7363,8 +6780,6 @@ impl Selection {
             View::Yank
         } else if self.remote.is_some() {
             View::Remote
-        } else if !self.menu.is_empty() {
-            View::Menu
         } else if let Some(add) = &self.add {
             if add.preview.is_some() {
                 View::AddPreview
@@ -7386,42 +6801,9 @@ impl Selection {
         }
     }
 
-    fn open_menu(&mut self, menu: Menu, rows: &[&model::InventoryRow]) {
-        self.menu = vec![(menu, 0)];
-        self.menu_target = self.selected_row(rows).map(|row| row.key.clone());
-        self.menu_scroll = 0;
-    }
-
-    fn menu_target_row<'a>(
-        &self,
-        rows: &'a [model::InventoryRow],
-    ) -> Option<&'a model::InventoryRow> {
-        let key = self.menu_target.as_ref()?;
+    fn palette_row<'a>(&self, rows: &'a [model::InventoryRow]) -> Option<&'a model::InventoryRow> {
+        let key = self.palette.as_ref()?.target.as_ref()?;
         rows.iter().find(|row| &row.key == key)
-    }
-
-    /// Moves the cursor; drawing clamps it to the entries of the open menu.
-    fn move_menu_by(&mut self, delta: isize) {
-        if let Some((_, index)) = self.menu.last_mut() {
-            *index = index.saturating_add_signed(delta);
-        }
-    }
-
-    fn clamp_menu_index(&mut self, entries: usize) -> usize {
-        let Some((_, index)) = self.menu.last_mut() else {
-            return 0;
-        };
-        *index = (*index).min(entries.saturating_sub(1));
-        *index
-    }
-
-    fn clamp_menu_scroll(&mut self, limit: u16, viewport: u16, selected: u16) {
-        self.menu_scroll = self.menu_scroll.min(limit);
-        if selected < self.menu_scroll {
-            self.menu_scroll = selected;
-        } else if selected >= self.menu_scroll.saturating_add(viewport) {
-            self.menu_scroll = selected.saturating_add(1).saturating_sub(viewport);
-        }
     }
 
     fn remember(&mut self, row: Option<&model::InventoryRow>) {
@@ -7501,7 +6883,6 @@ fn matching_rows<'a>(
                 if visible.rows.is_empty() {
                     visible.best = Some(1);
                 }
-                visible.context.insert(repository.key.clone());
             }
             visible.rows.push(repository);
             visible.rows.extend(worktrees);
@@ -7517,8 +6898,6 @@ struct Visible<'a> {
     rows: Vec<&'a model::InventoryRow>,
     /// The row that matches the search best.
     best: Option<usize>,
-    /// Repository rows shown only above a worktree row that matches.
-    context: HashSet<model::RowKey>,
 }
 
 /// Each repository row with the worktree rows that follow it.
@@ -7604,7 +6983,7 @@ fn ranked_trees<'a>(
                 // Worktrees kept for their repository's name rank by it; the cursor goes to
                 // the first of them, since the repository itself did not pass the filter.
                 let (rank, row) = best.unwrap_or((own.unwrap_or(0), usize::from(found.is_none())));
-                (rank, row, found.is_none(), repository, kept)
+                (rank, row, repository, kept)
             })
         })
         .collect::<Vec<_>>();
@@ -7613,10 +6992,7 @@ fn ranked_trees<'a>(
         best: scored.first().map(|(_, row, ..)| *row),
         ..Visible::default()
     };
-    for (_, _, context, repository, worktrees) in scored {
-        if context {
-            visible.context.insert(repository.key.clone());
-        }
+    for (_, _, repository, worktrees) in scored {
         visible.rows.push(repository);
         visible.rows.extend(worktrees);
     }
@@ -8923,11 +8299,11 @@ mod tests {
         );
         let remapped = [(
             "normal".to_owned(),
-            [("register".to_owned(), vec!["X".to_owned()])].into(),
+            [("clone".to_owned(), vec!["X".to_owned()])].into(),
         )];
         session.bindings = Bindings::load(remapped.into()).expect("the map loads");
 
-        let list = super::available(None, &session, &[], 0);
+        let list = super::available(None, &session, &[]);
         let find = |action| {
             list.iter()
                 .find(|available| available.action == Some(action))
@@ -8942,15 +8318,15 @@ mod tests {
                 .count();
             assert_eq!(count, 1, "{action:?}");
         }
-        assert_eq!(find(Action::Register).key.as_deref(), Some("X"));
-        assert_eq!(find(Action::Register).reason.as_deref(), Some("no row"));
+        assert_eq!(find(Action::Clone).key.as_deref(), Some("X"));
+        assert_eq!(find(Action::Clone).reason.as_deref(), Some("no row"));
         assert_eq!(find(Action::Inspect).reason.as_deref(), Some("no row"));
         assert_eq!(find(Action::Quit).reason, None);
         assert_eq!(find(Action::Quit).key.as_deref(), Some("q"));
     }
 
     #[test]
-    fn the_palette_leaves_out_the_visibility_submenu_and_ranks_by_label() {
+    fn the_palette_lists_each_action_once_and_ranks_by_label() {
         let temp = tempfile::tempdir().unwrap();
         let session = InventorySession::new(
             Config {
@@ -8962,21 +8338,27 @@ mod tests {
             temp.path().to_path_buf(),
             temp.path().join("root"),
         );
-        let list = super::available(None, &session, &[], 0);
-        let hidden = list
-            .iter()
-            .filter(|available| available.menu == super::Menu::Visibility)
-            .count();
-        assert_eq!(hidden, 2);
-        let replaced = list
-            .iter()
-            .filter(|available| matches!(available.entry, super::Entry::OpenOrigin))
-            .count();
-        assert_eq!(replaced, 1);
-
+        let list = super::palette_list(None, &session, &[]);
         let all = super::palette_entries(&list, "");
-        assert_eq!(all.len(), list.len() - hidden - replaced);
-        assert!(super::palette_entries(&list, "make pub").is_empty());
+        assert_eq!(all.len(), list.len());
+        let mut labels = all
+            .iter()
+            .map(|available| &available.label)
+            .collect::<Vec<_>>();
+        labels.sort();
+        labels.dedup();
+        assert_eq!(labels.len(), list.len());
+        assert_eq!(
+            super::palette_entries(&list, "register")
+                .iter()
+                .map(|available| available.label.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Clone + register",
+                "Register / unregister",
+                "Remove + unregister"
+            ]
+        );
         assert_eq!(super::palette_entries(&list, "quit")[0].label, "Quit");
     }
 }

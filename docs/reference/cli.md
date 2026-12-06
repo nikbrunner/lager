@@ -148,7 +148,7 @@ its one place. Every other row action answers with one status line,
 `ACTION unavailable: REASON`: `w` with `Worktrees unavailable: a worktree row has
 no worktrees of its own`, Space with `Mark unavailable: a worktree row cannot be
 marked`, and the repository and GitHub actions with `a worktree belongs
-to the repository above`. Mark visible concrete rows leaves worktree rows out.
+to the repository above`.
 
 The inventory opens with the checkouts the last inventory run found, by path
 and origin, while its scan starts. Their branch and changes are pending, and
@@ -185,7 +185,7 @@ refresh; otherwise it returns `0`. Informational exclusions and deliberate
 cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
-mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `r` for its remote actions, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems, `m` for the action menu,
+mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `r` for its remote actions, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems,
 Ctrl+p for the palette, and `?` for effective bindings. Esc clears every mark; with
 no mark it clears the search, and with neither it does nothing. Search ranks the rows by repository name and owner, and
 worktree rows by worktree name and branch, best
@@ -212,21 +212,19 @@ While marks exist the hint footer leads with the clear key, `Esc clear marks` by
 Marks survive search, filter and refresh while their exact target remains; the search
 row shows the marked and hidden-marked counts, and the status line reports marks
 removed with a vanished entry. Wildcard pattern rows and worktree rows cannot be marked.
-The menu groups actions for this row (Repository actions…, Inspect, Yank …,
-Open origin, Worktrees…, Open lazygit, and Open session with a `[session]` section), the
-selection (mark this row, mark visible concrete rows, clear all marks) and the
-inventory (Add, Filter…, Remote discovery…, Refresh, Problems…, batch cancellation, Help
-and Quit).
-Ctrl+p opens the palette, `Actions · <row>`: a text field over every action the
-menu offers for the selected row, each listed once, with Yank path, Yank remote,
-Yank identity and Yank branch, followed by Toggle display…,
-Only open sessions (with a `[session]` section), Only dirty rows, Clear marks,
-then search, Register / unregister, Delete …, Remote … and the five lines of the
-Remote popup, which stand for the menu's Open origin and its GitHub entries
-other than Delete everywhere…. The title counts the
+Ctrl+p opens the palette, `Actions · <row>`: a text field over every action of
+the selected row and the inventory, each listed once. It lists Inspect
+repository, Yank …, Worktrees…, Open lazygit, Open session (with a `[session]`
+section), Add …, Filter…, New repository on GitHub…, Refresh all, Problems…,
+Cancel active batch, Help / keybindings, Quit, Clone only, Clone + register,
+Remove only, Remove + unregister, Delete everywhere…, Yank path, Yank remote,
+Yank identity, Yank branch, Retry failed providers, Include archived, Mark this
+row, Toggle display…, Only open sessions (with a `[session]` section), Only
+dirty rows, Clear marks, then search, Register / unregister, Delete …, Remote …
+and the five lines of the Remote popup. The title counts the
 matching ones as `N of M`. Typing filters them with the fuzzy match of search,
 best match first. Up and Down, or Ctrl+p and Ctrl+n, select; Enter runs the
-selected action as its menu entry or its key does; Esc closes the palette. Each line shows
+selected action as its key does; Esc closes the palette. Each line shows
 the action's normal-mode key on the right, as the key map binds it, and nothing
 for an action without one; a yank or a Remote line shows its two keys, such as `y p` or `r o`. A disabled action stays in the list, dimmed, with
 its reason in place of the key; Enter on it reports the reason on the status
@@ -244,7 +242,7 @@ under Changes and Session only. A worktree row matches Changes and Session by
 its own values and Owner and Registration by its repository's, and a worktree
 row that stays keeps its repository row above it. A repository row shown only
 above a matching worktree, under a filter or a search, counts in the header like
-every row on screen, takes no mark from Mark visible concrete rows, and leaves the
+every row on screen, and leaves the
 cursor to the first worktree below it. Values within a group
 combine with "or", groups combine with "and", and a group with no value ticked
 does not filter. A row without a changes observation (missing, remote only,
@@ -306,11 +304,10 @@ provider's `remote_actions`; `p` needs `create` there. A missing one reads
 `not in remote_actions (add "ACTION")`, a row without a GitHub repository `no
 GitHub repository`, and with marks `one row only · N marked`. On a worktree row
 `r` answers `Remote unavailable: a worktree belongs to the repository above`.
-On a row whose host has a `github` provider, Repository actions… adds an
-`On <host>` group with Rename…, Archive, Delete everywhere… and the visibility
-entries; Rename…, Archive and the visibility entries open the same forms as `m`,
-`a` and `v`, and Delete everywhere… opens the Delete popup with GitHub ticked.
-Open origin in the menu, and the `open` action, run `o`. Their
+On a row whose host has a `github` provider, the palette adds Delete
+everywhere…, which opens the Delete popup with GitHub ticked. The palette's
+Remote lines and the `open`, `rename`, `archive` and `visibility` actions run
+`o`, `m`, `a` and `v`. Their
 forms and confirmations, and the forms of New repository on
 GitHub… and Publish to GitHub, change nothing on GitHub until their choice is made; Esc closes them
 with `<Action> cancelled · nothing changed`. After a rename, GitHub redirects
@@ -367,7 +364,7 @@ after a failure Enter returns to the popup. When Git fails a removal partway,
 nothing. A row without a checkout (missing,
 remote only, wildcard pattern, unreadable) reports `Worktrees unavailable: …`
 and opens nothing.
-`g` or Open lazygit in the menu hands the terminal to `lazygit` in the current
+`g` or Open lazygit in the palette hands the terminal to `lazygit` in the current
 row's checkout. The program is `lazygit` from `PATH`; marks are not used. When
 lazygit exits, whatever its status, the inventory takes the terminal back and
 observes that row's branch and changes again, without scanning the other rows;
@@ -375,14 +372,14 @@ the cursor stays on the row. A row without a checkout (missing, remote only,
 wildcard pattern, unreadable) reports `Open lazygit unavailable: …`, a running
 batch reports `a batch is running`, and without `lazygit` on `PATH` the status
 line reads `lazygit not found on PATH`. None of these starts a process.
-Repository actions… → Register and Unregister act on the marked rows, hidden
-ones included, or on the current row when nothing is marked. They change the
-configuration only, through the same registry services as `register` and
-`unregister`: Register keeps a checkout's own clone URL text, otherwise the
+`R` (Register / unregister in the palette) acts on the marked rows, hidden
+ones included, or on the current row when nothing is marked. It registers or
+unregisters each target and changes the configuration only, through the same
+registry services as `register` and `unregister`: Register keeps a checkout's own clone URL text, otherwise the
 identity, and removes the member's exclusions from every matching wildcard;
 Unregister removes the explicit declaration and excludes the member from every
 matching wildcard. On marked rows a preview lists every target with its exact
-path and identity, eligible, no-op or blocked with the reason; the list scrolls
+path and identity, eligible or blocked with the reason; the list scrolls
 while Cancel and the action stay in view, Cancel is the default and changes
 nothing. A target that the search or the filter hides carries `(hidden)` in the list and
 in the outcomes, and the action choice adds `K hidden`. The current row alone acts directly. Targets are fixed when
@@ -392,7 +389,7 @@ and one reported failure. The batch popup lists every target with its outcome
 (succeeded, no-op, failed, blocked, cancelled or unattempted) and separate disk
 and config cells, empty when unchanged. Path-identified rows (no origin, an
 unsupported origin, or an origin that is pending, stale or failed) and wildcard
-patterns are blocked; the menu shows why. Immediately before its
+patterns are blocked; `R` and the palette say why. Immediately before its
 write, each target is checked again. A target found as a checkout must still be
 at its exact path with the same origin identity, and the configuration must
 still declare the identity as it did when the action started, so a target shown
@@ -412,13 +409,13 @@ marks, `R` toggles every marked row by its own registration in one batch titled
 Toggle registration: the preview names each target's change (`registers` or
 `unregisters`), and the config cell of each outcome reads `registered` or
 `unregistered`.
-Repository actions… → Clone only and Clone + register run through the same
+Clone only and Clone + register in the palette run through the same
 service as `add`, with the same targets, preview and outcomes as above. A clone
 lands at the identity's configured destination. A matching checkout there is a
 no-op; a conflicting, unreadable or unobserved destination blocks the target,
 as do originless rows and patterns. A row whose checkout was found at another
 path clones at the configured destination and leaves the found checkout alone;
-the menu hint, Inspect and the preview name both paths, and such a row is
+the palette line, Inspect and the preview name both paths, and such a row is
 previewed even when nothing is marked. Clone only never writes configuration.
 Clone + register registers after a successful or no-op clone; a failed
 configuration write reports `write failed` in the config cell and keeps the
@@ -445,7 +442,7 @@ hidden ones included, and lists Checkout and Registration only. Enter deletes
 what is ticked, Esc reads `Delete cancelled · nothing changed`, and a row
 without a place, or with a checkout that is not observed yet, reports `Delete
 unavailable: REASON` and opens nothing. The palette lists `Delete …` with its
-key, and Repository actions… → Remove only, Remove + unregister and Delete
+key, and its lines Remove only, Remove + unregister and Delete
 everywhere… open the popup with Checkout, Checkout and Registration, or GitHub
 ticked. Remove only on a row without a checkout reports `Remove only
 unavailable: REASON` and opens nothing.
@@ -512,7 +509,7 @@ one reads `unregister waits for name` until that target has run, then
 identity that could not unregister reads `registration kept: name was not
 removed`. Remove + unregister needs a complete scan, because unregistering
 changes every checkout of an identity: while a scan runs or is partial its
-menu entry is unavailable with `the scan is not complete`, and Enter with
+palette line is unavailable with `the scan is not complete`, and Enter with
 Checkout and Registration ticked reports the same. Remove only is unaffected.
 The popup names unselected checkouts of the same identity whose registration
 the unregister changes; their files stay. A marked declared row whose
@@ -524,7 +521,7 @@ destinations have no place to delete. A deletion whose configuration write then 
 `removed` in the disk cell and `write failed` in the config cell; the checkout
 is not restored.
 While a batch runs, the status line shows `Batch: n / m processed`, and
-browsing, search and the menu stay available between two targets. A target is
+browsing, search and the palette stay available between two targets. A target is
 never interrupted midway: keys typed while it runs are kept and handled in
 order once it has finished, before the next target starts. Esc followed by a
 character, Enter, Tab or Backspace while a target runs arrives from the
@@ -533,7 +530,7 @@ as Esc and then that key, so Alt+b, Alt+f and Alt+Backspace typed into a text
 field during a target act as Esc and the key. Two Esc in a row arrive as one. At
 any other time an Alt+key matches no binding and does nothing outside a text
 field, where it edits as described above.
-Cancel active batch in the menu, or Cancel remaining work in the batch popup,
+Cancel active batch in the palette, or Cancel remaining work in the batch popup,
 stops the batch before its next target: completed targets keep their outcomes,
 the rest stay `UNATTEMPTED`, the inventory refreshes, and the cancellation is
 not a problem. Quitting while a batch runs, with `q` in the batch popup
@@ -568,7 +565,7 @@ when a utility fails, and gives up after 2 seconds in total. Open in browser han
 identity, or from the identity of the chosen remote's URL, to `open` (macOS) or `xdg-open` without waiting for it, never the
 origin's own scheme; Windows has no opener. A missing or failing utility is
 explained in the status line and is not a failure.
-Add (`a`, or Add … in the menu and the palette) takes one concrete reference through
+Add (`a`, or Add … in the palette) takes one concrete reference through
 the same parser as the CLI: shorthand, a canonical identity or a supported clone
 URL. Its letters are text; Enter previews and Esc closes the form. On a remote
 candidate row, Add holds the candidate's identity and opens on its preview.
@@ -587,7 +584,7 @@ a checkout there and `unknown` otherwise, either not observed yet or holding no
 observed checkout after the scan. An unknown, unreadable or conflicting
 destination disables both clone choices with the reason.
 Each choice runs as a one-target batch with the same re-checks, terminal
-handover and outcomes as the matching entry under Repository actions…, keeping
+handover and outcomes as the matching palette line, keeping
 the typed reference text. The preview observes the destination once, when it
 opens; a destination that appeared since then blocks the clone as stale.
 Add never targets or changes marks, and closing it changes no files or
@@ -597,18 +594,19 @@ shows their count.
 Popup content scrolls independently of its title and effective action hints.
 A popup shows its hints inside its frame, and the hint bar at the bottom of the
 screen stays empty while it is open.
-In Menu, Inspect, Help, Toggle display, Yank, Remote, the batch preview, the removal confirmation and the Add preview, q or Esc closes
+In Inspect, Help, Toggle display, Yank, Remote, the batch preview, the removal confirmation and the Add preview, q or Esc closes
 the current popup (the Add preview returns to its reference);
 Ctrl-Q quits the app. Normal-mode q quits.
 Configure shortcuts through [inventory key maps](config.md#inventory-key-maps).
-Register, Unregister, Clone only, Clone + register, Remove + unregister,
-Open origin, Retry remote, Remote archives and the GitHub actions have no default key; a configured key runs the same entry as the
-menu. Hints and Help show the effective keys, and Help names the actions without
+Clone only, Clone + register, Remove only, Remove + unregister,
+Open origin, Retry remote, Remote archives and the GitHub actions have no default key; a configured key runs the same line as the
+palette. Hints and Help show the effective keys, and Help names the actions without
 one. A refresh with an invalid key map keeps the previous bindings and records a
 problem.
 
-Register, Unregister, Clone only and Clone + register, from the menu or from Add,
-and Remove only and Remove + unregister are the repository mutations.
+Register and unregister (`R`), Clone only and Clone + register, from the
+palette or from Add, and Remove only and Remove + unregister are the repository
+mutations.
 `--include-archived` without `--remote` exits `2` before raw mode.
 Non-TTY use exits `2`; fatal startup/configuration errors exit `1`.
 
@@ -616,7 +614,7 @@ Non-TTY use exits `2`; fatal startup/configuration errors exit `1`.
 
 With a [`[session]` section](config.md#session) the inventory opens the session of a repository or a linked worktree. A `●` after the mark gutter shows that the row's own checkout has a live session: on a repository row its primary checkout, on a worktree row the worktree. Lager asks Rex for its sessions in the background when the inventory starts, on every refresh and after an open that failed. The `●` dots and the `Enter session` hint appear once Rex has answered.
 
-Enter or Open session in the menu opens the session of the selected row, with the status `Opening session LABEL…`. Without the section Enter says `Open session unavailable: no [session] section in the configuration`. On a worktree row it is the worktree's session, as `s` in the Worktrees popup opens it. The table keeps answering keys while Rex works. When the session is open, the inventory closes with the exit status of a normal quit and prints one line after the terminal is restored:
+Enter or Open session in the palette opens the session of the selected row, with the status `Opening session LABEL…`. Without the section Enter says `Open session unavailable: no [session] section in the configuration`. On a worktree row it is the worktree's session, as `s` in the Worktrees popup opens it. The table keeps answering keys while Rex works. When the session is open, the inventory closes with the exit status of a normal quit and prints one line after the terminal is restored:
 
 | Outcome | Line |
 | --- | --- |
@@ -679,8 +677,8 @@ Closing the session the inventory runs in ends the inventory too. Lager saves it
 
 Remote discovery adds what the configured providers list to the table. It reads
 from providers and changes nothing: no registration, no clone, no hook.
-`tui --remote` starts with it on, and "Remote discovery…" in the menu turns it
-on and off. It stays on until it is disabled. Add leaves it as it is; `a` on a
+`tui --remote` starts with it on, and `t r` (Remotes in the Toggle display
+popup) turns it on and off. It stays on until it is disabled. Add leaves it as it is; `a` on a
 candidate row opens Add on that candidate.
 
 Each provider is asked for its whole catalog and for the members of the wildcard
@@ -703,10 +701,10 @@ time of that answer, or its date when it came on an earlier day.
 
 The inventory keeps each provider's last answer in its cache, so a later run
 starts from it. With remote discovery off, nothing is fetched and the kept
-answers add no rows. Once remote discovery is on, through `--remote` or the
-menu, the kept answers show at once as `refreshing, N cached, fetched WHEN`
+answers add no rows. Once remote discovery is on, through `--remote` or `t r`,
+the kept answers show at once as `refreshing, N cached, fetched WHEN`
 while every provider is fetched again. A kept answer has no expiry; while
-remote discovery is on, "Refresh all enabled providers" fetches it again. A
+remote discovery is on, Ctrl+r fetches it again. A
 changed configuration file starts the next run without the kept answers, as it
 does for the checkouts, and an answer whose provider settings or wildcards
 changed during a run is not kept. A failed provider leaves the other providers'
@@ -718,23 +716,22 @@ ended and fails, also while Git or a hook holds the terminal; the failure shows
 once the inventory is back. Quitting waits at most 2 seconds for running
 requests to end. Neither bound applies to Git or hooks that run on the terminal.
 
-The Remote discovery menu lists the providers and these entries:
+These keys and palette lines control remote discovery:
 
-| Entry | Effect |
+| Key or line | Effect |
 | --- | --- |
-| Enable remote | Fetches every configured provider. |
+| `t r` on | Fetches every configured provider. |
 | Retry failed providers | Fetches the failed providers again and no other. |
-| Refresh all enabled providers | Fetches every provider again; the cached rows stay until the answers arrive. |
-| Include archived | Switches the archive preference. While remote discovery is on, the running requests are dropped and every provider is fetched again. |
-| Disable remote | Drops the running requests, hides the rows the providers added and removes their marks, naming them in the status line. The answers and the archive preference stay for the next enable, and the source line reads `remote off · N cached, fetched WHEN`. |
+| Ctrl+r | Fetches every provider again; the cached rows stay until the answers arrive. |
+| `t a`, Include archived | Switches the archive preference. While remote discovery is on, the running requests are dropped and every provider is fetched again. |
+| `t r` off | Drops the running requests, hides the rows the providers added and removes their marks, naming them in the status line once the popup closes. The answers and the archive preference stay for the next enable, and the source line reads `remote off · N cached, fetched WHEN`. |
 
 An answer to a request that was dropped by disabling, a refresh or the archive
-preference is ignored. Ctrl+r reloads the configuration, rescans the disk and,
-while remote discovery is on, fetches every provider again, as "Refresh all
-enabled providers" does. A provider
+preference is ignored. Ctrl+r also reloads the configuration and rescans the
+disk. A provider
 whose settings or wildcards changed reads `N cached (stale), config changed`
 until remote discovery fetches again. A configuration saved during a scan is
-reloaded once per saved revision as soon as no dialog, menu or input is open
+reloaded once per saved revision as soon as no dialog, popup or input is open
 (`Config changed on disk · reloaded`). A save that does not load keeps the
 previous configuration with `Ctrl+r retries · config changed on disk but did not load:
 <reason> · previous configuration stays`, naming the effective refresh key, or

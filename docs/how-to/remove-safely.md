@@ -45,6 +45,6 @@ Keys typed before the popup is on screen are discarded, so it cannot be answered
 
 Each target is checked again immediately before deletion. A changed origin, a path that moved or vanished, another checkout put at the same path, a changed registration, or a loss that was not on the list blocks that target as stale and leaves it and its registration alone; the other targets go on. Remove + unregister needs a complete scan and unregisters an identity only after every selected checkout of it is gone, and a declared repository whose destination is missing is unregistered only if that destination is still absent.
 
-A running batch stops before its next target when you cancel it from the menu, the batch popup or the quit prompt. Completed deletions are not rolled back.
+A running batch stops before its next target when you cancel it from the palette, the batch popup or the quit prompt. Completed deletions are not rolled back.
 
 See the [CLI reference](../reference/cli.md) for exit status and non-interactive rules.

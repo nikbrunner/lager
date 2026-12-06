@@ -44,7 +44,7 @@ The first `open` creates the session and switches Rex to it: `Opened session pro
 
 ## Open a session from the inventory
 
-Run `lager tui`, select a repository and press Enter. The inventory closes once Rex shows the session and prints `Opened session project`. When the session exists, it prints `Switched to session project`. Open session in the `m` menu does the same.
+Run `lager tui`, select a repository and press Enter. The inventory closes once Rex shows the session and prints `Opened session project`. When the session exists, it prints `Switched to session project`. Open session in the palette (`Ctrl+p`) does the same.
 
 A `●` between the mark and the name shows a repository whose primary checkout has a session. Worktree sessions show in the Worktrees popup and in `lager worktree list`.
 
