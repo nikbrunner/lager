@@ -869,7 +869,7 @@ impl InventorySession {
         )
     }
 
-    /// Shows or hides the worktree rows and says so.
+    /// Shows or hides the worktree rows.
     fn toggle_worktrees(&mut self) {
         self.show_worktrees = !self.show_worktrees;
         self.cached_report = None;
@@ -878,12 +878,6 @@ impl InventorySession {
                 self.problems.record("scan", problem);
             }
         }
-        // While discovery runs, the status line says `Worktrees loading…` instead.
-        self.message = match (self.show_worktrees, self.worktrees_ready) {
-            (true, true) => Some("Worktrees shown".to_owned()),
-            (true, false) => None,
-            (false, _) => Some("Worktrees hidden".to_owned()),
-        };
         self.announce_worktrees = self.show_worktrees && !self.worktrees_ready;
     }
 
@@ -912,10 +906,23 @@ impl InventorySession {
                 }
                 _ => Notice::Info("Config changed on disk · reloaded".to_owned()),
             },
-            Err((error, _)) => Notice::Warning(format!(
-                "R retries · config changed on disk but did not load: {} · previous configuration stays",
-                reload_reason(&error, &self.config_path)
-            )),
+            Err((error, _)) => {
+                let retry =
+                    first_key_hint(&self.bindings, Mode::Normal, Action::Refresh, "retries");
+                let retry = if retry.is_empty() {
+                    retry
+                } else {
+                    format!("{retry} · ")
+                };
+                // The prefix and the reason share one budget, so the notice fits 132 columns.
+                let budget = 52usize
+                    .saturating_sub(Line::raw(retry.as_str()).width())
+                    .max(12);
+                Notice::Warning(format!(
+                    "{retry}config changed on disk but did not load: {} · previous configuration stays",
+                    reload_reason(&error, &self.config_path, budget)
+                ))
+            }
         });
     }
 
@@ -968,7 +975,7 @@ impl InventorySession {
     }
 
     fn install_config(&mut self) -> Result<(), (String, &'static str)> {
-        // A revision tried here, automatically or by `R`, is not reloaded automatically again.
+        // A revision tried here, automatically or by Ctrl+r, is not reloaded automatically again.
         self.scan_revision = LocalInventoryFilesystem.config_revision(&self.config_path);
         let kept = |error: String| (error, "configuration stays");
         let (config, overrides, warnings) =
@@ -1262,7 +1269,7 @@ impl EnsureReporter for HandoffBanner<'_> {
 
 /// The first line of a configuration load error without the config path, short enough that the
 /// reload notice keeps its tail at 132 columns.
-fn reload_reason(error: &str, config_path: &Path) -> String {
+fn reload_reason(error: &str, config_path: &Path, budget: usize) -> String {
     let error = error.lines().next().unwrap_or_default();
     let path = format!(" {}", config_path.display());
     let reason = error.replacen(&path, "", 1);
@@ -1270,7 +1277,7 @@ fn reload_reason(error: &str, config_path: &Path) -> String {
         .split_once("config: ")
         .map_or(reason.as_str(), |(_, rest)| rest);
     let reason = escape(model::problem_reason(reason));
-    match reason.char_indices().nth(40) {
+    match reason.char_indices().nth(budget) {
         Some((end, _)) => format!("{}…", &reason[..end]),
         None => reason,
     }
@@ -1725,6 +1732,12 @@ impl TerminalSession {
                                     return code;
                                 }
                             }
+                            Some(Action::Session) if view == View::Normal => {
+                                session.message = Some(
+                                    "Open session unavailable: no [session] section in the configuration"
+                                        .to_owned(),
+                                );
+                            }
                             Some(action @ (Action::Remove | Action::RemoveUnregister))
                                 if view == View::Normal =>
                             {
@@ -1757,7 +1770,8 @@ impl TerminalSession {
                                 | Action::Visibility
                                 | Action::DeleteRemote
                                 | Action::CreateRemote
-                                | Action::Lazygit),
+                                | Action::Lazygit
+                                | Action::Problems),
                             ) if view == View::Normal => {
                                 if let Some(code) = run_direct(
                                     session,
@@ -1883,7 +1897,7 @@ impl TerminalSession {
                             }
                             Some(Action::Refresh) => {
                                 selection.menu.clear();
-                                refresh(session);
+                                refresh_all(session);
                             }
                             Some(Action::Menu) if view == View::Normal => {
                                 selection.open_menu(Menu::Root, &visible_rows);
@@ -1898,36 +1912,38 @@ impl TerminalSession {
                             Some(Action::Filter) if view == View::Normal => {
                                 selection.filtering = true;
                             }
-                            Some(Action::OpenSessions) if view == View::Normal => {
-                                match (&session.hosted, session.session_layout.is_some()) {
-                                    (Some(Ok(_)), _) => {
-                                        selection.filter.toggle(&filter::Value::SessionOpen);
+                            Some(
+                                action @ (Action::OpenSessions
+                                | Action::Dirty
+                                | Action::ToggleDisplay
+                                | Action::Clear),
+                            ) if view == View::Normal => {
+                                root_key(session, &mut selection, action);
+                            }
+                            Some(Action::Cancel) if view == View::Toggle => {
+                                selection.toggle = None;
+                            }
+                            Some(action @ (Action::Up | Action::Down)) if view == View::Toggle => {
+                                selection.toggle = selection.toggle.map(|line| {
+                                    if action == Action::Up {
+                                        line.saturating_sub(1)
+                                    } else {
+                                        (line + 1).min(TOGGLES.len() - 1)
                                     }
-                                    (Some(Err(reason)), _) => {
-                                        session.message = Some(format!(
-                                            "Open sessions unavailable: {}",
-                                            escape(reason)
-                                        ));
-                                    }
-                                    (None, true) => {
-                                        session.message = Some(
-                                            "Open sessions unavailable: the session list has not answered yet"
-                                                .to_owned(),
-                                        );
-                                    }
-                                    (None, false) => {
-                                        session.message = Some(
-                                            "Open sessions unavailable: no [session] section in the configuration"
-                                                .to_owned(),
-                                        );
-                                    }
+                                });
+                            }
+                            Some(Action::Accept | Action::Toggle) if view == View::Toggle => {
+                                if let Some(line) = selection.toggle {
+                                    toggle_display(session, &report, TOGGLES[line].0);
                                 }
                             }
-                            Some(Action::Dirty) if view == View::Normal => {
-                                selection.filter.toggle(&filter::Value::Dirty);
-                            }
-                            Some(Action::ShowWorktrees) if view == View::Normal => {
-                                session.toggle_worktrees();
+                            None if view == View::Toggle => {
+                                if let KeyCode::Char(letter) = key.code
+                                    && key.modifiers.is_empty()
+                                    && TOGGLES.iter().any(|(fixed, _)| *fixed == letter)
+                                {
+                                    toggle_display(session, &report, letter);
+                                }
                             }
                             Some(Action::Cancel | Action::Accept) if view == View::Filter => {
                                 selection.filtering = false;
@@ -2076,18 +2092,12 @@ impl TerminalSession {
                             {
                                 session.cancel_batch();
                             }
-                            // In the popup of a running batch a quit key asks, unless it is
-                            // the key the popup shows for returning.
+                            // In the popup of a running batch the normal quit key asks.
                             Some(Action::Cancel)
                                 if view == View::Batch
                                     && session.running()
                                     && session.bindings.action(Mode::Normal, key)
-                                        == Some(Action::Quit)
-                                    && !session.bindings.is_first(
-                                        Mode::Inspection,
-                                        Action::Cancel,
-                                        key,
-                                    ) =>
+                                        == Some(Action::Quit) =>
                             {
                                 selection.ask_quit();
                             }
@@ -2259,10 +2269,16 @@ impl TerminalSession {
     }
 
     fn help_scroll_limit(&self, session: &InventorySession, mode: Mode) -> u16 {
+        let area = above_status(self.area(), self.below_help);
         popup_scroll_limit(
-            above_status(self.area(), self.below_help),
+            area,
             WIDE_POPUP,
-            &help_widget(&session.bindings, mode, session.session_layout.is_some()),
+            &help_widget(
+                &session.bindings,
+                mode,
+                session.session_layout.is_some(),
+                popup_body_width(area, WIDE_POPUP),
+            ),
         )
     }
 
@@ -2380,7 +2396,7 @@ impl TerminalSession {
         let palette_row = selection.menu_target_row(&report.rows);
         let palette_list = selection.palette.is_some().then(|| {
             let markable = markable(visible_rows, &selection.context).count();
-            available(palette_row, session, &report.rows, markable)
+            palette_list(palette_row, session, &report.rows, markable)
         });
         let palette = palette_list.as_deref().map(|list| {
             let query = selection
@@ -2452,6 +2468,7 @@ impl TerminalSession {
                 (session.opening.as_ref())
                     .map(|label| format!("Opening session {}…", escape(label)))
             });
+        let toggled = (view == View::Toggle).then(|| toggle_state(session));
         let remote_state = remote_state(&session.remote);
         let root_missing = report
             .diagnostics
@@ -2466,6 +2483,7 @@ impl TerminalSession {
             session
                 .message
                 .as_deref()
+                .or(toggled.as_deref())
                 .or(progress.as_deref())
                 .or(session.worktrees_loading().then_some("Worktrees loading…")),
             remote_state.as_ref(),
@@ -2488,12 +2506,6 @@ impl TerminalSession {
         // Marks and hints wait for the host's answer and stay away while it is unavailable.
         let hosted = session.hosted_paths();
         let repositories = count_repositories(visible_rows.iter().copied());
-        // The worktree rows key is offered once a repository is known to have worktrees.
-        let has_worktrees = session
-            .scan
-            .checkouts
-            .iter()
-            .any(|checkout| !checkout.worktrees.is_empty());
         let marked = session.marks.len();
         let counter = (marked > 0).then(|| {
             format!(
@@ -2514,7 +2526,6 @@ impl TerminalSession {
                     area.width.saturating_sub(4),
                     !report.rows.is_empty(),
                     hosted.is_some(),
-                    has_worktrees,
                 );
                 let footer_height = footer.line_count(area.width.saturating_sub(4)) as u16;
                 let [header, source, search, _, table, status_area, footer_area] =
@@ -2664,8 +2675,13 @@ impl TerminalSession {
                         above_status(frame.area(), below_help),
                         WIDE_POPUP,
                         "Keyboard / effective bindings",
-                        help_widget(bindings, shown.help_mode, session.session_layout.is_some())
-                            .scroll((shown.help_scroll, 0)),
+                        help_widget(
+                            bindings,
+                            shown.help_mode,
+                            session.session_layout.is_some(),
+                            popup_body_width(frame.area(), WIDE_POPUP),
+                        )
+                        .scroll((shown.help_scroll, 0)),
                         format!("{} scroll · {close}", rows_hint(bindings, Mode::Inspection)),
                     ),
                     View::Problems => draw_popup(
@@ -2797,6 +2813,25 @@ impl TerminalSession {
                             );
                         }
                     }
+                    View::Toggle => draw_popup_in(
+                        frame,
+                        above_status(frame.area(), below_help),
+                        POPUP,
+                        "Toggle display",
+                        toggle_widget(
+                            session,
+                            shown.toggle.unwrap_or_default(),
+                            popup_body_width(area, POPUP),
+                        ),
+                        [
+                            first_key_hint(bindings, Mode::Popup, Action::Toggle, "tick"),
+                            first_key_hint(bindings, Mode::Popup, Action::Cancel, "close"),
+                        ]
+                        .into_iter()
+                        .filter(|hint| !hint.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                    ),
                     View::Filter => draw_popup_in(
                         frame,
                         above_status(frame.area(), below_help),
@@ -2934,7 +2969,7 @@ impl TerminalSession {
                                     let quit = bindings
                                         .keys(Mode::Normal, Action::Quit)
                                         .into_iter()
-                                        .find(|key| back.first() != Some(key) && back.contains(key))
+                                        .find(|key| back.contains(key))
                                         .map(|key| format!(" · {key} quit"))
                                         .unwrap_or_default();
                                     format!(
@@ -3123,6 +3158,7 @@ enum View {
     Inspect,
     Menu,
     Palette,
+    Toggle,
     Filter,
     Problems,
     Preview,
@@ -3150,6 +3186,7 @@ impl View {
             Self::Inspect => "INSPECT",
             Self::Menu => "MENU",
             Self::Palette => "PALETTE",
+            Self::Toggle => "TOGGLE",
             Self::Filter => "FILTER",
             Self::Problems => "PROBLEMS",
             Self::Preview
@@ -3175,6 +3212,7 @@ impl View {
             Self::Search => Mode::Search,
             Self::Menu => Mode::Menu,
             Self::Palette => Mode::Palette,
+            Self::Toggle => Mode::Popup,
             Self::Filter => Mode::Filter,
             Self::Inspect | Self::Problems | Self::Batch | Self::Help | Self::WorktreeBlocked => {
                 Mode::Inspection
@@ -3357,7 +3395,6 @@ fn footer_widget(
     width: u16,
     has_rows: bool,
     sessions: bool,
-    worktrees: bool,
 ) -> Paragraph<'static> {
     let first = |mode: Mode, action: Action| {
         bindings
@@ -3387,26 +3424,17 @@ fn footer_widget(
             items.extend(
                 [
                     (Action::Search, "search"),
-                    (Action::Filter, "filter"),
                     (Action::Mark, "mark"),
-                    (Action::Add, "add"),
-                    (Action::Remove, "remove"),
-                    (Action::Worktrees, "worktrees"),
-                    (Action::ShowWorktrees, "worktree rows"),
-                    (Action::Lazygit, "lazygit"),
                     (Action::Session, "session"),
-                    (Action::OpenSessions, "sessions"),
                     (Action::Inspect, "inspect"),
-                    (Action::Refresh, "refresh"),
+                    (Action::Remove, "remove"),
                     (Action::Menu, "menu"),
+                    (Action::Palette, "palette"),
                     (Action::Help, "help"),
                     (Action::Quit, "quit"),
                 ]
                 .into_iter()
-                .filter(|(action, _)| {
-                    (sessions || !matches!(action, Action::Session | Action::OpenSessions))
-                        && (worktrees || *action != Action::ShowWorktrees)
-                })
+                .filter(|(action, _)| sessions || *action != Action::Session)
                 .map(|(action, label)| (first(Mode::Normal, action), label)),
             );
             items
@@ -3425,22 +3453,9 @@ fn footer_widget(
             .sum::<usize>()
             .saturating_sub(2)
     };
-    // Least needed first; exit, help and menu routes always stay visible.
+    // Least needed first; exit, help, the menu and the palette always stay visible.
     for dropped in [
-        "sessions",
-        "filter",
-        "lazygit",
-        "worktree rows",
-        "session",
-        "worktrees",
-        "mark",
-        "remove",
-        "add",
-        "rows",
-        "refresh",
-        "search",
-        "inspect",
-        "delete",
+        "session", "mark", "remove", "add", "rows", "refresh", "search", "inspect", "delete",
     ] {
         if width_of(&items) <= usize::from(width) {
             break;
@@ -3719,7 +3734,7 @@ fn status_lines(
         bindings,
         Mode::Normal,
         Action::Refresh,
-        "refreshes local/config state only",
+        "refreshes local state, config and providers",
     );
     let inspect = bindings.keys(Mode::Normal, Action::Inspect);
     let operation = match view {
@@ -3825,38 +3840,44 @@ fn draw_popup_in(
     frame.render_widget(Paragraph::new(footer).style(dim()), footer_area);
 }
 
-fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'static> {
+/// Help for `mode` in a body `width` columns wide. Normal mode shows the inventory's keys
+/// beside the row's, popups' and batch progress keys while every line fits its column.
+fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> Paragraph<'static> {
     use Action::*;
-    let keys = |action| bindings.keys(mode, action);
+    let keys_in = |mode, action| bindings.keys(mode, action);
     // Default lists pair up by position (`j/k ↑/↓`); configured lists show their direction.
-    let pair = |first, second| {
+    let pair_in = |mode, first, second| {
         if bindings.configured(mode, first).is_none() && bindings.configured(mode, second).is_none()
         {
-            return paired_keys(&keys(first), &keys(second));
+            return paired_keys(&keys_in(mode, first), &keys_in(mode, second));
         }
         [first, second]
             .into_iter()
-            .filter(|action| !keys(*action).is_empty())
+            .filter(|action| !keys_in(mode, *action).is_empty())
             .map(|action| {
                 let arrow = if matches!(action, Up | PageUp) {
                     "↑"
                 } else {
                     "↓"
                 };
-                format!("{} {arrow}", keys(action).join("/"))
+                format!("{} {arrow}", keys_in(mode, action).join("/"))
             })
             .collect::<Vec<_>>()
             .join(" · ")
     };
-    let single = |action| keys(action).join("/");
-    let help_quit = || {
-        [single(Help), single(Quit)]
+    let single_in = |mode, action| keys_in(mode, action).join("/");
+    let help_quit_in = |mode| {
+        [single_in(mode, Help), single_in(mode, Quit)]
             .into_iter()
             .filter(|keys| !keys.is_empty())
             .collect::<Vec<_>>()
             .join(" / ")
     };
-    let entry = |keys: String, description: &str, actions: &[Action]| {
+    let keys = |action| keys_in(mode, action);
+    let pair = |first, second| pair_in(mode, first, second);
+    let single = |action| single_in(mode, action);
+    let help_quit = || help_quit_in(mode);
+    let entry_in = |mode, keys: String, description: &str, actions: &[Action]| {
         let notes = actions
             .iter()
             .filter_map(|action| {
@@ -3878,6 +3899,9 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
             format!("{description} (config: {})", notes.join(", "))
         };
         (keys, description)
+    };
+    let entry = |keys: String, description: &str, actions: &[Action]| {
+        entry_in(mode, keys, description, actions)
     };
     // A Ctrl key a configuration binds to an action no longer edits the text.
     let free = |letter| {
@@ -3915,79 +3939,96 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
         }
         rows
     };
+    // Normal mode lists the inventory's keys first and the selected row's after them.
+    let mut row_entries = Vec::new();
+    let mut popup_entries = Vec::new();
+    let mut batch_entries = Vec::new();
     let entries: Vec<(String, String)> = match mode {
         Mode::Normal => {
             let mut entries = vec![
-                entry(pair(Down, Up), "previous / next row", &[Down, Up]),
-                entry(
-                    single(Search),
-                    "ranked search by name and owner, / by path",
-                    &[Search],
-                ),
+                entry(pair(Down, Up), "move", &[Down, Up]),
+                entry(single(Search), "search", &[Search]),
+                entry(single(Clear), "clear marks, then search", &[Clear]),
                 entry(single(ClearSearch), "clear search", &[ClearSearch]),
-                entry(single(Mark), "toggle current mark", &[Mark]),
-                entry(single(Add), "Add repository", &[Add]),
-                entry(
-                    single(Remove),
-                    "Remove checkout, keep registration",
-                    &[Remove],
-                ),
-                entry(
-                    [single(Worktrees), single(ShowWorktrees)]
-                        .into_iter()
-                        .filter(|keys| !keys.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" / "),
-                    "Worktrees (not on worktree rows) / worktree rows on or off",
-                    &[Worktrees, ShowWorktrees],
-                ),
-                entry(
-                    single(Lazygit),
-                    "lazygit in the current repository",
-                    &[Lazygit],
-                ),
-                entry(
-                    [single(Filter), single(Dirty)]
-                        .into_iter()
-                        .filter(|keys| !keys.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" / "),
-                    "filter the rows by property / dirty only, on or off",
-                    &[Filter, Dirty],
-                ),
+                entry(single(Filter), "filter", &[Filter]),
             ];
             if sessions {
                 entries.push(entry(
-                    single(Session),
-                    "Session of the current repository or worktree row",
-                    &[Session],
-                ));
-                entries.push(entry(
                     single(OpenSessions),
-                    "filter to the open sessions, on or off",
+                    "only open sessions",
                     &[OpenSessions],
                 ));
             }
-            entries.extend(
+            entries.extend([
+                entry(single(Dirty), "only dirty rows", &[Dirty]),
+                entry(single(Add), "add …", &[Add]),
+                entry(single(ToggleDisplay), "toggle display …", &[ToggleDisplay]),
+                entry(single(Refresh), "refresh all", &[Refresh]),
+                entry(single(Problems), "problems", &[Problems]),
+                entry(single(Menu), "all actions", &[Menu]),
+                entry(single(Palette), "palette", &[Palette]),
+                entry(single(Help), "help", &[Help]),
+                entry(single(Quit), "quit", &[Quit]),
+            ]);
+            if sessions {
+                row_entries.push(entry(single(Session), "open session", &[Session]));
+            }
+            row_entries.extend([
+                entry(single(Mark), "mark", &[Mark]),
+                entry(single(Inspect), "inspect", &[Inspect]),
+                entry(single(Remove), "remove, keep registration", &[Remove]),
+                entry(single(Worktrees), "worktrees …", &[Worktrees]),
+                entry(single(Lazygit), "lazygit", &[Lazygit]),
+            ]);
+            row_entries.extend(
                 DIRECT_ACTIONS.map(|action| entry(single(action), direct_label(action), &[action])),
             );
-            entries.extend([
-                entry(
-                    single(Inspect),
-                    "Inspect repository or worktree row",
-                    &[Inspect],
+            let popup = |keys, description: &str, actions: &[Action]| {
+                entry_in(Mode::Popup, keys, description, actions)
+            };
+            popup_entries.extend([
+                popup(pair_in(Mode::Popup, Down, Up), "move", &[Down, Up]),
+                popup(
+                    pair_in(Mode::Popup, PageUp, PageDown),
+                    "scroll",
+                    &[PageUp, PageDown],
                 ),
-                entry(single(Refresh), "refresh local/config state", &[Refresh]),
-                entry(
-                    [single(Menu), single(Palette)]
+                popup(single_in(Mode::Popup, Accept), "choose", &[Accept]),
+                popup(single_in(Mode::Popup, Toggle), "tick", &[Toggle]),
+                popup(single_in(Mode::Popup, Cancel), "close", &[Cancel]),
+                popup(help_quit_in(Mode::Popup), "help / quit", &[Help, Quit]),
+            ]);
+            // The batch popup reads the inspection keys.
+            let batch = |keys, description: &str, actions: &[Action]| {
+                entry_in(Mode::Inspection, keys, description, actions)
+            };
+            batch_entries.extend([
+                batch(
+                    pair_in(Mode::Inspection, Down, Up),
+                    "focus return or cancel",
+                    &[Down, Up],
+                ),
+                batch(
+                    pair_in(Mode::Inspection, PageUp, PageDown),
+                    "scroll",
+                    &[PageUp, PageDown],
+                ),
+                batch(single_in(Mode::Inspection, Accept), "choose", &[Accept]),
+                batch(
+                    single_in(Mode::Inspection, Cancel),
+                    "return to browsing",
+                    &[Cancel],
+                ),
+                batch(
+                    [Accept, Cancel]
+                        .map(|action| single_in(Mode::Inspection, action))
                         .into_iter()
                         .filter(|keys| !keys.is_empty())
                         .collect::<Vec<_>>()
-                        .join(" / "),
-                    "all actions / palette: find and run an action by name",
-                    &[Menu, Palette],
+                        .join("/"),
+                    "close when done",
+                    &[],
                 ),
-                entry(help_quit(), "help / quit", &[Help, Quit]),
             ]);
             entries
         }
@@ -4017,7 +4058,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
             ),
             entry(single(ClearSearch), "clear search", &[ClearSearch]),
             entry(single(Inspect), "Inspect repository", &[Inspect]),
-            entry(single(Refresh), "refresh local/config state", &[Refresh]),
+            entry(single(Refresh), "refresh all", &[Refresh]),
             entry(help_quit(), "help / quit", &[Help, Quit]),
         ],
         Mode::Search => {
@@ -4124,20 +4165,40 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
             entry(single(Cancel), "close, the filter stays", &[Cancel]),
             entry(help_quit(), "help / quit", &[Help, Quit]),
         ],
+        Mode::Popup => vec![
+            entry(pair(Down, Up), "move", &[Down, Up]),
+            entry(pair(PageUp, PageDown), "scroll", &[PageUp, PageDown]),
+            entry(single(Accept), "choose", &[Accept]),
+            entry(single(Toggle), "tick", &[Toggle]),
+            entry(single(Cancel), "close", &[Cancel]),
+            entry(help_quit(), "help / quit", &[Help, Quit]),
+        ],
     };
-    let entries = entries
-        .into_iter()
-        .filter(|(keys, _)| !keys.is_empty())
-        .collect::<Vec<_>>();
-    let column = entries
-        .iter()
-        .map(|(keys, _)| Line::raw(keys.clone()).width())
-        .max()
-        .unwrap_or(0)
-        .clamp(12, 24)
-        + 2;
+    let shown = |entries: Vec<(String, String)>| {
+        entries
+            .into_iter()
+            .filter(|(keys, _)| !keys.is_empty())
+            .collect::<Vec<_>>()
+    };
+    let (entries, row_entries, popup_entries, batch_entries) = (
+        shown(entries),
+        shown(row_entries),
+        shown(popup_entries),
+        shown(batch_entries),
+    );
+    // Each group aligns its descriptions on its own key column.
+    let key_column = |entries: &[(String, String)]| {
+        entries
+            .iter()
+            .map(|(keys, _)| Line::raw(keys.clone()).width())
+            .max()
+            .unwrap_or(0)
+            .clamp(12, 24)
+            + 2
+    };
     let title = match mode {
-        Mode::Normal => "Normal mode",
+        Mode::Normal => "Inventory",
+        Mode::Popup => "Popup mode",
         Mode::Menu => "Menu mode",
         Mode::Search => "Search mode",
         Mode::Input => "Input mode",
@@ -4147,7 +4208,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
         Mode::Filter => "Filter mode",
         Mode::Palette => "Palette mode",
     };
-    let line = |keys: String, description: &str| {
+    let line = |column: usize, keys: String, description: &str| {
         let padding = column
             .saturating_sub(Line::raw(keys.clone()).width())
             .max(1);
@@ -4164,153 +4225,64 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
         })
         .map(direct_label)
         .collect::<Vec<_>>();
-    // The normal actions without a key follow the normal keys, in either section.
+    // The row actions without a key close the row's keys, or follow both columns.
+    let column = key_column(&row_entries);
     let unbound = (!normal.is_empty()).then(|| {
         Line::from(vec![
             Span::styled(format!("{:<column$}", "unbound"), dim()),
             Span::raw(normal.join(", ")),
         ])
     });
-    let mut lines = vec![Line::styled(title, dim())];
-    lines.extend(
-        entries
-            .into_iter()
-            .map(|(keys, description)| line(keys, &description)),
-    );
+    let group = |title: &str, entries: Vec<(String, String)>| {
+        let column = key_column(&entries);
+        let mut lines = vec![Line::from(Span::styled(title.to_owned(), dim()))];
+        lines.extend(
+            entries
+                .into_iter()
+                .map(|(keys, description)| line(column, keys, &description)),
+        );
+        lines
+    };
+    const GAP: usize = 3;
+    let mut lines = Vec::new();
+    let mut after = Vec::new();
     if mode == Mode::Normal {
-        lines.extend(unbound.clone());
-    }
-    if sessions && mode == Mode::Normal {
-        lines.extend([
-            Line::raw(""),
-            Line::styled("Sessions", dim()),
-            line("●".to_owned(), "open session"),
-        ]);
-        if let Some(key) = keys(Session).first() {
-            lines.push(line(
-                (*key).to_owned(),
-                "opens the session or shows the open one, then the inventory closes",
-            ));
+        let left = group("Inventory", entries);
+        let mut right = group("This row", row_entries);
+        let row_lines = right.len();
+        for (title, entries) in [
+            ("Every popup", popup_entries),
+            ("Batch progress", batch_entries),
+        ] {
+            right.push(Line::raw(""));
+            right.extend(group(title, entries));
         }
-        if let Some(key) = bindings.keys(Mode::Confirmation, Session).first() {
-            lines.push(line((*key).to_owned(), SESSION_TICK));
+        let widest = |lines: &[Line]| lines.iter().map(Line::width).max().unwrap_or(0);
+        let left_width = widest(&left);
+        // Two columns only while no line of either wraps.
+        if left_width + GAP + widest(&right) <= usize::from(width) {
+            for index in 0..left.len().max(right.len()) {
+                let mut spans = left
+                    .get(index)
+                    .map_or_else(Vec::new, |line| line.spans.clone());
+                if let Some(right) = right.get(index) {
+                    let used = left.get(index).map_or(0, Line::width);
+                    spans.push(Span::raw(" ".repeat(left_width + GAP - used)));
+                    spans.extend(right.spans.clone());
+                }
+                lines.push(Line::from(spans));
+            }
+            after.extend(unbound);
+        } else {
+            let rest = right.split_off(row_lines);
+            lines.extend(left);
+            lines.push(Line::raw(""));
+            lines.extend(right);
+            lines.extend(unbound);
+            lines.extend(rest);
         }
-    }
-    lines.push(Line::raw(""));
-    lines.push(Line::styled("Other modes", dim()));
-    for other in [
-        Mode::Normal,
-        Mode::Search,
-        Mode::Menu,
-        Mode::Input,
-        Mode::Confirmation,
-        Mode::Inspection,
-        Mode::Worktrees,
-        Mode::Filter,
-        Mode::Palette,
-    ] {
-        if other == mode {
-            continue;
-        }
-        let first = |action| first_key_hint(bindings, other, action, "");
-        let item = |keys: String, label: &str| {
-            (!keys.trim().is_empty()).then(|| format!("{} {label}", keys.trim_end()))
-        };
-        let rows = rows_hint(bindings, other);
-        let (name, items) = match other {
-            Mode::Normal => (
-                "normal",
-                vec![
-                    item(rows, "rows"),
-                    item(first(Menu), "all actions"),
-                    item(first(Quit), "quit"),
-                ],
-            ),
-            Mode::Search => (
-                "search",
-                vec![item(
-                    [first(Accept), first(Cancel)]
-                        .map(|key| key.trim().to_owned())
-                        .into_iter()
-                        .filter(|key| !key.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" / "),
-                    "keep the search · letters are text",
-                )],
-            ),
-            Mode::Menu => (
-                "menu",
-                vec![
-                    item(rows, "select"),
-                    item(first(Accept), "choose"),
-                    item(first(Cancel), "back one level"),
-                ],
-            ),
-            Mode::Input => (
-                "input",
-                vec![item(first(Accept), "accept"), item(first(Cancel), "cancel")],
-            ),
-            Mode::Confirmation => (
-                "confirm",
-                vec![
-                    item(rows, "focus"),
-                    item(first(Acknowledge), "acknowledge"),
-                    sessions.then(|| item(first(Session), "session")).flatten(),
-                    item(first(Accept), "choose"),
-                    item(first(Cancel), "cancel"),
-                ],
-            ),
-            Mode::Inspection => (
-                "inspect",
-                vec![
-                    item(
-                        format!(
-                            "{rows} {}",
-                            paired_keys(
-                                &bindings.keys(other, PageUp),
-                                &bindings.keys(other, PageDown)
-                            )
-                        ),
-                        "scroll",
-                    ),
-                    item(first(Copy), "copy a value"),
-                    item(first(Cancel), "close"),
-                ],
-            ),
-            Mode::Worktrees => (
-                "worktrees",
-                vec![
-                    item(rows, "select"),
-                    sessions.then(|| item(first(Session), "session")).flatten(),
-                    item(first(Add), "add"),
-                    item(first(Remove), "remove"),
-                    item(first(Copy), "copy path"),
-                    item(first(Cancel), "close"),
-                ],
-            ),
-            Mode::Filter => (
-                "filter",
-                vec![
-                    item(rows, "move"),
-                    item(first(Toggle), "toggle"),
-                    item(first(ClearFilter), "clear"),
-                    item(filter_close_keys(bindings), "close"),
-                ],
-            ),
-            Mode::Palette => (
-                "palette",
-                vec![
-                    item(select_hint(bindings, other), "select"),
-                    item(first(Accept), "run"),
-                    item(first(Cancel), "close"),
-                ],
-            ),
-        };
-        let items = items.into_iter().flatten().collect::<Vec<_>>();
-        lines.push(line(name.to_owned(), &items.join(" · ")));
-        if other == Mode::Normal {
-            lines.extend(unbound.clone());
-        }
+    } else {
+        lines.extend(group(title, entries));
     }
     for (other, name) in [
         (Mode::Normal, "normal"),
@@ -4322,6 +4294,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
         (Mode::Worktrees, "worktrees"),
         (Mode::Filter, "filter"),
         (Mode::Palette, "palette"),
+        (Mode::Popup, "popup"),
     ] {
         // The menu borrows these normal keys only where its own keys leave them free.
         let missing = bindings
@@ -4339,11 +4312,15 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
             .map(Action::name)
             .collect::<Vec<_>>();
         if !missing.is_empty() {
-            lines.push(Line::raw(format!(
+            after.push(Line::raw(format!(
                 "No key in {name} mode: {}.",
                 missing.join(", ")
             )));
         }
+    }
+    if !after.is_empty() {
+        lines.push(Line::raw(""));
+        lines.extend(after);
     }
     Paragraph::new(lines).wrap(Wrap { trim: false })
 }
@@ -4862,6 +4839,8 @@ enum Entry {
     RemoteRefresh,
     RemoteArchives,
     Github(github::Act),
+    /// A normal-mode action no menu lists; the palette runs it as its key does.
+    Key(Action),
 }
 
 /// One popup line: a group heading or spacer without an entry, or an entry with its hint.
@@ -4939,6 +4918,7 @@ fn entry_action(menu: Menu, entry: Entry) -> Option<Action> {
         Entry::Filter => Action::Filter,
         Entry::Open(Menu::Remote) => Action::Remote,
         Entry::Refresh => Action::Refresh,
+        Entry::Problems => Action::Problems,
         Entry::Help => Action::Help,
         Entry::Quit => Action::Quit,
         Entry::ToggleMark => Action::Mark,
@@ -4956,6 +4936,7 @@ fn entry_action(menu: Menu, entry: Entry) -> Option<Action> {
         Entry::Github(github::Act::Visibility(_)) if menu == Menu::Repository => Action::Visibility,
         Entry::Github(github::Act::Delete) => Action::DeleteRemote,
         Entry::Github(github::Act::Create) => Action::CreateRemote,
+        Entry::Key(action) => action,
         _ => return None,
     })
 }
@@ -4978,6 +4959,44 @@ fn available(
     .into_iter()
     .flat_map(|menu| menu_entries(menu, row, session, rows, markable))
     .collect()
+}
+
+/// What the palette lists: every menu entry, then the normal actions no menu lists.
+fn palette_list(
+    row: Option<&model::InventoryRow>,
+    session: &InventorySession,
+    rows: &[model::InventoryRow],
+    markable: usize,
+) -> Vec<Available> {
+    let mut list = available(row, session, rows, markable);
+    list.extend(
+        [
+            (Action::ToggleDisplay, "Toggle display…"),
+            (Action::OpenSessions, "Only open sessions"),
+            (Action::Dirty, "Only dirty rows"),
+            (Action::Clear, "Clear marks, then search"),
+        ]
+        .into_iter()
+        .filter(|(action, _)| *action != Action::OpenSessions || session.session_layout.is_some())
+        .map(|(action, label)| {
+            let reason = match (action, &session.hosted) {
+                (Action::OpenSessions, Some(Err(reason))) => Some(escape(reason)),
+                (Action::OpenSessions, None) => {
+                    Some("the session list has not answered yet".to_owned())
+                }
+                _ => None,
+            };
+            Available::new(
+                &session.bindings,
+                Menu::Root,
+                Entry::Key(action),
+                label,
+                None,
+                reason,
+            )
+        }),
+    );
+    list
 }
 
 fn menu_lines(
@@ -5164,7 +5183,7 @@ fn menu_entries(
                     },
                     true,
                 ),
-                keyed(Entry::Refresh, "Refresh local / config"),
+                keyed(Entry::Refresh, "Refresh all"),
                 item(
                     Entry::Problems,
                     "Problems…",
@@ -5519,7 +5538,7 @@ fn activate_menu_entry(
             None
         }
         (Entry::Refresh, _) => {
-            refresh(session);
+            refresh_all(session);
             None
         }
         (Entry::Add, _) => {
@@ -5628,10 +5647,7 @@ fn activate_menu_entry(
                 session.marks.len()
             ))
         }
-        (Entry::ClearMarks, _) => Some(match session.marks.clear() {
-            1 => "Cleared 1 mark".to_owned(),
-            count => format!("Cleared {count} marks"),
-        }),
+        (Entry::ClearMarks, _) => Some(cleared(session.marks.clear())),
         (Entry::CancelBatch, _) => {
             session.cancel_batch();
             // The outcomes show what was completed and what was left.
@@ -5733,6 +5749,34 @@ fn run_direct(
     run_available(session, selection, report, visible_rows, &list, found)
 }
 
+/// Runs a normal-mode action that no menu lists, from its key or from the palette.
+fn root_key(session: &mut InventorySession, selection: &mut Selection, action: Action) {
+    match action {
+        Action::OpenSessions => match (&session.hosted, session.session_layout.is_some()) {
+            (Some(Ok(_)), _) => selection.filter.toggle(&filter::Value::SessionOpen),
+            (Some(Err(reason)), _) => {
+                session.message = Some(format!("Open sessions unavailable: {}", escape(reason)));
+            }
+            (None, true) => {
+                session.message = Some(
+                    "Open sessions unavailable: the session list has not answered yet".to_owned(),
+                );
+            }
+            (None, false) => {
+                session.message = Some(
+                    "Open sessions unavailable: no [session] section in the configuration"
+                        .to_owned(),
+                );
+            }
+        },
+        Action::Dirty => selection.filter.toggle(&filter::Value::Dirty),
+        Action::ToggleDisplay => selection.toggle = Some(0),
+        Action::Clear if session.marks.is_empty() => selection.query.clear(),
+        Action::Clear => session.message = Some(cleared(session.marks.clear())),
+        _ => {}
+    }
+}
+
 /// Runs `found`, one item of `list`, as its menu entry; a disabled one reports its reason.
 fn run_available(
     session: &mut InventorySession,
@@ -5803,11 +5847,17 @@ fn run_palette(
 ) -> Option<i32> {
     let row = selection.menu_target_row(&report.rows);
     let markable_rows = markable(visible_rows, &selection.context).count();
-    let list = available(row, session, &report.rows, markable_rows);
+    let list = palette_list(row, session, &report.rows, markable_rows);
     let palette = selection.palette.as_ref()?;
     let found = *palette_entries(&list, palette.query.as_str()).get(palette.cursor)?;
     if found.reason.is_none() {
         selection.palette = None;
+    }
+    if found.reason.is_none()
+        && let Entry::Key(action) = found.entry
+    {
+        root_key(session, selection, action);
+        return None;
     }
     let code = run_available(session, selection, report, visible_rows, &list, found);
     if selection.help {
@@ -5843,14 +5893,20 @@ fn palette_widget(entries: &[&Available], cursor: usize, width: u16) -> Paragrap
     )
 }
 
-/// The palette's regions, as `popup_regions` gives them for its field and `shown` lines. The top
-/// stays where the whole list of `total` lines puts it, so the field holds still while typing.
+/// The palette's regions, as `popup_regions` gives them for `shown` lines, with the field in the
+/// row under the title. The top stays where the whole list of `total` lines puts it, so the field
+/// holds still while typing.
 fn palette_regions(area: Rect, total: usize, shown: usize) -> [Rect; 4] {
-    let lines = |count: usize| Paragraph::new(vec![Line::default(); count + 1]);
+    let lines = |count: usize| Paragraph::new(vec![Line::default(); count]);
     let [whole, ..] = popup_regions(area, POPUP, &lines(total));
-    let regions = popup_regions(area, POPUP, &lines(shown.max(1)));
-    let rise = regions[0].y.saturating_sub(whole.y);
-    regions.map(|region| Rect {
+    let [popup, title, content, footer] = popup_regions(area, POPUP, &lines(shown.max(1)));
+    let content = Rect {
+        y: content.y - 1,
+        height: content.height + 1,
+        ..content
+    };
+    let rise = popup.y.saturating_sub(whole.y);
+    [popup, title, content, footer].map(|region| Rect {
         y: region.y - rise,
         ..region
     })
@@ -6210,6 +6266,103 @@ fn refresh(session: &mut InventorySession) {
             escape(error)
         )));
     }
+}
+
+/// Refreshes local state and configuration, and fetches every enabled provider again, the
+/// failed ones included.
+fn refresh_all(session: &mut InventorySession) {
+    refresh(session);
+    if session.remote.enabled() {
+        session.remote.refresh();
+        session.cached_report = None;
+    }
+}
+
+fn cleared(count: usize) -> String {
+    match count {
+        1 => "Cleared 1 mark".to_owned(),
+        count => format!("Cleared {count} marks"),
+    }
+}
+
+/// The lines of the Toggle display popup: each fixed letter with its label.
+const TOGGLES: [(char, &str); 3] = [
+    ('w', "Worktree rows"),
+    ('r', "Remotes"),
+    ('a', "Archived repositories"),
+];
+
+/// Whether each toggle is on, and why it cannot change when it cannot.
+fn toggles(session: &InventorySession) -> [(bool, Option<&'static str>); 3] {
+    let remote = &session.remote;
+    [
+        (session.show_worktrees, None),
+        (
+            remote.enabled(),
+            remote
+                .providers()
+                .is_empty()
+                .then_some("no providers configured"),
+        ),
+        (
+            remote.include_archived(),
+            (!remote.enabled()).then_some("needs Remotes"),
+        ),
+    ]
+}
+
+/// Flips the toggle of `letter`; one that cannot change says why.
+fn toggle_display(session: &mut InventorySession, report: &InventoryReport, letter: char) {
+    let Some(line) = TOGGLES.iter().position(|(fixed, _)| *fixed == letter) else {
+        return;
+    };
+    if let (_, Some(reason)) = toggles(session)[line] {
+        session.message = Some(format!("{} unavailable: {reason}", TOGGLES[line].1));
+        return;
+    }
+    match letter {
+        'w' => session.toggle_worktrees(),
+        'r' if session.remote.enabled() => {
+            disable_remote(session, report);
+        }
+        'r' => enable_remote(session),
+        _ => {
+            let include = !session.remote.include_archived();
+            session.remote.set_include_archived(include);
+            session.cached_report = None;
+        }
+    }
+    // The status line shows every toggle while the popup is open.
+    session.message = None;
+}
+
+fn toggle_widget(session: &InventorySession, cursor: usize, width: u16) -> Paragraph<'static> {
+    Paragraph::new(
+        TOGGLES
+            .iter()
+            .zip(toggles(session))
+            .enumerate()
+            .map(|(index, ((letter, label), (on, reason)))| {
+                choice_line(
+                    &format!("{letter} [{}] {label}", if on { "x" } else { " " }),
+                    reason.unwrap_or_default(),
+                    reason.is_none(),
+                    index == cursor,
+                    usize::from(width),
+                )
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Every toggle and its state, for the status line under the popup.
+fn toggle_state(session: &InventorySession) -> String {
+    TOGGLES
+        .iter()
+        .zip(toggles(session))
+        .map(|((_, label), (on, _))| format!("{label} {}", if on { "on" } else { "off" }))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 fn quit(session: &mut InventorySession) -> i32 {
@@ -6747,6 +6900,8 @@ struct Selection {
     github: Option<github::Dialog>,
     /// The open palette; it acts on `menu_target`.
     palette: Option<Palette>,
+    /// The open Toggle display popup, with its selected line.
+    toggle: Option<usize>,
     /// The ticked filter values; they last for the run.
     filter: filter::Filter,
     /// The Filter popup is open; its cursor counts values, headings excluded.
@@ -6871,6 +7026,8 @@ impl Selection {
             View::Filter
         } else if self.palette.is_some() {
             View::Palette
+        } else if self.toggle.is_some() {
+            View::Toggle
         } else if !self.menu.is_empty() {
             View::Menu
         } else if let Some(add) = &self.add {

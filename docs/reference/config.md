@@ -212,7 +212,7 @@ Lager records which session it opened for which checkout in `sessions.json`, bes
 ## Inventory key maps
 
 Shortcuts live under `[inventory.keys.<mode>]`. The modes are `normal`, `menu`,
-`search`, `input`, `confirmation`, `inspection`, `worktrees`, `filter` and `palette`. Omitted actions inherit their
+`search`, `input`, `confirmation`, `inspection`, `worktrees`, `filter`, `palette` and `popup`. Omitted actions inherit their
 defaults; an explicit list replaces every default key for that action.
 
 ```toml
@@ -228,8 +228,8 @@ cancel = ["Ctrl+e"]
 page_down = ["x", "PageDown"]
 ```
 
-Normal actions are `up`, `down`, `refresh`, `search`, `clear_search`, `inspect`,
-`menu`, `palette` (default `Ctrl+p`), `mark`, `add`, `remove`, `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default `s`), `help` and `quit`. `palette` opens the palette of the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `open_sessions` (default `Ctrl+o`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `show_worktrees` (default `W`) shows or hides the linked worktrees as rows below their repository. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key does nothing. `register`, `unregister`,
+Normal actions are `up`, `down`, `refresh` (default `Ctrl+r`), `search`, `clear` (default Esc), `clear_search`, `inspect` (default `i`),
+`menu`, `palette` (default `Ctrl+p`), `mark`, `add`, `remove`, `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `register`, `unregister`,
 `clone`, `clone_register`, `remove_unregister`, `copy`, `open`, `remote`, `retry`
 and `archives` have no default key. Bound to a key, each runs its menu entry on
 the marked rows or the current row, with the same previews, eligibility and
@@ -243,8 +243,15 @@ and quit. Help popups use inspection
 bindings to scroll and close while listing the invoking mode's bindings.
 Menu, Inspect, Help and the batch preview default to Esc/q for cancel and Ctrl-Q
 for quit. Normal
-mode uses q/Esc for quit. To bind popup quit to q explicitly, also set
+mode uses q for quit. To bind popup quit to q explicitly, also set
 `cancel = ["Esc"]` in that mode so the actions do not collide.
+
+Popup drives the Toggle display popup: navigation, paging, `toggle` (default
+Space), which ticks or clears the line under the cursor, accept (Enter), which
+does the same, cancel (Esc/q), which closes it, help and quit. Its letters are
+fixed: `w` shows or hides the linked worktrees as rows below their repository,
+`r` turns remote discovery on or off, and `a` includes or leaves out archived
+repositories, which needs remote discovery.
 
 Worktrees drives the list of the Worktrees popup: navigation, paging, `add`
 (default `a`), `remove` (default `r`), `copy` (default `c`), `session` (default
@@ -294,29 +301,24 @@ actions:
 [inventory.keys.normal] binds x to remove and to clone
 ```
 
-Twenty-one defaults give way to an explicit key of the same mode instead of colliding:
-`worktrees` (`w`), `show_worktrees` (`W`), `lazygit` (`g`), `filter` (`f`), `open_sessions` (`Ctrl+o`), `dirty` (`Ctrl+d`), `palette` (`Ctrl+p`) and `session` (`s`) in normal, `add` (`a`), `remove` (`r`),
-`copy` (`c`), `session` (`s`), `previous_tab` (`[`), `next_tab` (`]`), `filter`
-(`/`) and `fetch` (`f`) in worktrees, `copy` (`c`) in inspection, and
-`acknowledge` (Space), `session` (`s`), cancel's `q` and quit's Ctrl-Q in
-confirmation. The
-yielding action then has no key in that mode, and Help says so; Worktrees…, Filter… and
-Open session in the menu still work. When Ctrl-Q goes to another confirmation action and quit has no
-explicit list, quit moves to `q` and cancel keeps Esc; if `q` is taken as well,
-the map is rejected because quit is unreachable.
+A default key collides with an explicit key like any other key. To give a
+default key to another action, rebind or empty the action that has it, for
+example `lazygit = []` before `search = ["g"]`. An emptied action has no key in
+that mode, and Help says so; its menu entry still works.
 
-At startup an invalid map stops the inventory before raw mode. On refresh (`R`)
+At startup an invalid map stops the inventory before raw mode. On refresh (`Ctrl+r`)
 the configuration and bindings are installed together or not at all: an invalid
 map keeps the previous map active, the status line shows `! Config refresh
 failed: … · previous bindings stay active`, and the failure is listed in
 Problems and counted in the header.
 
-Help lists the mode it was opened from with the effective keys, adds
-`(config: action = [...])` next to each overridden action, shows one line per
-other mode, and names the normal actions without a key. With a `[session]`
-section, Help in normal mode adds a Sessions block that explains the `●` mark
-and the `session` keys of the table and the confirmation, and the worktrees and
-confirmation lines name their `session` key. It scrolls with the
+Help lists the mode it was opened from with the effective keys and adds
+`(config: action = [...])` next to each overridden action. In normal mode it
+groups them under Inventory, This row, Every popup (the `popup` keys) and Batch
+progress (the `inspection` keys of the batch popup), with Inventory in a column
+beside the other three when the window is wide enough for every line, and one
+column below that. The normal actions without a key follow the groups, and every
+mode lists the actions its map leaves without a key. It scrolls with the
 inspection bindings and leaves the status line visible.
 
 Keys include single characters, Enter, Esc, arrows, Home, End, PageUp, PageDown,

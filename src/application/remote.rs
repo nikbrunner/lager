@@ -1473,6 +1473,33 @@ mod tests {
     }
 
     #[test]
+    fn a_reload_with_changed_settings_drops_the_answer_of_the_pending_request() {
+        let settled = |settings: &str| {
+            Stub(Arc::new(Gated {
+                hosts: vec!["a.example".to_owned()],
+                settings: settings.to_owned(),
+                ..Gated::default()
+            }))
+        };
+        let stub = settled("api one");
+        let mut remote = discovery(&stub);
+        remote.enable();
+        stub.wait_for_requests(1);
+
+        let next = settled("api two");
+        remote.reconfigure(next.clone(), Vec::new());
+        stub.answer(0, Ok(vec![member("a.example/org/late")]));
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(remote.poll(), (false, Vec::new()));
+        let provider = &remote.providers()["a.example"];
+        assert_eq!(provider.phase, ProviderPhase::Idle);
+        assert!(provider.config_changed);
+        assert!(provider.cached.is_none());
+        assert!(identities(&remote).is_empty());
+        assert!(next.requests().is_empty());
+    }
+
+    #[test]
     fn disabling_keeps_the_cache_and_the_archive_preference_and_requests_nothing() {
         let stub = Stub::new(&["a.example"]);
         let mut remote = discovery(&stub);

@@ -448,7 +448,7 @@ def interactive(binary, env, config, events, refresh=True, rows=32, cols=132):
     results = {}
     for name, measure in (("search", search_events), ("navigation", navigation_events)):
         if refresh:
-            # During a local refresh: R restarts the scan whenever the previous one finished.
+            # During a local refresh: Ctrl+r restarts the scan whenever the previous one finished.
             wipe_cache(env)
             pty = Pty([binary, "--config", config, "tui"], rows, cols, env)
             try:
@@ -456,7 +456,7 @@ def interactive(binary, env, config, events, refresh=True, rows=32, cols=132):
                 samples, sent = [], 0
                 while len(samples) < events:
                     pty.wait_for(sources_done, 120)
-                    pty.send(b"R")
+                    pty.send(b"\x12")
                     pty.wait_for(refreshing, 10)
                     samples += measure(pty, 10, refreshing)
                     sent += 10

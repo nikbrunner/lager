@@ -132,19 +132,17 @@ remain distinct from clean status.
 Each primary checkout's linked worktrees come from its Git directory, wherever
 they sit. The repository scan leaves them out; once it has finished, a worktree
 discovery observes them in the background, and again after every refresh. Worktree
-rows are hidden at start. `W` (the action `show_worktrees`) shows or hides them and
-says so in the status line, `Worktrees shown` or `Worktrees hidden`; pressed while
-the discovery still runs, the status line reads `Worktrees loading…` until the rows
-appear. The footer offers `W worktree rows` once a repository is known to have
-worktrees. A worktree observation that fails is a problem only while the rows are
+rows are hidden at start. `t w` (Worktree rows in Toggle display) shows or hides
+them; switched on while the discovery still runs, the status line reads
+`Worktrees loading…` until the rows appear. A worktree observation that fails is a problem only while the rows are
 shown; hidden, it neither counts in the header nor sets the exit status. Hiding the
 rows moves the cursor from a worktree row to its repository. A shown worktree row sits directly below the repository's row: an
 indented `├` or `└` and the worktree's directory name, then its path, branch and
 status, observed as a checkout's are. Owner, registration and the mark slot stay
 empty; they belong to the repository. A worktree whose directory is gone has no
 row, and the Worktrees popup still lists it as `prunable`. With sessions a
-worktree row shows its own `●`. On a worktree row `s` opens the worktree's
-session, Enter inspects the worktree, `g` starts lazygit in it, and Copy value…
+worktree row shows its own `●`. On a worktree row Enter opens the worktree's
+session, `i` inspects the worktree, `g` starts lazygit in it, and Copy value…
 copies its path or branch. Every other row action answers with one status line,
 `ACTION unavailable: REASON`: `w` with `Worktrees unavailable: a worktree row has
 no worktrees of its own`, Space with `Mark unavailable: a worktree row cannot be
@@ -178,22 +176,26 @@ that does not exist yet is shown the same way, with `~/repos does not exist
 yet` in the table, or as a status line when declarations give the table rows;
 it is not a problem.
 
-Press `R` to reload configuration and refresh local observations. Earlier
-observations remain marked stale until refreshed. Press `q` or Esc to cancel
+Press Ctrl+r to reload configuration, refresh local observations and, while
+remote discovery is on, fetch every provider again, the failed ones included.
+Earlier observations remain marked stale until refreshed. Press `q` to cancel
 background work and quit, restoring the terminal. A normal quit returns `1` if
 an operational failure occurred during the run, even after a successful
 refresh; otherwise it returns `0`. Informational exclusions and deliberate
 cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
-mark the row, `a` to add a repository by reference, `r` to remove the checkout and keep its registration, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `s` for its session, Enter to inspect the selected repository, `m` for the action menu,
-Ctrl+p for the palette, and `?` for effective bindings. Search ranks the rows by repository name and owner, and
+mark the row, Enter for its session, `i` to inspect the selected repository, `a` to add a repository by reference, `r` to remove the checkout and keep its registration, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems, `m` for the action menu,
+Ctrl+p for the palette, and `?` for effective bindings. Esc clears every mark; with
+no mark it clears the search, and with neither it does nothing. Search ranks the rows by repository name and owner, and
 worktree rows by worktree name and branch, best
 match first, in fzf syntax (space, `'`, `^`, `$`, `!`, smart case); a query with a `/`
 matches the local path as the grid shows it. A matching worktree keeps its repository row
 above it, and a matching repository keeps its worktrees below it. Typing moves the cursor to the best match, a worktree row when that matches best. Enter/Esc
 retain the search and normal-mode Backspace clears it. Ordinary search letters
-remain text; F1 opens search help. Help describes the mode it was opened from.
+remain text; F1 opens search help. Help describes the mode it was opened from;
+from the table it groups the keys under Inventory, This row, Every popup and
+Batch progress, in two columns when the window is wide enough.
 Every text field of the inventory (search, the Add reference, the worktree name
 and branch filter, and the New repository, Rename and Delete everywhere dialogs)
 edits at a cursor, shown as the reversed character it stands on, or as a block
@@ -212,10 +214,12 @@ selection (mark this row, mark visible concrete rows, clear all marks) and the
 inventory (Add, Filter…, Remote discovery…, Refresh, Problems…, batch cancellation, Help
 and Quit).
 Ctrl+p opens the palette, `Actions · <row>`: a text field over every action the
-menu offers for the selected row, each listed once, and the title counts the
+menu offers for the selected row, each listed once, followed by Toggle display…,
+Only open sessions (with a `[session]` section), Only dirty rows and Clear marks,
+then search. The title counts the
 matching ones as `N of M`. Typing filters them with the fuzzy match of search,
 best match first. Up and Down, or Ctrl+p and Ctrl+n, select; Enter runs the
-selected action as its menu entry does; Esc closes the palette. Each line shows
+selected action as its menu entry or its key does; Esc closes the palette. Each line shows
 the action's normal-mode key on the right, as the key map binds it, and nothing
 for an action without one. A disabled action stays in the list, dimmed, with
 its reason in place of the key; Enter on it reports the reason on the status
@@ -250,11 +254,19 @@ hidden and a batch names them as hidden. The filter reads row data, so it
 applies in every column set. It lasts for the run and survives a refresh; a
 value that disappears stops matching and drops out of the popup, and a ticked
 session value keeps applying while the session list is refreshed.
-`Ctrl+o` ticks or clears the Session value `open` of that same filter without
+`Ctrl+s` ticks or clears the Session value `open` of that same filter without
 the popup, so the popup, the source line and the header show it. Without a
 `[session]` section, or before the session list has answered, it changes
 nothing and the status line gives the reason.
 `Ctrl+d` ticks or clears the Changes value `dirty` the same way.
+`t` opens Toggle display, a popup of three lines, each with a fixed letter:
+`w` Worktree rows, `r` Remotes, which turns remote discovery on or off, and `a`
+Archived repositories, the archive preference, which needs Remotes and says so
+while they are off. A letter flips its line; `j`/`k` select a line and Space or
+Enter flips it; Esc or `q` closes the popup. While it is open the status line
+reads each line on or off, such as `Worktree rows on · Remotes off · Archived
+repositories off`. Without a configured provider, Remotes says `no providers
+configured`.
 On a row whose host has a `github` provider, Repository actions… adds an
 `On <host>` group with Rename…, Archive, Delete everywhere… and the visibility
 entries. Their forms and confirmations, and the form of New repository on
@@ -488,9 +500,9 @@ shows their count.
 Popup content scrolls independently of its title and effective action hints.
 A popup shows its hints inside its frame, and the hint bar at the bottom of the
 screen stays empty while it is open.
-In Menu, Inspect, Help, the batch preview, the removal confirmation and the Add preview, q or Esc closes
+In Menu, Inspect, Help, Toggle display, the batch preview, the removal confirmation and the Add preview, q or Esc closes
 the current popup (the Add preview returns to its reference);
-Ctrl-Q quits the app. Normal-mode q and Esc quit.
+Ctrl-Q quits the app. Normal-mode q quits.
 Configure shortcuts through [inventory key maps](config.md#inventory-key-maps).
 Register, Unregister, Clone only, Clone + register, Remove + unregister, Copy value,
 Open origin and the three remote actions have no default key; a configured key runs the same entry as the
@@ -505,9 +517,9 @@ Non-TTY use exits `2`; fatal startup/configuration errors exit `1`.
 
 #### Sessions in the inventory
 
-With a [`[session]` section](config.md#session) the inventory opens the session of a repository or a linked worktree. A `●` after the mark column shows that the row's own checkout has a live session: on a repository row its primary checkout, on a worktree row the worktree. Lager asks Rex for its sessions in the background when the inventory starts, on every refresh and after an open that failed. Marks and the `s session` hint appear once Rex has answered.
+With a [`[session]` section](config.md#session) the inventory opens the session of a repository or a linked worktree. A `●` after the mark column shows that the row's own checkout has a live session: on a repository row its primary checkout, on a worktree row the worktree. Lager asks Rex for its sessions in the background when the inventory starts, on every refresh and after an open that failed. Marks and the `Enter session` hint appear once Rex has answered.
 
-`s` or Open session in the menu opens the session of the selected row, with the status `Opening session LABEL…`. On a worktree row it is the worktree's session, as `s` in the Worktrees popup opens it. The table keeps answering keys while Rex works. When the session is open, the inventory closes with the exit status of a normal quit and prints one line after the terminal is restored:
+Enter or Open session in the menu opens the session of the selected row, with the status `Opening session LABEL…`. Without the section Enter says `Open session unavailable: no [session] section in the configuration`. On a worktree row it is the worktree's session, as `s` in the Worktrees popup opens it. The table keeps answering keys while Rex works. When the session is open, the inventory closes with the exit status of a normal quit and prints one line after the terminal is restored:
 
 | Outcome | Line |
 | --- | --- |
@@ -524,7 +536,7 @@ The inventory stays open in these cases:
 | Rex is missing or stopped | `Open session unavailable: REASON` | No |
 | A call fails on a running Rex, or the session record cannot be read or written | `! Open session failed: REASON` | Yes |
 
-When Rex is missing or stopped, its first answer turns the status line into `Sessions unavailable: REASON` until the next refresh, and the marks and the `s session` hint stay hidden. A missing Rex does not change the exit status. A list that fails on a running Rex, or a record file that cannot be read, is a problem as well.
+When Rex is missing or stopped, its first answer turns the status line into `Sessions unavailable: REASON` until the next refresh, and the marks and the `Enter session` hint stay hidden. A missing Rex does not change the exit status. A list that fails on a running Rex, or a record file that cannot be read, is a problem as well.
 
 An inventory that quits while a session opens restores the terminal, prints `lager: waiting for session LABEL to open…` on stderr and waits for Rex, so lager records the session. An open makes up to four Rex calls, each cut off after 10 seconds, and keys or signals do not end the wait. Then it prints the session line, or the status line of a failed open after `lager: `, and a failure on a running Rex makes it exit `1`. Without the section the inventory shows nothing about sessions and never calls Rex.
 
@@ -532,7 +544,7 @@ An inventory that quits while a session opens restores the terminal, prints `lag
 
 With a `[session]` section the Worktrees popup works with the session of each worktree. A `●` before the path marks a worktree with a live session, and the hint row adds `s session`. Both appear once Rex has answered, as in the table.
 
-`s` opens the session of the selected worktree. Its status line, its exit lines and the cases that keep the inventory open are those of `s` in the table. A worktree whose directory is gone answers `Open session unavailable: no checkout at the destination`.
+`s` opens the session of the selected worktree. Its status line, its exit lines and the cases that keep the inventory open are those of Enter in the table. A worktree whose directory is gone answers `Open session unavailable: no checkout at the destination`.
 
 The plan of a new worktree shows its session label in a `session` field and the line `[x] Open session`. After Git has created the worktree, lager opens its session with the status `Opening session LABEL…`. The inventory then closes and prints two lines:
 
@@ -622,14 +634,16 @@ The Remote discovery menu lists the providers and these entries:
 | Disable remote | Drops the running requests, hides the rows the providers added and removes their marks, naming them in the status line. The answers and the archive preference stay for the next enable, and the source line reads `remote off · N cached, fetched WHEN`. |
 
 An answer to a request that was dropped by disabling, a refresh or the archive
-preference is ignored. `R` reloads the configuration and rescans the disk; it
-merges the cached answers into the new rows and asks no provider. A provider
+preference is ignored. Ctrl+r reloads the configuration, rescans the disk and,
+while remote discovery is on, fetches every provider again, as "Refresh all
+enabled providers" does. A provider
 whose settings or wildcards changed reads `N cached (stale), config changed`
 until remote discovery fetches again. A configuration saved during a scan is
 reloaded once per saved revision as soon as no dialog, menu or input is open
 (`Config changed on disk · reloaded`). A save that does not load keeps the
-previous configuration with `R retries · config changed on disk but did not load:
-<reason> · previous configuration stays`; a scan in progress completes with the
+previous configuration with `Ctrl+r retries · config changed on disk but did not load:
+<reason> · previous configuration stays`, naming the effective refresh key, or
+without the retry part while refresh has none; a scan in progress completes with the
 previous configuration, and the next save is tried again.
 
 On Unix, Ctrl-C or SIGINT interrupts binary inventory with exit `130`, SIGTERM
@@ -937,6 +951,6 @@ opaque escaped field when `exact_path` is absent; when present, it renders the
 identity and path instead. Duplicate labels map back to distinct untouched
 candidates by hidden row ID, in the order returned by the picker.
 
-A picker or repository interaction cancellation exits 130. Inventory's `q` and Esc use the exit status described above. Invalid usage exits 2. Configuration, provider, Git, hook, filesystem, and aggregate failures exit 1. Success, no-op, empty selections, and explicitly skipped removals exit 0.
+A picker or repository interaction cancellation exits 130. Inventory's `q` uses the exit status described above. Invalid usage exits 2. Configuration, provider, Git, hook, filesystem, and aggregate failures exit 1. Success, no-op, empty selections, and explicitly skipped removals exit 0.
 
 See [status JSON](status-json.md), [worktree JSON](worktree-json.md), [session JSON](session-json.md), [exit codes](exit-codes.md), [automation](../how-to/automation.md), and [safe removal](../how-to/remove-safely.md) for the detailed contracts.

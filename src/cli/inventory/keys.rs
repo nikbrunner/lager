@@ -16,6 +16,7 @@ pub(super) enum Mode {
     Worktrees,
     Filter,
     Palette,
+    Popup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,11 +61,13 @@ pub(super) enum Action {
     ClearFilter,
     OpenSessions,
     Dirty,
-    ShowWorktrees,
     PreviousTab,
     NextTab,
     Fetch,
     Palette,
+    Clear,
+    Problems,
+    ToggleDisplay,
 }
 
 impl Action {
@@ -110,11 +113,13 @@ impl Action {
             Self::ClearFilter => "clear_filter",
             Self::OpenSessions => "open_sessions",
             Self::Dirty => "dirty",
-            Self::ShowWorktrees => "show_worktrees",
             Self::PreviousTab => "previous_tab",
             Self::NextTab => "next_tab",
             Self::Fetch => "fetch",
             Self::Palette => "palette",
+            Self::Clear => "clear",
+            Self::Problems => "problems",
+            Self::ToggleDisplay => "toggle_display",
         }
     }
 
@@ -155,8 +160,10 @@ impl Action {
                     | Self::Filter
                     | Self::OpenSessions
                     | Self::Dirty
-                    | Self::ShowWorktrees
                     | Self::Palette
+                    | Self::Clear
+                    | Self::Problems
+                    | Self::ToggleDisplay
             ),
             Mode::Filter => matches!(
                 self,
@@ -170,6 +177,18 @@ impl Action {
                     | Self::Quit
                     | Self::Toggle
                     | Self::ClearFilter
+            ),
+            Mode::Popup => matches!(
+                self,
+                Self::Up
+                    | Self::Down
+                    | Self::PageUp
+                    | Self::PageDown
+                    | Self::Accept
+                    | Self::Cancel
+                    | Self::Help
+                    | Self::Quit
+                    | Self::Toggle
             ),
             Mode::Menu => matches!(
                 self,
@@ -242,29 +261,7 @@ impl Action {
 }
 
 /// Defaults that yield to an explicit key of the same mode, as (mode, action, key).
-const LATE_DEFAULTS: [(Mode, Action, &str); 21] = [
-    (Mode::Normal, Action::Worktrees, "w"),
-    (Mode::Normal, Action::Palette, "Ctrl+p"),
-    (Mode::Normal, Action::ShowWorktrees, "W"),
-    (Mode::Normal, Action::Session, "s"),
-    (Mode::Normal, Action::Lazygit, "g"),
-    (Mode::Normal, Action::Filter, "f"),
-    (Mode::Normal, Action::OpenSessions, "Ctrl+o"),
-    (Mode::Normal, Action::Dirty, "Ctrl+d"),
-    (Mode::Worktrees, Action::Session, "s"),
-    (Mode::Worktrees, Action::Add, "a"),
-    (Mode::Worktrees, Action::Remove, "r"),
-    (Mode::Worktrees, Action::Copy, "c"),
-    (Mode::Worktrees, Action::PreviousTab, "["),
-    (Mode::Worktrees, Action::NextTab, "]"),
-    (Mode::Worktrees, Action::Filter, "/"),
-    (Mode::Worktrees, Action::Fetch, "f"),
-    (Mode::Inspection, Action::Copy, "c"),
-    (Mode::Confirmation, Action::Acknowledge, "Space"),
-    (Mode::Confirmation, Action::Session, "s"),
-    (Mode::Confirmation, Action::Cancel, "q"),
-    (Mode::Confirmation, Action::Quit, "Ctrl+q"),
-];
+const LATE_DEFAULTS: [(Mode, Action, &str); 0] = [];
 
 /// The effective keys per mode and action, and the lists the configuration set explicitly.
 pub(super) struct Bindings(
@@ -285,6 +282,7 @@ impl Bindings {
             ("worktrees", Mode::Worktrees),
             ("filter", Mode::Filter),
             ("palette", Mode::Palette),
+            ("popup", Mode::Popup),
         ];
         for mode in overrides.keys() {
             if !modes.iter().any(|(name, _)| name == mode) {
@@ -297,7 +295,12 @@ impl Bindings {
             let typing = matches!(mode, Mode::Search | Mode::Input | Mode::Palette);
             let popup = matches!(
                 mode,
-                Mode::Menu | Mode::Inspection | Mode::Confirmation | Mode::Worktrees | Mode::Filter
+                Mode::Menu
+                    | Mode::Inspection
+                    | Mode::Confirmation
+                    | Mode::Worktrees
+                    | Mode::Filter
+                    | Mode::Popup
             );
             let mut defaults: Vec<(Action, Vec<&str>)> = vec![
                 (Help, vec![if typing { "F1" } else { "?" }]),
@@ -307,11 +310,11 @@ impl Bindings {
                 defaults.extend([
                     (Up, vec!["k", "Up"]),
                     (Down, vec!["j", "Down"]),
-                    (Quit, vec!["q", "Esc"]),
-                    (Refresh, vec!["R"]),
+                    (Clear, vec!["Esc"]),
+                    (Refresh, vec!["Ctrl+r"]),
                     (Search, vec!["/"]),
                     (ClearSearch, vec!["Backspace"]),
-                    (Inspect, vec!["Enter"]),
+                    (Inspect, vec!["i"]),
                     (Menu, vec!["m"]),
                     (Add, vec!["a"]),
                     (Remove, vec!["r"]),
@@ -332,13 +335,14 @@ impl Bindings {
                     (Visibility, vec![]),
                     (DeleteRemote, vec![]),
                     (CreateRemote, vec![]),
-                    (Session, vec!["s"]),
+                    (Session, vec!["Enter"]),
                     (Lazygit, vec!["g"]),
                     (Filter, vec!["f"]),
-                    (OpenSessions, vec!["Ctrl+o"]),
+                    (OpenSessions, vec!["Ctrl+s"]),
                     (Dirty, vec!["Ctrl+d"]),
-                    (ShowWorktrees, vec!["W"]),
                     (Palette, vec!["Ctrl+p"]),
+                    (Problems, vec!["p"]),
+                    (ToggleDisplay, vec!["t"]),
                 ]);
             } else {
                 defaults.extend([
@@ -376,6 +380,9 @@ impl Bindings {
                 }
                 if mode == Mode::Filter {
                     defaults.extend([(Toggle, vec!["Space"]), (ClearFilter, vec!["c"])]);
+                }
+                if mode == Mode::Popup {
+                    defaults.push((Toggle, vec!["Space"]));
                 }
                 if mode == Mode::Menu {
                     // These inherit normal-mode shortcuts unless the menu map explicitly
@@ -426,19 +433,6 @@ impl Bindings {
                         .or_default()
                         .retain(|default| default != key || !taken.contains(&event));
                 }
-            }
-            // A configuration that takes Ctrl-Q keeps confirmation quit reachable: `q` moves from
-            // cancel to quit.
-            let q = parse_key("q").expect("q parses");
-            if mode == Mode::Confirmation
-                && !explicit.contains_key(&Quit)
-                && map[&Quit].is_empty()
-                && !taken.contains(&q)
-            {
-                if !explicit.contains_key(&Cancel) {
-                    map.entry(Cancel).or_default().retain(|key| key != "q");
-                }
-                map.insert(Quit, vec!["q".to_owned()]);
             }
             for required in if mode == Mode::Normal {
                 &[Help, Quit][..]
@@ -527,14 +521,6 @@ impl Bindings {
             (action.available(mode) && keys.iter().any(|(event, _)| *event == key))
                 .then_some(*action)
         })
-    }
-
-    /// Whether `key` is the first key bound to `action`, the one hints show.
-    pub(super) fn is_first(&self, mode: Mode, action: Action, key: KeyEvent) -> bool {
-        self.0[&mode]
-            .get(&action)
-            .and_then(|keys| keys.first())
-            .is_some_and(|(event, _)| *event == normalized(key))
     }
 
     pub(super) fn hint(&self, mode: Mode, action: Action) -> String {
@@ -657,16 +643,27 @@ mod tests {
     use super::{Action, Bindings, Mode, parse_key};
 
     #[test]
-    fn a_worktrees_default_yields_to_an_explicit_key_of_another_action() {
-        let overrides = [(
-            "worktrees".to_owned(),
-            [("fetch".to_owned(), vec!["/".to_owned()])].into(),
-        )]
-        .into();
-        let bindings = Bindings::load(overrides).expect("the map loads without a collision");
+    fn an_explicit_key_that_takes_another_actions_default_is_a_collision() {
+        let overrides = |keys: &[(&str, &str)]| {
+            [(
+                "worktrees".to_owned(),
+                keys.iter()
+                    .map(|(action, key)| ((*action).to_owned(), vec![(*key).to_owned()]))
+                    .collect(),
+            )]
+            .into()
+        };
+        let error = Bindings::load(overrides(&[("fetch", "/")]))
+            .err()
+            .expect("the default of filter stays");
+        assert_eq!(
+            error,
+            "[inventory.keys.worktrees] binds / to filter and to fetch"
+        );
+        let bindings = Bindings::load(overrides(&[("fetch", "/"), ("filter", "n")]))
+            .expect("filter moved off the key");
         let slash = parse_key("/").unwrap();
         assert_eq!(bindings.action(Mode::Worktrees, slash), Some(Action::Fetch));
-        assert!(bindings.keys(Mode::Worktrees, Action::Filter).is_empty());
-        assert!(bindings.unbound(Mode::Worktrees).contains(&Action::Filter));
+        assert_eq!(bindings.keys(Mode::Worktrees, Action::Filter), ["n"]);
     }
 }

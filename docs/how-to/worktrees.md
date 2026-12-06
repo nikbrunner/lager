@@ -112,4 +112,4 @@ With a [`[session]` section](sessions.md#set-up-the-section), a `●` marks each
 
 The primary checkout is removed from the table with `r`, not from the popup. `--new-branch`, `--start` and `--path` are available on the command only.
 
-Press `W` to show each linked worktree as a row below its repository, and again to hide them. Select one and press `s` to open its session, or Enter to inspect it; adding and removing worktrees stays in the popup. `lager status --worktrees` lists them the same way.
+Press `t` then `w` to show each linked worktree as a row below its repository, and again to hide them. Select one and press Enter to open its session, or `i` to inspect it; adding and removing worktrees stays in the popup. `lager status --worktrees` lists them the same way.
