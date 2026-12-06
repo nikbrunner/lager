@@ -1,6 +1,7 @@
-//! The GitHub group of the row menu and its dialogs: rename, archive, visibility and create,
-//! and the GitHub delete the Delete popup confirms. Every rule and check comes from the remote
-//! service the CLI verbs use; a dialog only stands in for the CLI's prompt.
+//! The Remote popup on `r`, the GitHub group of the row menu and their dialogs: open in the
+//! browser, rename, archive, visibility, create and publish, and the GitHub delete the Delete
+//! popup confirms. Every rule and check comes from the remote service the CLI verbs use; a
+//! dialog only stands in for the CLI's prompt.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,22 +18,26 @@ use super::text::TextInput;
 use super::{
     Available, Entry, InventorySession, Menu, POPUP, Selection, View, WIDE_POPUP, choice_line,
     cursor, dim, exact_field_lines, field_lines, first_key_hint, focus, home_relative, model,
-    popup_body_width, refresh, start_batch, tint,
+    popup_body_width, refresh, rows_hint, start_batch, tint,
 };
 use crate::application::batch::{self, AddChoice, Batch, BatchAction, Eligibility};
-use crate::application::ports::{Interaction, InteractionError, RemovalFilesystem, Visibility};
+use crate::application::ports::{
+    Desktop, Interaction, InteractionError, RemovalFilesystem, Visibility,
+};
 use crate::application::remote::{self, ActionError, Done};
 use crate::application::warehouse;
 use crate::domain::config::{Config, RemoteAction};
 use crate::domain::repository::RepositoryRef;
 use crate::infrastructure::config::CommandConfigStore;
+use crate::infrastructure::desktop::NativeDesktop;
 use crate::infrastructure::filesystem::Filesystem;
 use crate::infrastructure::git::NativeGit;
 use crate::infrastructure::inventory::LocalInventoryFilesystem;
 use crate::infrastructure::providers::ConfiguredProviders;
+use crate::infrastructure::shell::Shell;
 use crate::presentation::escape;
 
-/// What a GitHub menu entry does.
+/// What a GitHub menu entry or Remote line does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Act {
     Rename,
@@ -40,6 +45,63 @@ pub(super) enum Act {
     Visibility(Visibility),
     Delete,
     Create,
+    Publish,
+}
+
+/// A line of the Remote popup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Item {
+    Open,
+    Visibility,
+    Archive,
+    Move,
+    Publish,
+}
+
+impl Item {
+    const ALL: [Self; 5] = [
+        Self::Open,
+        Self::Visibility,
+        Self::Archive,
+        Self::Move,
+        Self::Publish,
+    ];
+
+    /// The fixed letter shown next to the line.
+    pub(super) fn letter(self) -> char {
+        match self {
+            Self::Open => 'o',
+            Self::Visibility => 'v',
+            Self::Archive => 'a',
+            Self::Move => 'm',
+            Self::Publish => 'p',
+        }
+    }
+}
+
+/// One line of the Remote popup: the row's value on the right, or the reason it is refused.
+pub(super) struct RemoteLine {
+    pub(super) item: Item,
+    pub(super) label: String,
+    /// What a refusal names.
+    name: &'static str,
+    value: String,
+    pub(super) reason: Option<String>,
+}
+
+/// The open Remote popup: its row, the selected line, the row's remotes as Git named them when
+/// it opened, and the line that asks which remote or which visibility.
+pub(super) struct Popup {
+    key: model::RowKey,
+    cursor: usize,
+    remotes: Vec<(String, String)>,
+    choosing: Option<Item>,
+}
+
+impl Popup {
+    pub(super) fn is(&self, row: &model::InventoryRow) -> bool {
+        row.key == self.key
+    }
 }
 
 /// The running action and what earlier actions taught about each repository.
@@ -56,6 +118,8 @@ struct Job {
     handle: JoinHandle<Result<Done, ActionError>>,
     /// The form that started the action, reopened when the action is refused.
     dialog: Option<Dialog>,
+    /// A publish, which reports `published` and clones nothing.
+    publish: bool,
 }
 
 enum Op {
@@ -64,6 +128,12 @@ enum Op {
     Rename(String),
     Delete,
     Create {
+        visibility: Visibility,
+        description: Option<String>,
+        register: bool,
+    },
+    Publish {
+        source: PathBuf,
         visibility: Visibility,
         description: Option<String>,
         register: bool,
@@ -79,6 +149,8 @@ pub(super) enum Dialog {
         /// Repository, description, Private, Register.
         focus: usize,
         rejected: Option<String>,
+        /// The local repository a publish pushes, which moves to the checkout path.
+        source: Option<PathBuf>,
     },
     Rename {
         reference: RepositoryRef,
@@ -191,6 +263,439 @@ pub(super) fn visibility_of(
         .known
         .get(&reference.identity())
         .and_then(|(_, visibility)| *visibility)
+}
+
+/// The visibility the last action left, else the one the provider reported for the row.
+pub(super) fn shown_visibility(
+    session: &InventorySession,
+    row: &model::InventoryRow,
+    reference: &RepositoryRef,
+) -> Option<Visibility> {
+    visibility_of(session, reference).or(match row.remote_status {
+        Some(model::RemoteStatus::Public) => Some(Visibility::Public),
+        Some(model::RemoteStatus::Private) => Some(Visibility::Private),
+        _ => None,
+    })
+}
+
+/// Whether the row's repository is archived, as the last action left it or the provider said.
+fn archived(
+    session: &InventorySession,
+    row: &model::InventoryRow,
+    reference: &RepositoryRef,
+) -> bool {
+    session
+        .github
+        .known
+        .get(&reference.identity())
+        .and_then(|(archived, _)| *archived)
+        .or(row.archived)
+        == Some(true)
+}
+
+/// The Remote popup's lines for `row`. `o` lists the remote names in `remotes`; without them it
+/// stands for the row's own address.
+pub(super) fn lines(
+    session: &InventorySession,
+    row: &model::InventoryRow,
+    remotes: Option<&[(String, String)]>,
+) -> Vec<RemoteLine> {
+    let line = |item, label: &str, name, value: String, reason: Option<String>| RemoteLine {
+        item,
+        label: label.to_owned(),
+        name,
+        value,
+        reason,
+    };
+    if row.worktree_of().is_some() {
+        let refused = |item, label: &str, name| {
+            line(
+                item,
+                label,
+                name,
+                String::new(),
+                Some(model::WORKTREE_ROW.to_owned()),
+            )
+        };
+        return vec![
+            refused(Item::Open, "Open in browser", "Open in browser"),
+            refused(Item::Visibility, "Visibility", "Visibility"),
+            refused(Item::Archive, "Archive", "Archive"),
+            refused(Item::Move, "Move: owner / name", "Move"),
+            refused(Item::Publish, "Publish to GitHub", "Publish to GitHub"),
+        ];
+    }
+    let reference = target(row, &session.config);
+    let gate = |action| match &reference {
+        Some(reference) => blocked(session, reference, action),
+        None => Some("no GitHub repository".to_owned()),
+    };
+    let open = match (remotes, model::web_url(row, &session.config)) {
+        (Some(remotes), _) if remotes.len() > 1 => Ok(remotes
+            .iter()
+            .map(|(name, _)| escape(name))
+            .collect::<Vec<_>>()
+            .join(", ")),
+        (_, Ok(_)) => Ok(remotes
+            .and_then(<[_]>::first)
+            .map(|(name, _)| escape(name))
+            .unwrap_or_default()),
+        (_, Err(reason)) => Err(reason.to_owned()),
+    };
+    let visibility = reference
+        .as_ref()
+        .and_then(|reference| shown_visibility(session, row, reference))
+        .map_or("unknown", Visibility::as_str);
+    let archive = if reference
+        .as_ref()
+        .is_some_and(|reference| archived(session, row, reference))
+    {
+        "Unarchive"
+    } else {
+        "Archive"
+    };
+    vec![
+        match open {
+            Ok(value) => line(
+                Item::Open,
+                "Open in browser",
+                "Open in browser",
+                value,
+                None,
+            ),
+            Err(reason) => line(
+                Item::Open,
+                "Open in browser",
+                "Open in browser",
+                String::new(),
+                Some(reason),
+            ),
+        },
+        line(
+            Item::Visibility,
+            "Visibility",
+            "Visibility",
+            visibility.to_owned(),
+            gate(RemoteAction::Visibility),
+        ),
+        line(
+            Item::Archive,
+            archive,
+            archive,
+            String::new(),
+            gate(RemoteAction::Archive),
+        ),
+        line(
+            Item::Move,
+            "Move: owner / name",
+            "Move",
+            reference
+                .as_ref()
+                .map(|reference| escape(reference.path.replace('/', " / ")))
+                .unwrap_or_default(),
+            gate(RemoteAction::Rename),
+        ),
+        line(
+            Item::Publish,
+            "Publish to GitHub",
+            "Publish to GitHub",
+            String::new(),
+            publish_refused(session, row),
+        ),
+    ]
+}
+
+/// Why `row` cannot be published to GitHub; only a local repository without a remote can.
+fn publish_refused(session: &InventorySession, row: &model::InventoryRow) -> Option<String> {
+    if !matches!(row.key, model::RowKey::Path(_)) {
+        return Some(match super::identity(row) {
+            _ if target(row, &session.config).is_some() => "already on GitHub".to_owned(),
+            Some(identity)
+                if !matches!(row.key, model::RowKey::Pattern(_))
+                    && !identity.starts_with("file://") =>
+            {
+                format!(
+                    "already on {}",
+                    escape(identity.split('/').next().unwrap_or_default())
+                )
+            }
+            _ => "not a local repository".to_owned(),
+        });
+    }
+    let marked = session.marks.len();
+    if marked > 0 {
+        return Some(format!("one row only · {marked} marked"));
+    }
+    if let Some(reason) = busy(session) {
+        return Some(reason);
+    }
+    if !create_hosts(&session.config).is_empty() {
+        return None;
+    }
+    Some(
+        if session
+            .config
+            .providers
+            .values()
+            .any(|provider| provider.preset == "github")
+        {
+            format!(
+                "not in remote_actions (add \"{}\")",
+                RemoteAction::Create.as_str()
+            )
+        } else {
+            "no GitHub provider".to_owned()
+        },
+    )
+}
+
+/// Opens the Remote popup on `row`; a worktree row answers with its reason instead.
+pub(super) fn open(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    row: Option<&model::InventoryRow>,
+) -> bool {
+    let Some(row) = row else {
+        return false;
+    };
+    if row.worktree_of().is_some() {
+        session.message = Some(format!("Remote unavailable: {}", model::WORKTREE_ROW));
+        return false;
+    }
+    selection.remote = Some(Popup {
+        key: row.key.clone(),
+        cursor: 0,
+        remotes: super::row_remotes(row),
+        choosing: None,
+    });
+    true
+}
+
+/// Runs `item` on `row` as its letter in the Remote popup does.
+pub(super) fn run(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    row: Option<&model::InventoryRow>,
+    item: Item,
+) {
+    if let Some(row) = row
+        && open(session, selection, Some(row))
+    {
+        choose(session, selection, row, item);
+        if selection
+            .remote
+            .as_ref()
+            .is_some_and(|popup| popup.choosing.is_none())
+        {
+            selection.remote = None;
+        }
+    }
+}
+
+/// Runs a line: a refused one says why and the popup stays; `o` with several remotes and `v`
+/// with an unknown visibility ask which first.
+fn choose(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    row: &model::InventoryRow,
+    item: Item,
+) {
+    let Some(popup) = selection.remote.as_mut() else {
+        return;
+    };
+    let Some(line) = lines(session, row, Some(&popup.remotes))
+        .into_iter()
+        .find(|line| line.item == item)
+    else {
+        return;
+    };
+    if let Some(reason) = line.reason {
+        session.message = Some(format!("{} unavailable: {reason}", line.name));
+        return;
+    }
+    let reference = target(row, &session.config);
+    let visibility = reference
+        .as_ref()
+        .and_then(|reference| shown_visibility(session, row, reference));
+    if (item == Item::Open && popup.remotes.len() > 1)
+        || (item == Item::Visibility && visibility.is_none())
+    {
+        popup.choosing = Some(item);
+        popup.cursor = 0;
+        return;
+    }
+    selection.remote = None;
+    let act = match item {
+        Item::Open => {
+            session.message = Some(browse(model::web_url(row, &session.config)));
+            return;
+        }
+        Item::Visibility if visibility == Some(Visibility::Public) => {
+            Act::Visibility(Visibility::Private)
+        }
+        Item::Visibility => Act::Visibility(Visibility::Public),
+        Item::Archive => Act::Archive(line.name == "Archive"),
+        Item::Move => Act::Rename,
+        Item::Publish => Act::Publish,
+    };
+    activate(session, selection, act, Some(row));
+}
+
+/// Opens `url` in the browser and says so, or why not.
+fn browse(url: Result<String, &'static str>) -> String {
+    match url
+        .map_err(str::to_owned)
+        .and_then(|url| NativeDesktop.open(&url).map(|()| url))
+    {
+        Ok(url) => format!("Opening {} in the browser", escape(url)),
+        Err(reason) => format!("Open in browser unavailable: {}", escape(reason)),
+    }
+}
+
+/// The choices `o` or `v` asks between.
+fn choices(popup: &Popup, config: &Config) -> Vec<(String, Result<String, &'static str>)> {
+    match popup.choosing {
+        Some(Item::Open) => popup
+            .remotes
+            .iter()
+            .map(|(name, url)| (escape(name), model::remote_web_url(url, config)))
+            .collect(),
+        Some(_) => vec![
+            ("Make public…".to_owned(), Ok(String::new())),
+            ("Make private…".to_owned(), Ok(String::new())),
+        ],
+        None => Vec::new(),
+    }
+}
+
+/// Applies one key to the open Remote popup. Its letters are fixed; navigation, accept and
+/// cancel come from the popup bindings.
+pub(super) fn popup_key(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    rows: &[model::InventoryRow],
+    action: Option<Action>,
+    key: KeyEvent,
+) {
+    let Some(popup) = selection.remote.as_mut() else {
+        return;
+    };
+    let Some(row) = rows.iter().find(|row| popup.is(row)) else {
+        selection.remote = None;
+        return;
+    };
+    let count = match popup.choosing {
+        Some(_) => choices(popup, &session.config).len(),
+        None => Item::ALL.len(),
+    };
+    let (cursor, choosing) = (popup.cursor, popup.choosing);
+    match action {
+        Some(Action::Cancel) => selection.remote = None,
+        Some(Action::Up) => popup.cursor = cursor.saturating_sub(1),
+        Some(Action::Down) => popup.cursor = (cursor + 1).min(count.saturating_sub(1)),
+        Some(Action::Accept) => match choosing {
+            None => choose(session, selection, row, Item::ALL[cursor]),
+            Some(Item::Open) => {
+                let url = popup
+                    .remotes
+                    .get(cursor)
+                    .map(|(_, url)| model::remote_web_url(url, &session.config));
+                selection.remote = None;
+                if let Some(url) = url {
+                    session.message = Some(browse(url));
+                }
+            }
+            Some(_) => {
+                selection.remote = None;
+                let target = if cursor == 0 {
+                    Visibility::Public
+                } else {
+                    Visibility::Private
+                };
+                activate(session, selection, Act::Visibility(target), Some(row));
+            }
+        },
+        None if choosing.is_none() => {
+            if let KeyCode::Char(letter) = key.code
+                && key.modifiers.is_empty()
+                && let Some(item) = Item::ALL.into_iter().find(|item| item.letter() == letter)
+            {
+                choose(session, selection, row, item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Draws the Remote popup inside `area`: `Remote · <name>` with the host on the right.
+pub(super) fn draw_popup(
+    frame: &mut ratatui::Frame<'_>,
+    popup: &Popup,
+    session: &InventorySession,
+    row: Option<&model::InventoryRow>,
+    name: &str,
+    area: Rect,
+) {
+    let bindings = &session.bindings;
+    let width = usize::from(popup_body_width(area, POPUP));
+    let body = match row {
+        None => Paragraph::new("The row is unavailable or stale.").wrap(Wrap { trim: false }),
+        Some(_) if popup.choosing.is_some() => Paragraph::new(
+            choices(popup, &session.config)
+                .into_iter()
+                .enumerate()
+                .map(|(index, (label, url))| {
+                    let hint = match &url {
+                        Ok(url) => escape(url),
+                        Err(reason) => (*reason).to_owned(),
+                    };
+                    choice_line(&label, &hint, url.is_ok(), index == popup.cursor, width)
+                })
+                .collect::<Vec<_>>(),
+        ),
+        Some(row) => Paragraph::new(
+            lines(session, row, Some(&popup.remotes))
+                .into_iter()
+                .enumerate()
+                .map(|(index, line)| {
+                    choice_line(
+                        &format!("{} {}", line.item.letter(), line.label),
+                        line.reason.as_deref().unwrap_or(&line.value),
+                        line.reason.is_none(),
+                        index == popup.cursor,
+                        width,
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ),
+    };
+    let host = row
+        .and_then(super::identity)
+        .filter(|identity| !identity.starts_with("file://"))
+        .and_then(|identity| identity.split_once('/'))
+        .map(|(host, _)| escape(host))
+        .unwrap_or_default();
+    let select = rows_hint(bindings, Mode::Popup);
+    super::draw_titled_popup(
+        frame,
+        area,
+        POPUP,
+        [&format!("Remote · {name}"), &host],
+        body,
+        [
+            if select.is_empty() {
+                select
+            } else {
+                format!("{select} select")
+            },
+            first_key_hint(bindings, Mode::Popup, Action::Accept, "choose"),
+            first_key_hint(bindings, Mode::Popup, Action::Cancel, "close"),
+        ]
+        .into_iter()
+        .filter(|hint| !hint.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · "),
+    );
 }
 
 /// The entries of the "On <host>" group of the Repository actions menu; empty for a row without
@@ -328,19 +833,35 @@ pub(super) fn activate(
     act: Act,
     row: Option<&model::InventoryRow>,
 ) {
+    let host = create_hosts(&session.config)
+        .first()
+        .map(|host| format!("{host}/"))
+        .unwrap_or_default();
+    let create = |repository: String, source| Dialog::Create {
+        repository: repository.into(),
+        description: TextInput::default(),
+        private: true,
+        register: true,
+        focus: 0,
+        rejected: None,
+        source,
+    };
     if act == Act::Create {
-        selection.github = Some(Dialog::Create {
-            repository: create_hosts(&session.config)
-                .first()
-                .map(|host| format!("{host}/"))
-                .unwrap_or_default()
-                .into(),
-            description: TextInput::default(),
-            private: true,
-            register: true,
-            focus: 0,
-            rejected: None,
-        });
+        selection.github = Some(create(host, None));
+        return;
+    }
+    if act == Act::Publish {
+        if let Some((row, source)) = row.and_then(|row| Some((row, row.observed_path.clone()?))) {
+            let name = source
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let repository = match super::owner(row, &session.root) {
+                Some(owner) => format!("{host}{owner}/{name}"),
+                None => host,
+            };
+            selection.github = Some(create(repository, Some(source)));
+        }
         return;
     }
     let Some((row, reference)) = row.and_then(|row| Some((row, target(row, &session.config)?)))
@@ -376,7 +897,7 @@ pub(super) fn activate(
             });
         }
         // The Delete popup takes the delete entry.
-        Act::Delete | Act::Create => {}
+        Act::Delete | Act::Create | Act::Publish => {}
     }
 }
 
@@ -421,6 +942,7 @@ fn verb(op: &Op) -> &'static str {
         Op::Rename(_) => "Renaming",
         Op::Delete => "Deleting",
         Op::Create { .. } => "Creating",
+        Op::Publish { .. } => "Publishing",
     }
 }
 
@@ -437,6 +959,7 @@ fn start(session: &mut InventorySession, reference: RepositoryRef, op: Op, dialo
         escape(&reference.path),
         escape(&reference.host)
     );
+    let publish = matches!(op, Op::Publish { .. });
     let config = session.config.clone();
     let config_path = session.config_path.clone();
     let home = session.home.clone();
@@ -499,6 +1022,35 @@ fn start(session: &mut InventorySession, reference: RepositoryRef, op: Op, dialo
                 &home,
             )
             .map(|_| Done::Created { register }),
+            Op::Publish {
+                source,
+                visibility,
+                description,
+                register,
+            } => remote::publish_into_root(
+                &config,
+                &providers,
+                &NativeGit,
+                &Filesystem,
+                &reference,
+                visibility,
+                description.as_deref(),
+                &source,
+                &home,
+            )
+            .and_then(|destination| {
+                remote::settle_published(
+                    &store,
+                    &Shell,
+                    &config_path,
+                    &reference.identity(),
+                    register,
+                    None,
+                    &source,
+                    &destination,
+                )
+            })
+            .map(|()| Done::Created { register }),
         }
     });
     session.github.job = Some(Job {
@@ -506,6 +1058,7 @@ fn start(session: &mut InventorySession, reference: RepositoryRef, op: Op, dialo
         status,
         handle,
         dialog,
+        publish,
     });
 }
 
@@ -514,8 +1067,9 @@ pub(super) fn status(session: &InventorySession) -> Option<String> {
     session.github.job.as_ref().map(|job| job.status.clone())
 }
 
-fn report(identity: &str, result: &Result<Done, ActionError>) -> String {
+fn report(identity: &str, result: &Result<Done, ActionError>, publish: bool) -> String {
     match result {
+        Ok(_) if publish => format!("{}: published", escape(identity)),
         Ok(done) => format!("{}: {}", escape(identity), done.outcome()),
         Err(ActionError::Declined | ActionError::Cancelled) => {
             format!("{}: cancelled", escape(identity))
@@ -569,14 +1123,16 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
                 escape(error)
             )
         }
-        _ => report(&job.identity, &result),
+        _ => report(&job.identity, &result, job.publish),
     });
     // A failure can follow a change on GitHub, so the rows are read again either way.
     refresh(session);
     if session.remote.enabled() {
         session.remote.refresh();
     }
-    if let Ok(Done::Created { register }) = result {
+    if let Ok(Done::Created { register }) = result
+        && !job.publish
+    {
         clone_created(session, selection, &job.identity, register);
     }
 }
@@ -648,7 +1204,7 @@ pub(super) fn finish(session: &mut InventorySession) {
         .handle
         .join()
         .unwrap_or_else(|_| Err(ActionError::Failed("the action panicked".to_owned())));
-    eprintln!("lager: {}", report(&job.identity, &result));
+    eprintln!("lager: {}", report(&job.identity, &result, job.publish));
 }
 
 /// Applies one key to the open dialog.
@@ -672,10 +1228,16 @@ pub(super) fn key(
             register,
             focus,
             rejected,
+            source,
         } => match action {
             Some(Action::Cancel) => {
+                let what = if source.is_some() {
+                    "Publish"
+                } else {
+                    "New repository"
+                };
                 selection.github = None;
-                session.message = cancelled("New repository");
+                session.message = cancelled(what);
             }
             Some(Action::Accept) if *focus == 2 => *private = !*private,
             Some(Action::Accept) if *focus == 3 => *register = !*register,
@@ -683,15 +1245,25 @@ pub(super) fn key(
                 let text = repository.trim();
                 match RepositoryRef::parse(text) {
                     Ok(reference) if !reference.is_wildcard() && !text.contains('*') => {
-                        let op = Op::Create {
-                            visibility: if *private {
-                                Visibility::Private
-                            } else {
-                                Visibility::Public
+                        let visibility = if *private {
+                            Visibility::Private
+                        } else {
+                            Visibility::Public
+                        };
+                        let description = Some(description.trim().to_owned())
+                            .filter(|description| !description.is_empty());
+                        let op = match source {
+                            Some(source) => Op::Publish {
+                                source: source.clone(),
+                                visibility,
+                                description,
+                                register: *register,
                             },
-                            description: Some(description.trim().to_owned())
-                                .filter(|description| !description.is_empty()),
-                            register: *register,
+                            None => Op::Create {
+                                visibility,
+                                description,
+                                register: *register,
+                            },
                         };
                         *rejected = None;
                         let dialog = selection.github.take();
@@ -807,8 +1379,10 @@ pub(super) fn draw(
             register,
             focus: focused,
             rejected,
+            source,
         } => {
-            let width = popup_body_width(area, POPUP);
+            let cap = if source.is_some() { WIDE_POPUP } else { POPUP };
+            let width = popup_body_width(area, cap);
             let toggle = |on: bool, label: &str, index: usize| {
                 let line = choice_line(
                     &format!("[{}] {label}", if on { "x" } else { " " }),
@@ -828,8 +1402,32 @@ pub(super) fn draw(
                 .filter(|reference| !reference.is_wildcard())
                 .and_then(|reference| {
                     warehouse::destination(&session.config, &reference, home).ok()
-                })
-                .map_or("…".to_owned(), |path| shown(&path, home));
+                });
+            let canonical = |path: &Path| std::fs::canonicalize(path).unwrap_or(path.to_owned());
+            let (label, destination, title, choice) = match (source, destination) {
+                (Some(source), Some(path)) if canonical(source) == canonical(&path) => (
+                    "checkout",
+                    format!("stays at {}", shown(&path, home)),
+                    "Publish to GitHub",
+                    "Publish",
+                ),
+                (Some(source), path) => (
+                    "checkout",
+                    format!(
+                        "{} → {}",
+                        shown(source, home),
+                        path.map_or("…".to_owned(), |path| shown(&path, home))
+                    ),
+                    "Publish to GitHub",
+                    "Publish",
+                ),
+                (None, path) => (
+                    "clone to",
+                    path.map_or("…".to_owned(), |path| shown(&path, home)),
+                    "New repository on GitHub",
+                    "Create and clone",
+                ),
+            };
             let mut lines = vec![
                 Line::styled("repository", dim()),
                 text_line(repository, *focused == 0, "github.com/owner/name"),
@@ -841,18 +1439,18 @@ pub(super) fn draw(
             lines.extend(rejected_line(rejected));
             lines.push(Line::default());
             lines.extend(exact_field_lines(
-                "clone to",
+                label,
                 &destination,
                 Style::default(),
                 width,
             ));
             lines.extend([
                 Line::default(),
-                choice_line("Create and clone", "", true, false, usize::from(width)),
+                choice_line(choice, "", true, false, usize::from(width)),
             ]);
             (
-                POPUP,
-                "New repository on GitHub".to_owned(),
+                cap,
+                title.to_owned(),
                 lines,
                 format!(
                     "Tab focus · Space toggle · {} · {}",

@@ -583,7 +583,8 @@ pub fn create(
 }
 
 /// Publishes the local repository at `source` as `reference`, then moves it to its checkout
-/// path and returns that path. Every refusal happens before the provider is touched.
+/// path and returns that path. A source inside root is refused. Every refusal happens before
+/// the provider is touched.
 #[allow(clippy::too_many_arguments)]
 pub fn publish(
     config: &Config,
@@ -596,9 +597,69 @@ pub fn publish(
     source: &Path,
     home: &Path,
 ) -> Result<PathBuf, ActionError> {
+    publish_checked(
+        config,
+        remote,
+        git,
+        fs,
+        reference,
+        visibility,
+        description,
+        source,
+        home,
+        false,
+    )
+}
+
+/// Publishes as `publish` does, but accepts a source inside root: it moves to its checkout path,
+/// unless it already sits there.
+#[allow(clippy::too_many_arguments)]
+pub fn publish_into_root(
+    config: &Config,
+    remote: &dyn RemoteRepositories,
+    git: &dyn WorktreeGit,
+    fs: &dyn WorktreeFilesystem,
+    reference: &RepositoryRef,
+    visibility: Visibility,
+    description: Option<&str>,
+    source: &Path,
+    home: &Path,
+) -> Result<PathBuf, ActionError> {
+    publish_checked(
+        config,
+        remote,
+        git,
+        fs,
+        reference,
+        visibility,
+        description,
+        source,
+        home,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_checked(
+    config: &Config,
+    remote: &dyn RemoteRepositories,
+    git: &dyn WorktreeGit,
+    fs: &dyn WorktreeFilesystem,
+    reference: &RepositoryRef,
+    visibility: Visibility,
+    description: Option<&str>,
+    source: &Path,
+    home: &Path,
+    allow_inside_root: bool,
+) -> Result<PathBuf, ActionError> {
     ready(config, remote, reference, RemoteAction::Create)?;
     let destination = warehouse::destination(config, reference, home)?;
-    if fs.kind(&destination)? != PathKind::Missing {
+    let in_place = allow_inside_root
+        && matches!(
+            (fs.canonicalize(&destination), fs.canonicalize(source)),
+            (Ok(destination), Ok(source)) if destination == source
+        );
+    if !in_place && fs.kind(&destination)? != PathKind::Missing {
         return Err(format!("destination already exists: {}", destination.display()).into());
     }
     let shown = source.display();
@@ -640,13 +701,15 @@ pub fn publish(
             remotes.join(", ")
         )));
     }
-    let root = config
-        .resolve_root(home)
-        .map_err(|error| error.to_string())?;
-    if let Ok(root) = fs.canonicalize(&root)
-        && source.starts_with(&root)
-    {
-        return Err(refuse(format!("it is already inside {}", root.display())));
+    if !allow_inside_root {
+        let root = config
+            .resolve_root(home)
+            .map_err(|error| error.to_string())?;
+        if let Ok(root) = fs.canonicalize(&root)
+            && source.starts_with(&root)
+        {
+            return Err(refuse(format!("it is already inside {}", root.display())));
+        }
     }
     let parent = destination
         .parent()
@@ -668,10 +731,17 @@ pub fn publish(
         return Err(format!("already exists on {}", reference.host).into());
     }
     let identity = reference.identity();
-    let finish = format!(
-        "move it to {}, then `lager register {identity}`",
-        destination.display()
-    );
+    let (moved, finish) = if in_place {
+        (String::new(), format!("then `lager register {identity}`"))
+    } else {
+        (
+            format!(" and {shown} was not moved"),
+            format!(
+                "move it to {}, then `lager register {identity}`",
+                destination.display()
+            ),
+        )
+    };
     if let Err(error) = remote.publish(reference, visibility, description, &source) {
         // gh can create the repository and then fail to push.
         return Err(match remote.state(reference) {
@@ -685,12 +755,15 @@ pub fn publish(
                     ("origin is not set", "set origin, push")
                 };
                 format!(
-                    "created {identity}; push failed: {error}; {state} and {shown} was not moved; {push}, {finish}"
+                    "created {identity}; push failed: {error}; {state}{moved}; {push}, {finish}"
                 )
             }
             _ => error,
         }
         .into());
+    }
+    if in_place {
+        return Ok(destination);
     }
     fs.create_dir_all(parent)
         .and_then(|()| fs.rename(&source, &destination))
@@ -1910,6 +1983,80 @@ mod tests {
             Ok(Mutation::Noop)
         );
         assert_eq!(interaction.1, 0);
+    }
+
+    #[test]
+    fn publish_refuses_a_source_inside_root_and_publish_into_root_accepts_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let source = home.join("repos/scratch/demo");
+        std::fs::create_dir_all(&source).unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&source)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        let config: Config = toml_edit::de::from_str(
+            "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+        )
+        .unwrap();
+        let reference = RepositoryRef::parse("org/demo").unwrap();
+        let remote = PublicRemote {
+            changed: Mutex::new(Vec::new()),
+        };
+        type Publish = fn(
+            &Config,
+            &dyn RemoteRepositories,
+            &dyn WorktreeGit,
+            &dyn WorktreeFilesystem,
+            &RepositoryRef,
+            Visibility,
+            Option<&str>,
+            &Path,
+            &Path,
+        ) -> Result<PathBuf, ActionError>;
+        let run = |publish: Publish| {
+            publish(
+                &config,
+                &remote,
+                &crate::infrastructure::git::NativeGit,
+                &crate::infrastructure::filesystem::Filesystem,
+                &reference,
+                Visibility::Private,
+                None,
+                &source,
+                home,
+            )
+            .unwrap_err()
+        };
+
+        let root = home.join("repos").canonicalize().unwrap();
+        assert_eq!(
+            run(publish),
+            ActionError::Failed(format!(
+                "cannot publish {}: it is already inside {}",
+                source.display(),
+                root.display()
+            ))
+        );
+        // Past the root check, the provider already holds the repository.
+        assert_eq!(
+            run(publish_into_root),
+            ActionError::Failed("already exists on github.com".to_owned())
+        );
     }
 
     /// A provider that holds every repository and counts deletions.

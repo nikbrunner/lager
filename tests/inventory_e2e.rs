@@ -4182,7 +4182,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
                 ],
                 b"\x1b[6~".to_vec(),
             ),
-            // The last Batch progress line and the keyless row actions follow, a scroll away.
+            // The last Batch progress lines and the keyless row actions follow, a scroll away.
             (
                 vec![
                     "Keyboard / effective bindings",
@@ -4194,7 +4194,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             ),
             (vec!["NORMAL", "absent: Keyboard /"], b"q".to_vec()),
         ],
-        32,
+        33,
         132,
         0,
         |action, _, frame| {
@@ -4203,7 +4203,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             }
         },
     );
-    let screen = screen_text(&help, 32, 132);
+    let screen = screen_text(&help, 33, 132);
     let lines = screen.split('\n').collect::<Vec<_>>();
     let body = lines
         .iter()
@@ -4268,7 +4268,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
         "{screen}"
     );
     assert_eq!(
-        right[..23],
+        right[..24],
         [
             "This row",
             "Enter         open session",
@@ -4277,6 +4277,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "R             register / unregister",
             "d             delete …",
             "y             yank …",
+            "r             remote …",
             "w             worktrees …",
             "g             lazygit",
             "",
@@ -4303,9 +4304,9 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
         "{screen}"
     );
     assert!(!screen.contains("No default key"), "{screen}");
-    assert_eq!(lines[31], "", "{screen}");
+    assert_eq!(lines[32], "", "{screen}");
     assert!(
-        styled_screen(&help, 32, 132)[31]
+        styled_screen(&help, 33, 132)[32]
             .iter()
             .all(|(_, reversed)| *reversed),
         "the empty hint bar stays a bar:\n{screen}"
@@ -5534,7 +5535,7 @@ fn inventory_open_origin_opens_only_a_derived_https_address() {
                 b"kmjjj\r".to_vec(),
             ),
             (
-                vec!["Open origin unavailable: the repository identity has characters"],
+                vec!["Open in browser unavailable: the repository identity has characters"],
                 b"q".to_vec(),
             ),
         ],
@@ -5563,7 +5564,7 @@ fn inventory_open_origin_opens_only_a_derived_https_address() {
                 b"kkjmjjj\r".to_vec(),
             ),
             (
-                vec!["Open origin unavailable: no URL opener found"],
+                vec!["Open in browser unavailable: no URL opener found"],
                 b"q".to_vec(),
             ),
         ],
@@ -5714,7 +5715,7 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
             ),
             (vec!["NORMAL", "absent: YANK"], root_entry(3)),
             (
-                vec!["Open origin unavailable: no URL opener found"],
+                vec!["Open in browser unavailable: no URL opener found"],
                 root_entry(4),
             ),
             (vec!["Worktrees / alpha", "WORKTREES"], b"\x1b".to_vec()),
@@ -6417,13 +6418,13 @@ fn inventory_direct_bindings_cover_marks_copy_open_and_remote_actions() {
                 vec!["NORMAL", "absent: YANK", "absent: All actions"],
                 b"e".to_vec(),
             ),
-            // Remote opens its submenu alone; retry and archives run their entries.
+            // Remote opens the Remote popup alone; retry and archives run their entries.
             (
-                vec!["Remote discovery", "Enable remote", "absent: All actions"],
+                vec!["REMOTE", "Remote · alpha", "absent: All actions"],
                 b"\x1b".to_vec(),
             ),
             (
-                vec!["NORMAL", "absent: Enable remote", "absent: All actions"],
+                vec!["NORMAL", "absent: REMOTE", "absent: All actions"],
                 b"z".to_vec(),
             ),
             (
@@ -6710,7 +6711,7 @@ fn inventory_help_shows_configured_directions_and_emptied_actions() {
             // The batch progress keys are the inspection keys, with their directions.
             (
                 vec!["Keyboard / effective bindings", "Inventory"],
-                b"\x1b[6~\x1b[6~".to_vec(),
+                b"\x1b[6~\x1b[6~\x1b[6~".to_vec(),
             ),
             (
                 vec![
@@ -6847,22 +6848,23 @@ fn inventory_help_scrolls_to_every_group_and_the_keyless_actions_at_80_columns()
             (
                 vec![
                     "This row",
+                    "pair: r remote",
+                    "Scan complete · 0 repositories",
+                ],
+                b"\x1b[6~".to_vec(),
+            ),
+            (
+                vec![
                     "pair: unbound Remove",
                     "Register, Unregister",
-                    "Scan complete · 0 repositories",
-                ],
-                b"\x1b[6~".to_vec(),
-            ),
-            (
-                vec![
                     "Every popup",
-                    "pair: Space tick",
                     "Scan complete · 0 repositories",
                 ],
                 b"\x1b[6~".to_vec(),
             ),
             (
                 vec![
+                    "pair: Space tick",
                     "Batch progress",
                     "pair: Enter/Esc/q close",
                     "absent: Inventory",
@@ -11294,7 +11296,7 @@ fn inventory_filter_keys_can_be_rebound_and_an_emptied_filter_frees_f() {
             ),
             (vec!["NORMAL", "absent: Keyboard /"], b"q".to_vec()),
         ],
-        52,
+        54,
         132,
     );
 }
@@ -16545,6 +16547,436 @@ fn inventory_renames_a_github_repository_and_moves_its_row() {
             .config_text()
             .contains("\"github.com/org/demo-cli\"")
     );
+}
+
+/// The catalog lists `org/demo` as public and not archived.
+#[cfg(unix)]
+const PUBLIC_DEMO_CATALOG: &str = r#"[{"data":{"viewer":{"repositories":{"nodes":[{"name":"demo","isArchived":false,"isPrivate":false,"sshUrl":"git@github.com:org/demo.git","owner":{"login":"org"}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}]"#;
+
+#[cfg(unix)]
+#[test]
+fn inventory_r_shows_the_remote_lines_and_o_asks_which_remote_when_there_are_several() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\n\
+         remote_actions = [\"archive\", \"rename\", \"visibility\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n",
+    );
+    fs::write(fixture.state.join("catalog"), PUBLIC_DEMO_CATALOG).unwrap();
+    let checkout = fixture.checkout("demo");
+    run_git(
+        &checkout,
+        &[
+            "remote",
+            "add",
+            "mirror",
+            "https://bitbucket.org/org/demo.git",
+        ],
+    );
+    let opened = fixture.temp.path().join("opened");
+    desktop_stubs(
+        &fixture.bin,
+        &["open", "xdg-open"],
+        &format!(
+            "printf '%s\\n' \"$@\" > {tmp} && /bin/mv {tmp} {}",
+            shell_word(&opened),
+            tmp = shell_word(&opened.with_extension("tmp"))
+        ),
+    );
+    let mut command = fixture.command();
+    command.arg("--remote");
+    run_inventory_pty_actions_with_hook(
+        &mut command,
+        &[
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "github.com: ready",
+                    "absent: Scanning",
+                    "selected: demo",
+                ],
+                b"r".to_vec(),
+            ),
+            (
+                vec![
+                    "REMOTE · 1 row",
+                    "Remote · demo",
+                    "github.com",
+                    "pair: o Open",
+                    "pair: browser origin,",
+                    "pair: origin, mirror",
+                    "pair: Visibility public",
+                    "pair: a Archive",
+                    "pair: m Move:",
+                    "pair: name org",
+                    "pair: p Publish",
+                    "pair: GitHub already",
+                    "j/k select · Enter choose · Esc close",
+                ],
+                b"o".to_vec(),
+            ),
+            (
+                vec![
+                    "REMOTE",
+                    "pair: origin https://github.com/org/demo",
+                    "pair: mirror https://bitbucket.org/org/demo",
+                    "absent: Move:",
+                ],
+                b"j\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Opening https://bitbucket.org/org/demo in the browser",
+                    "absent: REMOTE",
+                ],
+                b"rp".to_vec(),
+            ),
+            (
+                vec!["Publish to GitHub unavailable: already on GitHub", "REMOTE"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: REMOTE"], vec![0x10]),
+            (vec!["PALETTE"], b"browse".to_vec()),
+            (
+                vec![
+                    "pair: browser r",
+                    "absent: Open origin in browser",
+                    "absent: No matching actions",
+                ],
+                b"\x7f\x7f\x7f\x7f\x7f\x7frenam".to_vec(),
+            ),
+            (vec!["PALETTE", "No matching actions"], b"\x1b".to_vec()),
+            (vec!["NORMAL", "absent: PALETTE"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 3 {
+                wait_for_file(&opened);
+                assert_eq!(
+                    fs::read_to_string(&opened).unwrap(),
+                    "https://bitbucket.org/org/demo\n"
+                );
+            }
+        },
+    );
+    assert!(
+        !fixture.calls().iter().any(|call| {
+            ["repo edit", "repo archive", "repo rename", "repo create"]
+                .iter()
+                .any(|verb| call.contains(verb))
+        }),
+        "{:?}",
+        fixture.calls()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_r_v_a_and_m_change_visibility_archive_and_rename_on_github() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\n\
+         remote_actions = [\"archive\", \"rename\", \"visibility\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n",
+    );
+    fs::write(fixture.state.join("catalog"), PUBLIC_DEMO_CATALOG).unwrap();
+    fs::write(fixture.state.join("visibility"), "PUBLIC").unwrap();
+    fs::write(fixture.state.join("free"), "org/demo-cli").unwrap();
+    let checkout = fixture.checkout("demo");
+    let mut command = fixture.command();
+    command.arg("--remote");
+    run_inventory_pty_actions(
+        &mut command,
+        &[
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "github.com: ready",
+                    "absent: Scanning",
+                    "selected: demo",
+                ],
+                b"rv".to_vec(),
+            ),
+            (
+                vec!["Make private / org/demo", "absent: REMOTE"],
+                b"j\r".to_vec(),
+            ),
+            (vec!["github.com/org/demo: made private"], b"r".to_vec()),
+            (vec!["REMOTE", "pair: Visibility private"], b"a".to_vec()),
+            (vec!["github.com/org/demo: archived"], b"r".to_vec()),
+            (vec!["REMOTE", "pair: a Unarchive"], b"m".to_vec()),
+            (
+                vec!["Rename on github.com", "absent: REMOTE"],
+                b"-cli".to_vec(),
+            ),
+            (vec!["org/demo → org/demo-cli"], b"\r".to_vec()),
+            (
+                vec![
+                    "renamed to org/demo-cli, moved, redeclared",
+                    "absent: Rename on",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        fixture
+            .actions()
+            .into_iter()
+            .filter(|call| call.contains(" repo "))
+            .collect::<Vec<_>>(),
+        [
+            "github.com repo edit org/demo --visibility private --accept-visibility-change-consequences",
+            "github.com repo archive org/demo --yes",
+            "github.com repo rename demo-cli --repo org/demo --yes",
+        ]
+    );
+    assert!(!checkout.exists());
+    assert!(fixture.home.join("repos/org/demo-cli/.git").is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_r_keeps_lines_the_provider_does_not_allow_visible_with_their_reason() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\n\n\
+         [providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n\n\
+         [[repositories]]\nurl = \"bitbucket.org/team/tool\"\n",
+    );
+    fixture.checkout("demo");
+    init_repo_without_origin(&fixture.home.join("repos/org/scratch"));
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (
+                vec!["NORMAL · 3 rows", "absent: Scanning"],
+                b"/demo\r".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "selected: demo"], b"r".to_vec()),
+            (
+                vec![
+                    "Remote · demo",
+                    "not in remote_actions (add \"visibility\")",
+                    "not in remote_actions (add \"archive\")",
+                    "not in remote_actions (add \"rename\")",
+                    "pair: GitHub already",
+                ],
+                b"a".to_vec(),
+            ),
+            (
+                vec![
+                    "Archive unavailable: not in remote_actions (add \"archive\")",
+                    "REMOTE",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: REMOTE"], b"\x7f/scratch\r".to_vec()),
+            (vec!["NORMAL · 1 row", "selected: scratch"], b"r".to_vec()),
+            (
+                vec![
+                    "Remote · scratch",
+                    "pair: Visibility no",
+                    "not in remote_actions (add \"create\")",
+                ],
+                b"p".to_vec(),
+            ),
+            (
+                vec![
+                    "Publish to GitHub unavailable: not in remote_actions (add \"create\")",
+                    "REMOTE",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: REMOTE"], b"\x7f/tool\r".to_vec()),
+            (vec!["NORMAL · 1 row", "selected: tool"], b"r".to_vec()),
+            (
+                vec![
+                    "Remote · tool",
+                    "bitbucket.org",
+                    "pair: Visibility no",
+                    "pair: GitHub already",
+                    "pair: on bitbucket.org",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: REMOTE"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(
+        fixture
+            .calls()
+            .iter()
+            .all(|call| call.contains(" repo view ")),
+        "{:?}",
+        fixture.calls()
+    );
+}
+
+/// A fixture allowing `create` whose pushes to `git@github.com:` land in bare repositories it
+/// holds, with the bare `org/demo` ready. Only pushes are rewritten, so the scan still reads the
+/// origin as GitHub.
+#[cfg(unix)]
+fn publish_fixture() -> (GhFixture, std::path::PathBuf) {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    let remotes = fixture.temp.path().join("remotes");
+    let remote = remotes.join("org/demo.git");
+    fs::create_dir_all(&remote).unwrap();
+    run_git(&remote, &["init", "--bare", "-q"]);
+    let gitconfig = fixture.temp.path().join("gitconfig");
+    fs::write(
+        &gitconfig,
+        format!(
+            "[url \"file://{}/\"]\n    pushInsteadOf = git@github.com:\n",
+            remotes.display()
+        ),
+    )
+    .unwrap();
+    (fixture, gitconfig)
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_r_p_publishes_a_local_repository_moves_it_to_its_path_and_registers_it() {
+    let (fixture, gitconfig) = publish_fixture();
+    let source = fixture.home.join("repos/org/nested/demo");
+    init_repo_without_origin(&source);
+    let canonical = fs::canonicalize(&source).unwrap();
+    let mut command = fixture.command();
+    command.env("GIT_CONFIG_GLOBAL", &gitconfig);
+    run_inventory_pty_actions(
+        &mut command,
+        &[
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "absent: Scanning",
+                    "selected: demo",
+                    "~/repos/org/nested/demo",
+                ],
+                b"r".to_vec(),
+            ),
+            (vec!["REMOTE", "pair: p Publish"], b"p".to_vec()),
+            (
+                vec![
+                    "Publish to GitHub",
+                    "github.com/org/demo",
+                    "[x] Private",
+                    "[x] Register",
+                    "~/repos/org/nested/demo → ~/repos/org/demo",
+                    "absent: REMOTE",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "github.com/org/demo: published",
+                    "absent: Publish to GitHub",
+                ],
+                Vec::new(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: nested", "explicit"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        fixture.actions(),
+        [
+            "github.com auth status --hostname github.com".to_owned(),
+            format!(
+                "github.com repo create org/demo --private --source {} --remote origin --push",
+                canonical.display()
+            ),
+        ]
+    );
+    assert!(!source.exists());
+    let checkout = fixture.home.join("repos/org/demo");
+    assert_eq!(
+        fs::read_to_string(checkout.join("README")).unwrap(),
+        "local\n"
+    );
+    let origin = std::process::Command::new("git")
+        .current_dir(&checkout)
+        .args(["config", "remote.origin.url"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&origin.stdout).trim(),
+        "git@github.com:org/demo.git"
+    );
+    let pushed = std::process::Command::new("git")
+        .current_dir(fixture.temp.path().join("remotes/org/demo.git"))
+        .arg("for-each-ref")
+        .output()
+        .unwrap();
+    assert!(!pushed.stdout.is_empty());
+    assert!(fixture.config_text().contains("github.com/org/demo"));
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_r_p_publishes_a_repository_at_its_path_in_place_without_registering() {
+    let (fixture, gitconfig) = publish_fixture();
+    let checkout = fixture.home.join("repos/org/demo");
+    init_repo_without_origin(&checkout);
+    let original = fixture.config_text();
+    let mut command = fixture.command();
+    command.env("GIT_CONFIG_GLOBAL", &gitconfig);
+    run_inventory_pty_actions(
+        &mut command,
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: demo"],
+                b"rp".to_vec(),
+            ),
+            (
+                vec![
+                    "Publish to GitHub",
+                    "github.com/org/demo",
+                    "stays at ~/repos/org/demo",
+                    "[x] Register",
+                ],
+                b"\t\t\t ".to_vec(),
+            ),
+            (vec!["[ ] Register"], b"\t\r".to_vec()),
+            (vec!["github.com/org/demo: published"], Vec::new()),
+            (vec!["NORMAL · 1 row", "unregistered"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(
+        fixture
+            .actions()
+            .iter()
+            .any(|call| call.starts_with("github.com repo create org/demo --private --source ")),
+        "{:?}",
+        fixture.calls()
+    );
+    assert_eq!(
+        fs::read_to_string(checkout.join("README")).unwrap(),
+        "local\n"
+    );
+    let origin = std::process::Command::new("git")
+        .current_dir(&checkout)
+        .args(["config", "remote.origin.url"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&origin.stdout).trim(),
+        "git@github.com:org/demo.git"
+    );
+    assert_eq!(fixture.config_text(), original);
 }
 
 #[cfg(unix)]

@@ -66,6 +66,7 @@ Provider entries live under `[providers."host"]`.
 | `password_env` | Basic only | None | Name of the environment variable containing the password. |
 | `ssh_user` | No | `git` | Non-empty SSH username without `@`, `/`, or `:`. It applies to the provider's catalog URLs and to typed IDs on the provider's host. |
 | `ssh_port` | No | `7999` for Data Center, otherwise none | Port from 1 through 65535. It applies to the provider's catalog URLs and to typed IDs on the provider's host. 7999 is the standard SSH port of Bitbucket Data Center ([Atlassian](https://support.atlassian.com/bitbucket-data-center/kb/which-ports-does-bitbucket-server-listen-on-and-what-are-they-used-for/)). |
+| `remote_actions` | No | `[]` | GitHub only. The changes lager may make to the provider's repositories, each at most once: `create`, `rename`, `archive`, `visibility` and `delete`. `create` covers `add --create`, including `--from`, New repository on GitHub… and Publish to GitHub in the inventory; `rename` covers `rename` and Move; `archive` covers `archive`, `--undo` included; `visibility` covers `visibility`; `delete` covers `remove --remote` and the GitHub line of the Delete popup. An action missing from the list is refused before `gh` is called, and the inventory shows its line dimmed with `not in remote_actions (add "ACTION")`. |
 
 Authentication modes are complete combinations: `anonymous` has no credential fields; `bearer` has only `token_env`; `basic` has `username_env` and `password_env`. Lager reads secrets from the environment and never writes them to TOML.
 
@@ -229,13 +230,13 @@ page_down = ["x", "PageDown"]
 ```
 
 Normal actions are `up`, `down`, `refresh` (default `Ctrl+r`), `search`, `clear` (default Esc), `clear_search`, `inspect` (default `i`),
-`menu`, `palette` (default `Ctrl+p`), `mark`, `add`, `delete` (default `d`), `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `toggle_registration` (default `R`), `copy` (default `y`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `delete` opens the Delete popup of the marks or the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `toggle_registration` unregisters the current row when it is registered and registers it otherwise; with marks, it toggles every marked row by its own registration in one batch. `copy` opens the Yank popup of the current row. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `register`, `unregister`,
-`clone`, `clone_register`, `remove`, `remove_unregister`, `open`, `remote`, `retry`
+`menu`, `palette` (default `Ctrl+p`), `mark`, `add`, `delete` (default `d`), `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `toggle_registration` (default `R`), `copy` (default `y`), `remote` (default `r`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `delete` opens the Delete popup of the marks or the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `toggle_registration` unregisters the current row when it is registered and registers it otherwise; with marks, it toggles every marked row by its own registration in one batch. `copy` opens the Yank popup of the current row. `remote` opens the Remote popup of the current row. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `register`, `unregister`,
+`clone`, `clone_register`, `remove`, `remove_unregister`, `open`, `retry`
 and `archives` have no default key. Bound to a key, each runs its menu entry on
 the marked rows or the current row, with the same previews, eligibility and
 outcomes; a disabled entry reports its reason instead. `remove` and
 `remove_unregister` open the Delete popup with Checkout, or Checkout and
-Registration, ticked. `remote` opens the Remote discovery menu; `retry` fetches the failed
+Registration, ticked. `open` runs `o` of the Remote popup; `retry` fetches the failed
 providers again and `archives` switches the archive preference. Menu uses navigation, paging, accept, cancel, help,
 quit, Search, Inspect, Refresh and Clear search. It inherits those last four
 normal shortcuts unless a menu override or a menu-local binding takes precedence.
@@ -258,6 +259,13 @@ Popup drives the Yank popup too: navigation selects a line, accept
 (Enter) copies it, cancel (Esc/q) closes the popup, and help and quit work as
 above. Its letters are fixed: `p` copies the path, `r` the first remote, `i` the
 identity and `b` the branch.
+
+Popup drives the Remote popup too: navigation selects a line, accept (Enter)
+runs it, cancel (Esc/q) closes the popup, and help and quit work as above. Its
+letters are fixed: `o` opens the repository in the browser, `v` changes its
+visibility, `a` archives or unarchives it, `m` moves it and `p` publishes a
+local repository to GitHub. When `o` or `v` asks which remote or which
+visibility, navigation and accept pick the answer.
 
 Popup drives the Delete popup as well: navigation moves between its lines,
 paging scrolls the losses, `toggle` ticks or clears the line under the cursor,

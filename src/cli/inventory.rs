@@ -1810,7 +1810,6 @@ impl TerminalSession {
                                 | Action::Clone
                                 | Action::CloneRegister
                                 | Action::Open
-                                | Action::Remote
                                 | Action::Retry
                                 | Action::Archives
                                 | Action::Rename
@@ -1978,6 +1977,22 @@ impl TerminalSession {
                                 {
                                     yank(session, &mut selection, &report.rows, Some(letter));
                                 }
+                            }
+                            Some(Action::Remote) if view == View::Normal => {
+                                let row = selection.selected_row(&visible_rows);
+                                github::open(session, &mut selection, row);
+                            }
+                            action @ (None
+                            | Some(
+                                Action::Cancel | Action::Up | Action::Down | Action::Accept,
+                            )) if view == View::Remote => {
+                                github::popup_key(
+                                    session,
+                                    &mut selection,
+                                    &report.rows,
+                                    action,
+                                    key,
+                                );
                             }
                             Some(Action::Cancel | Action::Accept) if view == View::Filter => {
                                 selection.filtering = false;
@@ -2856,6 +2871,21 @@ impl TerminalSession {
                             .join(" · "),
                         )
                     }
+                    View::Remote => {
+                        let open = shown.remote.as_ref().expect("the r popup is open");
+                        let row = report.rows.iter().find(|row| open.is(row));
+                        let name = row
+                            .map(|row| short_names(&report.rows)[&row.key].clone())
+                            .unwrap_or_default();
+                        github::draw_popup(
+                            frame,
+                            open,
+                            session,
+                            row,
+                            &name,
+                            above_status(frame.area(), below_help),
+                        );
+                    }
                     View::Filter => draw_popup_in(
                         frame,
                         above_status(frame.area(), below_help),
@@ -3178,6 +3208,7 @@ enum View {
     Palette,
     Toggle,
     Yank,
+    Remote,
     Filter,
     Problems,
     Preview,
@@ -3208,6 +3239,7 @@ impl View {
             Self::Palette => "PALETTE",
             Self::Toggle => "TOGGLE",
             Self::Yank => "YANK",
+            Self::Remote => "REMOTE",
             Self::Filter => "FILTER",
             Self::Problems => "PROBLEMS",
             Self::Preview
@@ -3230,7 +3262,7 @@ impl View {
             Self::Search => Mode::Search,
             Self::Menu => Mode::Menu,
             Self::Palette => Mode::Palette,
-            Self::Toggle | Self::Yank | Self::Delete => Mode::Popup,
+            Self::Toggle | Self::Yank | Self::Remote | Self::Delete => Mode::Popup,
             Self::Filter => Mode::Filter,
             Self::Inspect | Self::Problems | Self::Batch | Self::Help | Self::WorktreeBlocked => {
                 Mode::Inspection
@@ -4040,6 +4072,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 ),
                 entry(single(Delete), "delete …", &[Delete]),
                 entry(single(Copy), "yank …", &[Copy]),
+                entry(single(Remote), "remote …", &[Remote]),
                 entry(single(Worktrees), "worktrees …", &[Worktrees]),
                 entry(single(Lazygit), "lazygit", &[Lazygit]),
             ]);
@@ -4388,7 +4421,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
 const SESSION_TICK: &str = "plan: open the session after · removal: close it after";
 
 /// Normal-mode actions that run a menu entry; none has a default key.
-const DIRECT_ACTIONS: [Action; 15] = [
+const DIRECT_ACTIONS: [Action; 14] = [
     Action::Register,
     Action::Unregister,
     Action::Clone,
@@ -4396,7 +4429,6 @@ const DIRECT_ACTIONS: [Action; 15] = [
     Action::Remove,
     Action::RemoveUnregister,
     Action::Open,
-    Action::Remote,
     Action::Retry,
     Action::Archives,
     Action::Rename,
@@ -4415,7 +4447,6 @@ fn direct_label(action: Action) -> &'static str {
         Action::Remove => "Remove only",
         Action::RemoveUnregister => "Remove + unregister",
         Action::Open => "Open origin",
-        Action::Remote => "Remote",
         Action::Retry => "Retry remote",
         Action::Archives => "Remote archives",
         Action::Rename => "Rename on GitHub",
@@ -4900,6 +4931,8 @@ enum Entry {
     Github(github::Act),
     /// A normal-mode action no menu lists; the palette runs it as its key does.
     Key(Action),
+    /// A line of the Remote popup; the palette runs it as its letter there does.
+    Remote(github::Item),
 }
 
 /// One popup line: a group heading or spacer without an entry, or an entry with its hint.
@@ -4975,7 +5008,6 @@ fn entry_action(menu: Menu, entry: Entry) -> Option<Action> {
         Entry::OpenSession => Action::Session,
         Entry::Add => Action::Add,
         Entry::Filter => Action::Filter,
-        Entry::Open(Menu::Remote) => Action::Remote,
         Entry::Refresh => Action::Refresh,
         Entry::Problems => Action::Problems,
         Entry::Help => Action::Help,
@@ -5036,6 +5068,7 @@ fn palette_list(
             (Action::Clear, "Clear marks, then search"),
             (Action::ToggleRegistration, TOGGLE_LABEL),
             (Action::Delete, "Delete …"),
+            (Action::Remote, "Remote …"),
         ]
         .into_iter()
         .filter(|(action, _)| *action != Action::OpenSessions || session.session_layout.is_some())
@@ -5045,6 +5078,13 @@ fn palette_list(
                     registration_toggle(row, session).err().map(str::to_owned)
                 }
                 (Action::Delete, _) => delete::places(row, session).err(),
+                (Action::Remote, _) => match row {
+                    None => Some("no row".to_owned()),
+                    Some(row) if row.worktree_of().is_some() => {
+                        Some(model::WORKTREE_ROW.to_owned())
+                    }
+                    Some(_) => None,
+                },
                 (Action::OpenSessions, Some(Err(reason))) => Some(escape(reason)),
                 (Action::OpenSessions, None) => {
                     Some("the session list has not answered yet".to_owned())
@@ -5060,6 +5100,26 @@ fn palette_list(
                 reason,
             )
         }),
+    );
+    // Each Remote line once, as its key sequence in the r popup.
+    let remote = session.bindings.keys(Mode::Normal, Action::Remote);
+    list.extend(
+        row.into_iter()
+            .flat_map(|row| github::lines(session, row, None))
+            .map(|line| {
+                let mut available = Available::new(
+                    &session.bindings,
+                    Menu::Root,
+                    Entry::Remote(line.item),
+                    &line.label,
+                    None,
+                    line.reason,
+                );
+                available.key = remote
+                    .first()
+                    .map(|key| format!("{key} {}", line.item.letter()));
+                available
+            }),
     );
     list
 }
@@ -5692,15 +5752,10 @@ fn activate_menu_entry(
                 }
             ))
         }
-        (Entry::OpenOrigin, Some(row)) => Some(
-            match model::web_url(row, &session.config)
-                .map_err(str::to_owned)
-                .and_then(|url| NativeDesktop.open(&url).map(|()| url))
-            {
-                Ok(url) => format!("Opening {} in the browser", escape(url)),
-                Err(reason) => format!("Open origin unavailable: {}", escape(reason)),
-            },
-        ),
+        (Entry::OpenOrigin, row) => {
+            github::run(session, selection, row, github::Item::Open);
+            return None;
+        }
         (Entry::Copy(field), Some(row)) => Some(
             match model::copy_value(row, field)
                 .map_err(str::to_owned)
@@ -5952,12 +6007,21 @@ struct Palette {
     cursor: usize,
 }
 
-/// The palette's actions out of `list`, best match of `query` first. The Visibility submenu
-/// repeats the visibility line of the Repository group, so it stays out.
+/// The palette's actions out of `list`, best match of `query` first. The Remote lines stand for
+/// the menu's Open origin, its GitHub entries but delete, and the Visibility submenu, so those
+/// stay out.
 fn palette_entries<'a>(list: &'a [Available], query: &str) -> Vec<&'a Available> {
-    let entries = list
-        .iter()
-        .filter(|available| available.menu != Menu::Visibility);
+    let entries = list.iter().filter(|available| {
+        available.menu != Menu::Visibility
+            && !matches!(
+                available.entry,
+                Entry::OpenOrigin
+                    | Entry::Open(Menu::Visibility)
+                    | Entry::Github(
+                        github::Act::Rename | github::Act::Archive(_) | github::Act::Visibility(_)
+                    )
+            )
+    });
     if query.is_empty() {
         return entries.collect();
     }
@@ -5992,12 +6056,20 @@ fn run_palette(
         selection.palette = None;
     }
     if found.reason.is_none()
+        && let Entry::Remote(item) = found.entry
+    {
+        github::run(session, selection, row, item);
+        return None;
+    }
+    if found.reason.is_none()
         && let Entry::Key(action) = found.entry
     {
         if action == Action::ToggleRegistration {
             toggle_registration(session, selection, report, visible_rows, row);
         } else if action == Action::Delete {
             delete::open(session, selection, report, visible_rows, row, None);
+        } else if action == Action::Remote {
+            github::open(session, selection, row);
         } else {
             root_key(session, selection, action);
         }
@@ -6491,28 +6563,32 @@ struct Yank {
     remotes: Vec<(String, String)>,
 }
 
+/// The row's remotes as Git names them, with their URLs, origin first.
+fn row_remotes(row: &model::InventoryRow) -> Vec<(String, String)> {
+    model::working_tree(row)
+        .ok()
+        .and_then(|path| {
+            let mut names = NativeGit.remotes(path).ok()?;
+            names.sort_by_key(|name| name != "origin");
+            Some(
+                names
+                    .into_iter()
+                    .filter_map(|name| {
+                        let url = NativeGit.remote_url(path, &name).ok()?;
+                        Some((name, url))
+                    })
+                    .collect(),
+            )
+        })
+        .unwrap_or_default()
+}
+
 impl Yank {
     fn open(row: &model::InventoryRow) -> Self {
-        let remotes = model::working_tree(row)
-            .ok()
-            .and_then(|path| {
-                let mut names = NativeGit.remotes(path).ok()?;
-                names.sort_by_key(|name| name != "origin");
-                Some(
-                    names
-                        .into_iter()
-                        .filter_map(|name| {
-                            let url = NativeGit.remote_url(path, &name).ok()?;
-                            Some((name, url))
-                        })
-                        .collect(),
-                )
-            })
-            .unwrap_or_default();
         Self {
             key: row.key.clone(),
             cursor: 0,
-            remotes,
+            remotes: row_remotes(row),
         }
     }
 
@@ -7154,6 +7230,7 @@ struct Selection {
     /// The open Toggle display popup, with its selected line.
     toggle: Option<usize>,
     yank: Option<Yank>,
+    remote: Option<github::Popup>,
     /// The ticked filter values; they last for the run.
     filter: filter::Filter,
     /// The Filter popup is open; its cursor counts values, headings excluded.
@@ -7284,6 +7361,8 @@ impl Selection {
             View::Toggle
         } else if self.yank.is_some() {
             View::Yank
+        } else if self.remote.is_some() {
+            View::Remote
         } else if !self.menu.is_empty() {
             View::Menu
         } else if let Some(add) = &self.add {
@@ -8889,9 +8968,14 @@ mod tests {
             .filter(|available| available.menu == super::Menu::Visibility)
             .count();
         assert_eq!(hidden, 2);
+        let replaced = list
+            .iter()
+            .filter(|available| matches!(available.entry, super::Entry::OpenOrigin))
+            .count();
+        assert_eq!(replaced, 1);
 
         let all = super::palette_entries(&list, "");
-        assert_eq!(all.len(), list.len() - hidden);
+        assert_eq!(all.len(), list.len() - hidden - replaced);
         assert!(super::palette_entries(&list, "make pub").is_empty());
         assert_eq!(super::palette_entries(&list, "quit")[0].label, "Quit");
     }

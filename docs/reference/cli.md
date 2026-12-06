@@ -185,7 +185,7 @@ refresh; otherwise it returns `0`. Informational exclusions and deliberate
 cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
-mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems, `m` for the action menu,
+mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `r` for its remote actions, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems, `m` for the action menu,
 Ctrl+p for the palette, and `?` for effective bindings. Esc clears every mark; with
 no mark it clears the search, and with neither it does nothing. Search ranks the rows by repository name and owner, and
 worktree rows by worktree name and branch, best
@@ -221,12 +221,14 @@ Ctrl+p opens the palette, `Actions · <row>`: a text field over every action the
 menu offers for the selected row, each listed once, with Yank path, Yank remote,
 Yank identity and Yank branch, followed by Toggle display…,
 Only open sessions (with a `[session]` section), Only dirty rows, Clear marks,
-then search, and Register / unregister. The title counts the
+then search, Register / unregister, Delete …, Remote … and the five lines of the
+Remote popup, which stand for the menu's Open origin and its GitHub entries
+other than Delete everywhere…. The title counts the
 matching ones as `N of M`. Typing filters them with the fuzzy match of search,
 best match first. Up and Down, or Ctrl+p and Ctrl+n, select; Enter runs the
 selected action as its menu entry or its key does; Esc closes the palette. Each line shows
 the action's normal-mode key on the right, as the key map binds it, and nothing
-for an action without one; a yank shows its two keys, such as `y p`. A disabled action stays in the list, dimmed, with
+for an action without one; a yank or a Remote line shows its two keys, such as `y p` or `r o`. A disabled action stays in the list, dimmed, with
 its reason in place of the key; Enter on it reports the reason on the status
 line and the palette stays open.
 `f` or Filter… opens a popup that narrows the rows by property. Changes offers
@@ -272,11 +274,45 @@ Enter flips it; Esc or `q` closes the popup. While it is open the status line
 reads each line on or off, such as `Worktree rows on · Remotes off · Archived
 repositories off`. Without a configured provider, Remotes says `no providers
 configured`.
+`r` opens Remote, `Remote · <row>` with the row's host on the right: five lines,
+each with a fixed letter, its value on the right, or the reason it is refused,
+dimmed. `j`/`k` select a line, Enter runs it, and Esc or `q` closes the popup.
+A refused line stays in the popup; its letter answers `<Line> unavailable:
+REASON` on the status line and the popup stays open.
+
+- `o` Open in browser opens the repository's HTTPS address, derived from its
+  identity, never from the origin's own scheme. With several remotes the line
+  names them, such as `origin, mirror`, and `o` asks which: one line per remote
+  with the address it opens. Its status line reads `Opening URL in the browser`,
+  or `Open in browser unavailable: REASON`.
+- `v` Visibility shows `public`, `private` or `unknown`. Known, it opens the
+  confirmation to make the repository private or public; unknown, it asks
+  first, Make public… or Make private….
+- `a` Archive, or Unarchive for an archived repository, runs at once.
+- `m` Move: owner / name shows `owner / name` and opens the Rename form; the
+  owner stays fixed, and the checkout, its origin and its declaration follow
+  the new name.
+- `p` Publish to GitHub publishes a local repository without a remote. Its form
+  starts with `github.com/<owner>/<folder>` (the owner as the grid shows it),
+  Private and Register ticked, and the checkout line: `stays at PATH` when the
+  folder already sits at its checkout path, else `FROM → PATH`, where the folder
+  moves after the push. Publish creates the repository, pushes the folder with
+  origin set, moves it, and with Register ticked declares it; the status line
+  reads `<identity>: published`. A row with a remote reads `already on GitHub`
+  or `already on <host>`.
+
+`v`, `a` and `m` need one GitHub repository and the matching entry in the
+provider's `remote_actions`; `p` needs `create` there. A missing one reads
+`not in remote_actions (add "ACTION")`, a row without a GitHub repository `no
+GitHub repository`, and with marks `one row only · N marked`. On a worktree row
+`r` answers `Remote unavailable: a worktree belongs to the repository above`.
 On a row whose host has a `github` provider, Repository actions… adds an
 `On <host>` group with Rename…, Archive, Delete everywhere… and the visibility
-entries; Delete everywhere… opens the Delete popup with GitHub ticked. Their
-forms and confirmations, and the form of New repository on
-GitHub…, change nothing on GitHub until their choice is made; Esc closes them
+entries; Rename…, Archive and the visibility entries open the same forms as `m`,
+`a` and `v`, and Delete everywhere… opens the Delete popup with GitHub ticked.
+Open origin in the menu, and the `open` action, run `o`. Their
+forms and confirmations, and the forms of New repository on
+GitHub… and Publish to GitHub, change nothing on GitHub until their choice is made; Esc closes them
 with `<Action> cancelled · nothing changed`. After a rename, GitHub redirects
 the old URL to the new name.
 `w` or Worktrees… opens the worktrees of the current row's checkout; marks are
@@ -528,8 +564,8 @@ the popup; a value the row lacks stays listed, dimmed, with its reason, and
 choosing it reports the reason on the status line. Esc or `q` closes the popup.
 The clipboard is reached through `pbcopy`
 (macOS), `clip` (Windows) or `wl-copy`, `xclip` or `xsel`, trying the next one
-when a utility fails, and gives up after 2 seconds in total. Open origin hands an HTTPS address derived from the repository
-identity to `open` (macOS) or `xdg-open` without waiting for it, never the
+when a utility fails, and gives up after 2 seconds in total. Open in browser hands an HTTPS address derived from the repository
+identity, or from the identity of the chosen remote's URL, to `open` (macOS) or `xdg-open` without waiting for it, never the
 origin's own scheme; Windows has no opener. A missing or failing utility is
 explained in the status line and is not a failure.
 Add (`a`, or Add … in the menu and the palette) takes one concrete reference through
@@ -561,12 +597,12 @@ shows their count.
 Popup content scrolls independently of its title and effective action hints.
 A popup shows its hints inside its frame, and the hint bar at the bottom of the
 screen stays empty while it is open.
-In Menu, Inspect, Help, Toggle display, Yank, the batch preview, the removal confirmation and the Add preview, q or Esc closes
+In Menu, Inspect, Help, Toggle display, Yank, Remote, the batch preview, the removal confirmation and the Add preview, q or Esc closes
 the current popup (the Add preview returns to its reference);
 Ctrl-Q quits the app. Normal-mode q quits.
 Configure shortcuts through [inventory key maps](config.md#inventory-key-maps).
 Register, Unregister, Clone only, Clone + register, Remove + unregister,
-Open origin and the three remote actions have no default key; a configured key runs the same entry as the
+Open origin, Retry remote, Remote archives and the GitHub actions have no default key; a configured key runs the same entry as the
 menu. Hints and Help show the effective keys, and Help names the actions without
 one. A refresh with an invalid key map keeps the previous bindings and records a
 problem.

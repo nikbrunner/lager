@@ -329,7 +329,7 @@ impl Bindings {
                     (RemoveUnregister, vec![]),
                     (Copy, vec!["y"]),
                     (Open, vec![]),
-                    (Remote, vec![]),
+                    (Remote, vec!["r"]),
                     (Retry, vec![]),
                     (Archives, vec![]),
                     (Worktrees, vec!["w"]),

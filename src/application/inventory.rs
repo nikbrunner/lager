@@ -1256,6 +1256,17 @@ pub fn web_url(row: &InventoryRow, config: &Config) -> Result<String, &'static s
         RowKey::Path(_) | RowKey::Pattern(_) => return Err("no supported origin"),
         RowKey::Worktree { .. } => return Err(WORKTREE_ROW),
     };
+    identity_web_url(identity, config)
+}
+
+/// The web address of one remote's URL, built from its normalized identity as `web_url` builds
+/// a row's.
+pub fn remote_web_url(url: &str, config: &Config) -> Result<String, &'static str> {
+    let identity = normalize_remote(url).map_err(|_| "no supported origin")?;
+    identity_web_url(&identity, config)
+}
+
+fn identity_web_url(identity: &str, config: &Config) -> Result<String, &'static str> {
     let unsupported = "no supported origin";
     if identity.starts_with("file://") {
         return Err(unsupported);

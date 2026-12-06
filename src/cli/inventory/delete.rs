@@ -210,16 +210,7 @@ pub(super) fn places(
     if let Some(reference) = github::target(row, &session.config).filter(|reference| {
         remote::allowed(&session.config, reference, RemoteAction::Delete).is_ok()
     }) {
-        let visibility = match github::visibility_of(session, &reference) {
-            Some(Visibility::Public) => Some("public"),
-            Some(Visibility::Private) => Some("private"),
-            Some(Visibility::Internal) => Some("internal"),
-            None => match row.remote_status {
-                Some(model::RemoteStatus::Public) => Some("public"),
-                Some(model::RemoteStatus::Private) => Some("private"),
-                _ => None,
-            },
-        };
+        let visibility = github::shown_visibility(session, row, &reference).map(Visibility::as_str);
         let mut line = tick(
             Place::Github,
             "GitHub",
