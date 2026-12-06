@@ -20,6 +20,7 @@
 | **Worktree** | An additional working directory that native Git manages for a repository. | branch folder |
 | **Inventory entry** | A declaration, a discovered primary or standalone checkout, or a remote candidate, shown as one row. | item |
 | **Remote candidate** | A repository a provider lists that has no declaration and no checkout. | remote repo |
+| **Remote** | A Git remote of a checkout, such as `origin`. In **Remote candidate** and the remotes toggle (`t r`), it means a provider listing. | upstream (for a remote) |
 
 ## Sessions
 
@@ -54,3 +55,4 @@
 
 - `docs/reference/cli.md` calls a repository identity a "canonical ID" ("Repository arguments accept canonical IDs"). Use **Repository identity** there too.
 - The provider's own grouping (a GitHub organization, a Bitbucket project such as `cp` or `websdk`) is not the **Owner**. The owner column, its filter and its sort use the local folder.
+- **Declaration** is a configuration term. The interface never shows it: it says **Registration** with its kind, such as "Registration · explicit", and the kinds are explicit, wildcard, excluded and unregistered.

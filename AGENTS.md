@@ -25,7 +25,7 @@ Use the five canonical triage labels. Before triaging, read `docs/agents/triage-
 
 ### Domain docs
 
-Use a single-context layout. Before exploring the codebase, read `docs/agents/domain.md`.
+Use a single-context layout. Before exploring the codebase, read `docs/agents/domain.md`. A decision that settles a design question gets an ADR in `docs/adr/`.
 
 ### Design canvas
 
