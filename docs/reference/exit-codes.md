@@ -8,14 +8,13 @@
   status `130`.
 
 For `tui`, normal-mode `q` or popup Ctrl-Q perform a normal
-quit: `1` if discovery, observation or another operational failure occurred in
+quit, except while a batch runs, when they do nothing: `1` if discovery, observation or another operational failure occurred in
 the run, including
 failures followed by successful refresh; otherwise `0`. Informational exclusions,
 deliberate background-work cancellation and a configuration changed on disk that
 fails to load automatically do not count as failures. A
-cancelled confirmation and a cancelled batch do not count either, including
-cancelling from the quit prompt of a running batch; blocked and failed batch
-targets do. A session that fails to open on a running Rex counts, as do a list of
+cancelled confirmation and a cancelled batch do not count either; blocked and
+failed batch targets do. A session that fails to open on a running Rex counts, as do a list of
 sessions that fails on a running Rex, a session that fails to close on a running
 Rex after its worktree was removed, and a session record file that cannot be
 read or written; a missing or stopped Rex does not. When `s` has opened a session, the inventory closes with

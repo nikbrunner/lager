@@ -216,7 +216,7 @@ Ctrl+p opens the palette, `Actions · <row>`: a text field over every action of
 the selected row and the inventory, each listed once. It lists Inspect
 repository, Yank …, Worktrees…, Open lazygit, Open session (with a `[session]`
 section), Add …, Filter…, New repository on GitHub…, Refresh all, Problems…,
-Cancel active batch, Help / keybindings, Quit, Clone only, Clone + register,
+Help / keybindings, Quit, Clone only, Clone + register,
 Remove only, Remove + unregister, Delete everywhere…, Yank path, Yank remote,
 Yank identity, Yank branch, Retry failed providers, Include archived, Mark this
 row, Toggle display…, Only open sessions (with a `[session]` section), Only
@@ -387,7 +387,9 @@ the action starts, and a refresh never changes them. They run one after another,
 each with its own configuration write; targets of one identity share one change
 and one reported failure. The batch popup lists every target with its outcome
 (succeeded, no-op, failed, blocked, cancelled or unattempted) and separate disk
-and config cells, empty when unchanged. Path-identified rows (no origin, an
+and registration cells, empty when unchanged. When the batch ends, the status
+line reads `Batch done ·` and the count of each outcome that occurred, such as
+`Batch done · 2 succeeded · 1 failed`. Path-identified rows (no origin, an
 unsupported origin, or an origin that is pending, stale or failed) and wildcard
 patterns are blocked; `R` and the palette say why. Immediately before its
 write, each target is checked again. A target found as a checkout must still be
@@ -407,7 +409,7 @@ or Unregister on that row as above; a row without a registration to change, such
 as a path-identified row, reports `Register / unregister unavailable: …`. With
 marks, `R` toggles every marked row by its own registration in one batch titled
 Toggle registration: the preview names each target's change (`registers` or
-`unregisters`), and the config cell of each outcome reads `registered` or
+`unregisters`), and the registration cell of each outcome reads `registered` or
 `unregistered`.
 Clone only and Clone + register in the palette run through the same
 service as `add`, with the same targets, preview and outcomes as above. A clone
@@ -418,7 +420,7 @@ path clones at the configured destination and leaves the found checkout alone;
 the palette line, Inspect and the preview name both paths, and such a row is
 previewed even when nothing is marked. Clone only never writes configuration.
 Clone + register registers after a successful or no-op clone; a failed
-configuration write reports `write failed` in the config cell and keeps the
+configuration write reports `write failed` in the registration cell and keeps the
 checkout. A post-clone hook declared for the identity runs after a fresh clone
 and before the registration write; when it fails the target fails, the checkout
 stays and Clone + register does not register it. A checkout found at the
@@ -518,25 +520,23 @@ destination is still the configured one and still absent when the target runs
 (`stale: destination is no longer missing` otherwise); Remove only blocks it.
 Originless rows, patterns, and conflicting, unreadable or unobserved
 destinations have no place to delete. A deletion whose configuration write then fails reports
-`removed` in the disk cell and `write failed` in the config cell; the checkout
+`removed` in the disk cell and `write failed` in the registration cell; the checkout
 is not restored.
-While a batch runs, the status line shows `Batch: n / m processed`, and
-browsing, search and the palette stay available between two targets. A target is
-never interrupted midway: keys typed while it runs are kept and handled in
-order once it has finished, before the next target starts. Esc followed by a
-character, Enter, Tab or Backspace while a target runs arrives from the
-terminal as one Alt+key; for keys typed during a target the inventory reads it
-as Esc and then that key, so Alt+b, Alt+f and Alt+Backspace typed into a text
-field during a target act as Esc and the key. Two Esc in a row arrive as one. At
-any other time an Alt+key matches no binding and does nothing outside a text
-field, where it edits as described above.
-Cancel active batch in the palette, or Cancel remaining work in the batch popup,
-stops the batch before its next target: completed targets keep their outcomes,
-the rest stay `UNATTEMPTED`, the inventory refreshes, and the cancellation is
-not a problem. Quitting while a batch runs, with `q` in the batch popup
-or a normal-mode quit key, pauses it and asks: Return
-to inventory, the default, resumes it; Cancel remaining work and quit cancels
-as above and exits with the run's status. Ctrl-C exits `130` at once.
+While a batch runs, its progress popup takes every key: the header reads
+`BATCH`, the status line `Batch running`, the popup's title counts the targets
+done as `n / m`, and the targets not yet attempted are dimmed. A target is never
+interrupted midway: keys typed while it runs are read once it has finished,
+before the next target starts. Esc stops the batch before its next target:
+completed targets keep their outcomes, the rest stay `UNATTEMPTED`, the
+inventory refreshes, and the cancellation is not a problem. Esc and the key
+typed after it while a target runs arrive from the terminal as one Alt+key; the
+inventory reads that as Esc and then the key. The keys that quit the table (`q`
+by default) and Ctrl-Q do nothing while the batch runs; Ctrl-C exits `130` at
+once and prints `lager: batch interrupted; completed changes remain` once the
+terminal is restored. When the batch ends, the popup shows the outcome until Enter or Esc closes
+it; keys typed before the outcome is on screen are discarded. Outside a running
+batch an Alt+key matches no binding and does nothing outside a text field, where
+it edits as described above.
 While Git or a hook runs, the inventory leaves the alternate screen, restores
 cooked mode and the cursor, and reads no input: Git and the hook keep the
 terminal's streams for output, prompts and authentication, without a timeout.

@@ -133,6 +133,9 @@ pub fn run(config_path: &Path, args: InventoryArgs, interrupted: impl Fn() -> Op
     let code = terminal.run(&mut session, &interrupted);
     // The terminal is restored before the session waits for background work to end.
     drop(terminal);
+    if session.running() || session.batch_cancelled() {
+        eprintln!("\nlager: batch interrupted; completed changes remain");
+    }
     session.stop_background();
     session.finish_open();
     if let Some(farewell) = &session.farewell {
@@ -1109,7 +1112,7 @@ impl InventorySession {
                 .filter(|(_, result)| action.removes() && result.outcome == Outcome::Succeeded)
                 .filter_map(|(target, _)| target.path.clone())
                 .collect::<Vec<_>>();
-            self.message = Some(format!("{}: {}", action.label(), counts.join(", ")));
+            self.message = Some(format!("Batch done · {}", counts.join(" · ")));
             self.removed.extend(removed);
             refresh(self);
             self.save_cache();
@@ -1524,10 +1527,8 @@ impl TerminalSession {
             }
             github::poll(session, &mut selection);
             worktrees::poll(session, &mut selection);
-            session.reload_changed_config(selection.view() == View::Normal && !selection.quit);
-            // The batch waits while the user decides whether to cancel it.
-            let deciding = selection.quit;
-            if !deciding && session.batch_needs_terminal() {
+            session.reload_changed_config(selection.view() == View::Normal);
+            if session.batch_needs_terminal() {
                 self.suspend();
                 let first = session.batch.as_ref().map_or(0, Batch::processed);
                 let mut ran = false;
@@ -1536,7 +1537,6 @@ impl TerminalSession {
                     // The terminal stays with the shell: a cancelled child ends the session.
                     if session.batch_cancelled() || interrupted().is_some() {
                         session.worker.cancel();
-                        eprintln!("\nlager: batch interrupted; completed changes remain");
                         return interrupted().unwrap_or(130);
                     }
                 }
@@ -1559,7 +1559,7 @@ impl TerminalSession {
                     );
                     return 1;
                 }
-            } else if !deciding && !typed {
+            } else if !typed {
                 let processed = session.batch.as_ref().map_or(0, Batch::processed);
                 session.step_batch();
                 queued |= session.batch.as_ref().map_or(0, Batch::processed) != processed;
@@ -1609,6 +1609,14 @@ impl TerminalSession {
                 discard_input();
                 held = None;
             }
+            // A batch's outcome closes only on a key typed once it is on screen.
+            if selection.view() == View::Batch
+                && !session.running()
+                && std::mem::take(&mut selection.batch_fresh)
+            {
+                discard_input();
+                held = None;
+            }
             if let Err(error) = self.draw_report(&report, &visible_rows, session, &mut selection) {
                 eprintln!("lager: terminal render failed: {}", escape(error));
                 // A closed terminal fails the draw around the moment its SIGHUP lands.
@@ -1618,7 +1626,7 @@ impl TerminalSession {
             let ready = if held.is_some() {
                 Ok(true)
             } else {
-                event::poll(Duration::from_millis(if session.running() && !deciding {
+                event::poll(Duration::from_millis(if session.running() {
                     1
                 } else {
                     50
@@ -1665,26 +1673,36 @@ impl TerminalSession {
                             key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
                         }
                         match session.bindings.action(mode, key) {
-                            Some(Action::Quit) if view == View::QuitBatch => {}
-                            Some(Action::Quit) if session.running() => {
-                                selection.ask_quit();
-                            }
-                            Some(Action::Quit) => return quit(session),
-                            Some(action @ (Action::Up | Action::Down))
-                                if view == View::QuitBatch =>
+                            // A running batch's popup takes every key: a key that quits the
+                            // table never cancels it.
+                            Some(Action::Cancel)
+                                if view == View::Batch
+                                    && session.running()
+                                    && session.bindings.action(Mode::Normal, key)
+                                        != Some(Action::Quit) =>
                             {
-                                selection.quit_cancel = action == Action::Down;
+                                session.cancel_batch();
                             }
-                            Some(Action::Accept) if view == View::QuitBatch => {
-                                if selection.quit_cancel {
-                                    session.cancel_batch();
-                                    return quit(session);
-                                }
-                                selection.quit = false;
+                            Some(
+                                action @ (Action::Up
+                                | Action::Down
+                                | Action::PageUp
+                                | Action::PageDown),
+                            ) if view == View::Batch => {
+                                let limit = self.batch_scroll_limit(session);
+                                let scroll = selection.batch_scroll;
+                                selection.batch_scroll = match action {
+                                    Action::Up => scroll.saturating_sub(1),
+                                    Action::Down => scroll.saturating_add(1).min(limit),
+                                    Action::PageUp => scroll.saturating_sub(10),
+                                    _ => scroll.saturating_add(10).min(limit),
+                                };
                             }
-                            Some(Action::Cancel) if view == View::QuitBatch => {
-                                selection.quit = false;
-                            }
+                            _ if view == View::Batch && session.running() => {}
+                            // Quitting waits for a running batch, even one started under another
+                            // popup.
+                            Some(Action::Quit) if session.running() => {}
+                            Some(Action::Quit) => return quit(session),
                             action
                                 if selection.worktrees.is_some()
                                     && view != View::Help
@@ -2088,44 +2106,8 @@ impl TerminalSession {
                                     .saturating_add(page)
                                     .min(self.preview_scroll_limit(&selection, session));
                             }
-                            Some(Action::Accept)
-                                if view == View::Batch
-                                    && selection.batch_cancel
-                                    && session.running() =>
-                            {
-                                session.cancel_batch();
-                            }
-                            // In the popup of a running batch the normal quit key asks.
-                            Some(Action::Cancel)
-                                if view == View::Batch
-                                    && session.running()
-                                    && session.bindings.action(Mode::Normal, key)
-                                        == Some(Action::Quit) =>
-                            {
-                                selection.ask_quit();
-                            }
                             Some(Action::Cancel | Action::Accept) if view == View::Batch => {
                                 selection.batch = false;
-                            }
-                            Some(action @ (Action::Up | Action::Down))
-                                if view == View::Batch && session.running() =>
-                            {
-                                selection.batch_cancel = action == Action::Down;
-                            }
-                            Some(
-                                action @ (Action::Up
-                                | Action::Down
-                                | Action::PageUp
-                                | Action::PageDown),
-                            ) if view == View::Batch => {
-                                let limit = self.batch_scroll_limit(session);
-                                let scroll = selection.batch_scroll;
-                                selection.batch_scroll = match action {
-                                    Action::Up => scroll.saturating_sub(1),
-                                    Action::Down => scroll.saturating_add(1).min(limit),
-                                    Action::PageUp => scroll.saturating_sub(10),
-                                    _ => scroll.saturating_add(10).min(limit),
-                                };
                             }
                             Some(Action::Cancel | Action::Accept) if view == View::Inspect => {
                                 selection.close_inspection();
@@ -2328,7 +2310,7 @@ impl TerminalSession {
             popup_scroll_limit(
                 area,
                 WIDE_POPUP,
-                &batch_widget(batch, popup_body_width(area, WIDE_POPUP), false),
+                &batch_widget(batch, popup_body_width(area, WIDE_POPUP)),
             )
         })
     }
@@ -2411,13 +2393,7 @@ impl TerminalSession {
             .batch
             .as_ref()
             .filter(|batch| !batch.finished() && view != View::Preview)
-            .map(|batch| {
-                format!(
-                    "Batch: {} / {} processed",
-                    batch.processed(),
-                    batch.targets.len()
-                )
-            })
+            .map(|_| "Batch running".to_owned())
             .or_else(|| github::status(session))
             .or_else(|| worktrees::status(selection))
             .or_else(|| {
@@ -2498,7 +2474,11 @@ impl TerminalSession {
                         "LAGER / inventory",
                         &format!(
                             "{} · {} {}{}{problems}",
-                            view.label(),
+                            if view == View::Batch && session.running() {
+                                "BATCH"
+                            } else {
+                                view.label()
+                            },
                             if shown.filter.is_active() {
                                 format!("{repositories} of {}", count_repositories(&report.rows))
                             } else {
@@ -2899,86 +2879,36 @@ impl TerminalSession {
                     }
                     View::Batch => {
                         if let Some(batch) = &session.batch {
-                            draw_popup(
+                            draw_titled_popup(
                                 frame,
+                                frame.area(),
                                 WIDE_POPUP,
-                                &format!("Batch / {}", batch.action.label()),
-                                batch_widget(
-                                    batch,
-                                    popup_body_width(area, WIDE_POPUP),
-                                    shown.batch_cancel,
-                                )
-                                .scroll((shown.batch_scroll, 0)),
+                                [
+                                    &format!("Batch / {}", batch.action.label()),
+                                    &format!("{} / {}", batch.processed(), batch.targets.len()),
+                                ],
+                                batch_widget(batch, popup_body_width(area, WIDE_POPUP))
+                                    .scroll((shown.batch_scroll, 0)),
                                 if batch.finished() {
-                                    format!(
-                                        "{} scroll · {}",
-                                        rows_hint(bindings, Mode::Inspection),
-                                        first_key_hint(
-                                            bindings,
-                                            Mode::Inspection,
-                                            Action::Cancel,
-                                            "return"
-                                        )
-                                    )
-                                } else {
-                                    let back = bindings.keys(Mode::Inspection, Action::Cancel);
-                                    let quit = bindings
-                                        .keys(Mode::Normal, Action::Quit)
+                                    [Action::Accept, Action::Cancel]
+                                        .map(|action| {
+                                            first_key_hint(
+                                                bindings,
+                                                Mode::Inspection,
+                                                action,
+                                                "close",
+                                            )
+                                        })
                                         .into_iter()
-                                        .find(|key| back.contains(key))
-                                        .map(|key| format!(" · {key} quit"))
-                                        .unwrap_or_default();
-                                    format!(
-                                        "{} focus · {} scroll · {} · {}{quit}",
-                                        rows_hint(bindings, Mode::Inspection),
-                                        paired_keys(
-                                            &bindings.keys(Mode::Inspection, Action::PageUp),
-                                            &bindings.keys(Mode::Inspection, Action::PageDown),
-                                        ),
-                                        first_key_hint(
-                                            bindings,
-                                            Mode::Inspection,
-                                            Action::Accept,
-                                            "choose"
-                                        ),
-                                        first_key_hint(
-                                            bindings,
-                                            Mode::Inspection,
-                                            Action::Cancel,
-                                            "return"
-                                        )
-                                    )
+                                        .filter(|hint| !hint.is_empty())
+                                        .collect::<Vec<_>>()
+                                        .join(" · ")
+                                } else {
+                                    batch_cancel_keys(bindings)
+                                        .first()
+                                        .map(|key| format!("{key} cancel before the next row"))
+                                        .unwrap_or_default()
                                 },
-                            )
-                        }
-                    }
-                    View::QuitBatch => {
-                        if let Some(batch) = &session.batch {
-                            draw_popup(
-                                frame,
-                                POPUP,
-                                "A batch is running",
-                                quit_widget(
-                                    batch,
-                                    shown.quit_cancel,
-                                    popup_body_width(area, POPUP),
-                                ),
-                                format!(
-                                    "{} focus · {} · {}",
-                                    rows_hint(bindings, Mode::Confirmation),
-                                    first_key_hint(
-                                        bindings,
-                                        Mode::Confirmation,
-                                        Action::Accept,
-                                        "choose"
-                                    ),
-                                    first_key_hint(
-                                        bindings,
-                                        Mode::Confirmation,
-                                        Action::Cancel,
-                                        "return"
-                                    )
-                                ),
                             )
                         }
                     }
@@ -3137,7 +3067,6 @@ enum View {
     Problems,
     Preview,
     Batch,
-    QuitBatch,
     Help,
     AddInput,
     AddPreview,
@@ -3166,7 +3095,6 @@ impl View {
             Self::Filter => "FILTER",
             Self::Problems => "PROBLEMS",
             Self::Preview
-            | Self::QuitBatch
             | Self::WorktreePlan
             | Self::WorktreeConfirm
             | Self::RemoteVisibilityConfirm => "CONFIRM",
@@ -3191,7 +3119,6 @@ impl View {
             }
             Self::Preview
             | Self::AddPreview
-            | Self::QuitBatch
             | Self::WorktreePlan
             | Self::WorktreeConfirm
             | Self::RemoteVisibilityConfirm => Mode::Confirmation,
@@ -3989,22 +3916,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 entry_in(Mode::Inspection, keys, description, actions)
             };
             batch_entries.extend([
-                batch(
-                    pair_in(Mode::Inspection, Down, Up),
-                    "focus return or cancel",
-                    &[Down, Up],
-                ),
-                batch(
-                    pair_in(Mode::Inspection, PageUp, PageDown),
-                    "scroll",
-                    &[PageUp, PageDown],
-                ),
-                batch(single_in(Mode::Inspection, Accept), "choose", &[Accept]),
-                batch(
-                    single_in(Mode::Inspection, Cancel),
-                    "return to browsing",
-                    &[Cancel],
-                ),
+                batch(batch_cancel_keys(bindings).join("/"), "cancel", &[Cancel]),
                 batch(
                     [Accept, Cancel]
                         .map(|action| single_in(Mode::Inspection, action))
@@ -4769,7 +4681,6 @@ enum Entry {
     Copy(CopyField),
     ToggleMark,
     Run(BatchAction),
-    CancelBatch,
     RemoteRetry,
     RemoteArchives,
     Github(github::Act),
@@ -4899,15 +4810,6 @@ fn available(
                 .entries()
                 .is_empty()
                 .then(|| "none".to_owned()),
-        ),
-        item(
-            Entry::CancelBatch,
-            "Cancel active batch",
-            session
-                .batch
-                .as_ref()
-                .is_none_or(|batch| batch.finished())
-                .then(|| "no batch".to_owned()),
         ),
         item(Entry::Help, "Help / keybindings", None),
         item(Entry::Quit, "Quit", None),
@@ -5139,10 +5041,7 @@ fn run_entry(
             selection.help_scroll = 0;
             None
         }
-        (Entry::Quit, _) if session.running() => {
-            selection.ask_quit();
-            None
-        }
+        (Entry::Quit, _) if session.running() => session.batch_blocked().map(str::to_owned),
         (Entry::Quit, _) => return Some(quit(session)),
         (Entry::Inspect, _) => {
             selection.open_inspection(visible_rows);
@@ -5231,13 +5130,6 @@ fn run_entry(
         } else {
             format!("Unmarked {name}")
         }),
-        (Entry::CancelBatch, _) => {
-            session.cancel_batch();
-            // The outcomes show what was completed and what was left.
-            selection.batch = true;
-            selection.batch_cancel = false;
-            return None;
-        }
         (Entry::Run(_), _) if session.batch_blocked().is_some() => {
             session.batch_blocked().map(str::to_owned)
         }
@@ -5843,7 +5735,7 @@ fn choose_add(session: &mut InventorySession, selection: &mut Selection) {
 fn start_batch(session: &mut InventorySession, selection: &mut Selection, batch: Batch) {
     session.batch = Some(batch);
     selection.batch = true;
-    selection.batch_cancel = false;
+    selection.batch_fresh = true;
     selection.batch_scroll = 0;
 }
 
@@ -6174,9 +6066,8 @@ fn outcome_label(outcome: Outcome) -> &'static str {
     }
 }
 
-/// The outcomes of a batch. While it runs, two choices follow them: return to browsing, the
-/// default, and `cancel` focuses cancelling the remaining work.
-fn batch_widget(batch: &Batch, width: u16, cancel: bool) -> Paragraph<'static> {
+/// Every target of a batch with its outcome; the targets not yet attempted are dimmed.
+fn batch_widget(batch: &Batch, width: u16) -> Paragraph<'static> {
     let active = batch.active();
     let names = batch
         .targets
@@ -6203,7 +6094,7 @@ fn batch_widget(batch: &Batch, width: u16, cancel: bool) -> Paragraph<'static> {
         format!(
             "{:<12} {}reason",
             "outcome",
-            cells("repository", "disk", "config")
+            cells("repository", "disk", "registration")
         ),
         dim(),
     )];
@@ -6235,9 +6126,13 @@ fn batch_widget(batch: &Batch, width: u16, cancel: bool) -> Paragraph<'static> {
         } else {
             chunks.remove(0)
         };
+        let unattempted = result.outcome == Outcome::Unattempted && Some(index) != active;
         lines.push(Line::from(vec![
             Span::styled(format!("{label:<12} "), style),
-            Span::raw(cells(&names[index], &result.disk, &result.config)),
+            Span::styled(
+                cells(&names[index], &result.disk, &result.config),
+                if unattempted { dim() } else { Style::default() },
+            ),
             Span::styled(first, dim()),
         ]));
         lines.extend(
@@ -6252,59 +6147,18 @@ fn batch_widget(batch: &Batch, width: u16, cancel: bool) -> Paragraph<'static> {
                 }),
         );
     }
-    if !batch.finished() {
-        let width = usize::from(width);
-        lines.extend([
-            Line::default(),
-            choice_line("Return to browsing", "", true, !cancel, width),
-            choice_line(
-                "Cancel remaining work",
-                "completed changes remain",
-                true,
-                cancel,
-                width,
-            ),
-        ]);
-    }
     Paragraph::new(lines).wrap(Wrap { trim: false })
 }
 
-/// The prompt shown when quitting while a batch runs. Returning is the default.
-fn quit_widget(batch: &Batch, cancel: bool, width: u16) -> Paragraph<'static> {
-    let left = batch
-        .targets
-        .iter()
-        .zip(&batch.results)
-        .filter(|(_, result)| result.outcome == Outcome::Unattempted)
-        .map(|(target, _)| target.name.as_str())
-        .collect::<Vec<_>>();
-    let mut lines = field_lines(
-        "processed",
-        &format!("{} of {}", batch.processed(), batch.targets.len()),
-        Style::default(),
-        width,
-    );
-    if !left.is_empty() {
-        lines.extend(field_lines(
-            "unattempted",
-            &left.join(", "),
-            Style::default(),
-            width,
-        ));
-    }
-    let width = usize::from(width);
-    lines.extend([
-        Line::default(),
-        choice_line("Return to inventory", "", true, !cancel, width),
-        choice_line(
-            "Cancel remaining work and quit",
-            "completed changes remain",
-            true,
-            cancel,
-            width,
-        ),
-    ]);
-    Paragraph::new(lines).wrap(Wrap { trim: false })
+/// The keys that cancel a running batch: its popup's cancel keys, except a key that quits the
+/// table.
+fn batch_cancel_keys(bindings: &Bindings) -> Vec<&str> {
+    let quit = bindings.keys(Mode::Normal, Action::Quit);
+    bindings
+        .keys(Mode::Inspection, Action::Cancel)
+        .into_iter()
+        .filter(|key| !quit.contains(key))
+        .collect()
 }
 
 /// Joins `detail` with ` · `. The path in front wraps by cell, so the paragraph's word wrap only
@@ -6618,13 +6472,9 @@ struct Selection {
     problems: bool,
     problems_scroll: u16,
     batch: bool,
-    /// The outcomes popup of a running batch focuses "Cancel remaining work".
-    batch_cancel: bool,
+    /// The batch's outcome has not been drawn yet; input typed before it is discarded.
+    batch_fresh: bool,
     batch_scroll: u16,
-    /// Quitting was asked for while a batch runs; the prompt is open.
-    quit: bool,
-    /// The quit prompt focuses "Cancel remaining work and quit" instead of returning.
-    quit_cancel: bool,
     /// Targets frozen for a batch that has not started; refreshes never change them.
     preview: Option<Batch>,
     /// The preview has not been drawn yet; input typed before it is discarded.
@@ -6753,17 +6603,9 @@ impl Selection {
         self.inspection_scroll = 0;
     }
 
-    /// Opens the quit prompt with returning to the inventory focused.
-    fn ask_quit(&mut self) {
-        self.quit = true;
-        self.quit_cancel = false;
-    }
-
     fn view(&self) -> View {
         if self.help {
             View::Help
-        } else if self.quit {
-            View::QuitBatch
         } else if let Some(popup) = &self.worktrees {
             popup.view()
         } else if let Some(dialog) = &self.github {

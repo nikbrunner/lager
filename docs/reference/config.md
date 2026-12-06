@@ -300,7 +300,7 @@ Search uses accept, cancel, help and quit, with Enter, Esc, F1 and Ctrl-Q as
 defaults. Its letters remain text. Confirmation settings drive the batch preview:
 up and down move the cursor between Cancel and the action, page up and down
 scroll the target list, accept chooses, cancel closes it, plus help and quit.
-The quit prompt of a running batch uses up, down, accept and cancel. With a `[session]` section, `session` (default `s`) ticks or
+With a `[session]` section, `session` (default `s`) ticks or
 clears the session line of a worktree's plan or removal summary.
 Input settings drive the Add reference form: accept previews the reference,
 cancel closes the form, plus help and quit, with Enter, Esc, F1 and Ctrl-Q as

@@ -845,7 +845,7 @@ fn inventory_palette_lists_the_row_actions_with_their_keys_and_runs_the_chosen_o
                     "> █",
                     "pair: lazygit g",
                     "pair: Worktrees… w",
-                    "Cancel active batch",
+                    "absent: Cancel active batch",
                     "↑/↓ select · Enter run · Esc close",
                 ],
                 b"\x1bOP".to_vec(),
@@ -925,16 +925,13 @@ fn inventory_palette_answers_a_disabled_action_with_its_reason_and_stays_open() 
                 vec!["NORMAL · 1 row", "absent: Scanning", "selected: alpha"],
                 b"\x10".to_vec(),
             ),
-            (vec!["Actions · alpha"], b"cancel".to_vec()),
-            (
-                vec!["> cancel█", "Cancel active batch", "no batch"],
-                b"\r".to_vec(),
-            ),
+            (vec!["Actions · alpha"], b"problems".to_vec()),
+            (vec!["> problems█", "pair: Problems… none"], b"\r".to_vec()),
             (
                 vec![
-                    "Cancel active batch unavailable: no batch",
+                    "Problems unavailable: none",
                     "Actions · alpha",
-                    "> cancel█",
+                    "> problems█",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -3452,7 +3449,7 @@ fn inventory_help_paging_overrides_scroll_and_resize_clamps_the_offset() {
             (
                 vec![
                     "Keyboard / effective bindings",
-                    "j/k ↑/↓",
+                    "Inventory",
                     "absent: palette",
                 ],
                 b"x".to_vec(),
@@ -3461,14 +3458,14 @@ fn inventory_help_paging_overrides_scroll_and_resize_clamps_the_offset() {
                 vec![
                     "Keyboard / effective bindings",
                     "pair: Ctrl+p palette",
-                    "absent: j/k ↑/↓",
+                    "absent: Inventory",
                 ],
                 b"z".to_vec(),
             ),
             (
                 vec![
                     "Keyboard / effective bindings",
-                    "j/k ↑/↓",
+                    "Inventory",
                     "absent: palette",
                 ],
                 b"x".to_vec(),
@@ -3477,14 +3474,14 @@ fn inventory_help_paging_overrides_scroll_and_resize_clamps_the_offset() {
                 vec![
                     "Keyboard / effective bindings",
                     "pair: Ctrl+p palette",
-                    "absent: j/k ↑/↓",
+                    "absent: Inventory",
                 ],
                 Vec::new(),
             ),
             (
                 vec![
                     "Keyboard / effective bindings",
-                    "j/k ↑/↓",
+                    "Inventory",
                     "pair: Ctrl+p palette",
                 ],
                 vec![17],
@@ -3509,7 +3506,7 @@ fn inventory_help_paging_overrides_scroll_and_resize_clamps_the_offset() {
     let scrolled = screen_text(scrolled_frame, 13, 100);
     assert!(screen_has_pair(&scrolled, "Ctrl+p palette"), "{scrolled}");
     assert!(
-        !scrolled.contains("j/k ↑/↓"),
+        !scrolled.contains("Inventory"),
         "custom page-down did not scroll help: {scrolled}"
     );
 
@@ -4270,7 +4267,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
         "{screen}"
     );
     assert_eq!(
-        right[..24],
+        right[..23],
         [
             "This row",
             "Enter         open session",
@@ -4292,10 +4289,9 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "? / Ctrl+q             help / quit",
             "",
             "Batch progress",
-            "j/k ↑/↓ Tab/Shift+Tab  focus return or cancel",
-            "PageUp/PageDown        scroll",
-            "Enter                  choose",
-            "Esc/q                  return to browsing",
+            "Esc           cancel",
+            "Enter/Esc/q   close when done",
+            "",
         ],
         "{screen}"
     );
@@ -5608,7 +5604,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                     "pair: Filter… f",
                     "pair: all Ctrl+r",
                     "pair: Problems… none",
-                    "pair: batch no",
+                    "absent: Cancel active batch",
                     "pair: keybindings ?",
                     "absent: Repository actions",
                     "absent: Selection…",
@@ -5617,7 +5613,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Actions ·"], entry(25)),
+            (vec!["NORMAL", "absent: Actions ·"], entry(24)),
             (
                 vec!["Batch / Unregister", "pair: SUCCEEDED alpha"],
                 b"\x1b".to_vec(),
@@ -5625,7 +5621,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             // Cloning needs the observed checkout: wait out the refresh that follows a batch.
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                entry(11),
+                entry(10),
             ),
             (
                 vec!["Batch / Clone only", "pair: NO-OP alpha"],
@@ -5633,7 +5629,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             ),
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                entry(12),
+                entry(11),
             ),
             (
                 vec![
@@ -5646,7 +5642,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             // Removal needs the observed checkout too.
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                entry(13),
+                entry(12),
             ),
             (
                 vec![
@@ -5662,7 +5658,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             ),
             (
                 vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
-                entry(14),
+                entry(13),
             ),
             (
                 vec!["[x] Checkout", "[x] Registration · explicit"],
@@ -5685,15 +5681,15 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: YANK"], entry(28)),
+            (vec!["NORMAL", "absent: YANK"], entry(27)),
             (
                 vec!["Open in browser unavailable: no URL opener found"],
                 entry(2),
             ),
             (vec!["Worktrees / alpha", "WORKTREES"], b"\x1b".to_vec()),
             (vec!["NORMAL", "absent: Worktrees /"], entry(3)),
-            (vec!["lazygit not found on PATH"], entry(21)),
-            (vec!["Marked alpha", "1 marked · 0 hidden"], entry(24)),
+            (vec!["lazygit not found on PATH"], entry(20)),
+            (vec!["Marked alpha", "1 marked · 0 hidden"], entry(23)),
             (vec!["Cleared 1 mark", "absent: marked ·"], entry(4)),
             (vec!["URL or reference"], b"\x1b".to_vec()),
             (
@@ -5704,7 +5700,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 vec!["FILTER · 1 row", "absent: Actions ·"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Filter"], entry(19)),
+            (vec!["NORMAL", "absent: Filter"], entry(18)),
             // Without remote discovery the palette answers, as t r and Ctrl+r stand for it.
             (
                 vec!["Retry failed providers unavailable: remote is off"],
@@ -5720,17 +5716,10 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 b"\x0e\r".to_vec(),
             ),
             (
-                vec![
-                    "Cancel active batch unavailable: no batch",
-                    "Actions · alpha",
-                ],
-                b"\x0e\r".to_vec(),
-            ),
-            (
                 vec!["Keyboard / effective bindings", "Inventory"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Keyboard"], entry(10)),
+            (vec!["NORMAL", "absent: Keyboard"], entry(9)),
         ],
         26,
         80,
@@ -5908,10 +5897,10 @@ fn inventory_registers_and_unregisters_the_current_row_without_touching_files() 
             (
                 vec![
                     "Batch / Register",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED beta",
                     "pair: beta updated",
-                    "Register: 1 succeeded",
+                    "Batch done · 1 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -5930,7 +5919,7 @@ fn inventory_registers_and_unregisters_the_current_row_without_touching_files() 
                     "Batch / Unregister",
                     "pair: SUCCEEDED beta",
                     "pair: beta updated",
-                    "Unregister: 1 succeeded",
+                    "Batch done · 1 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -6120,7 +6109,7 @@ fn inventory_r_toggles_every_marked_row_by_its_own_registration_in_one_batch() {
                     "pair: beta unregistered",
                     "pair: gamma registered",
                     "pair: delta registered",
-                    "Toggle registration: 4 succeeded",
+                    "Batch done · 4 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -6269,7 +6258,7 @@ fn inventory_a_remapped_registration_key_registers_and_unregisters_the_current_r
                 vec![
                     "Batch / Register",
                     "pair: SUCCEEDED beta",
-                    "Register: 1 succeeded",
+                    "Batch done · 1 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -6281,7 +6270,7 @@ fn inventory_a_remapped_registration_key_registers_and_unregisters_the_current_r
                 vec![
                     "Batch / Unregister",
                     "pair: SUCCEEDED beta",
-                    "Unregister: 1 succeeded",
+                    "Batch done · 1 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -6441,7 +6430,7 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
                     "pair: M palette",
                     "absent: Ctrl+p palette",
                     "Batch progress",
-                    "return to browsing (config: cancel = [\"h\"])",
+                    "cancel (config: cancel = [\"h\"])",
                     "pair: Enter/h close",
                 ],
                 // Inspection: q is dead, so ? closes Help instead of reopening it.
@@ -6582,7 +6571,7 @@ fn inventory_moved_defaults_free_their_keys_and_confirmation_quit_can_sit_on_q()
             ),
             (
                 vec![
-                    "Toggle registration: 1 succeeded",
+                    "Batch done · 1 succeeded",
                     "RESULTS · 2 rows",
                     "absent: Scanning",
                 ],
@@ -6637,14 +6626,15 @@ fn inventory_help_shows_configured_directions_and_emptied_actions() {
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL", "absent: Inspect /"], b"?".to_vec()),
-            // The batch progress keys are the inspection keys, with their directions.
+            // The batch progress keys cancel and close; they move nothing.
             (
                 vec!["Keyboard / effective bindings", "Inventory"],
                 b"\x1b[6~\x1b[6~\x1b[6~".to_vec(),
             ),
             (
                 vec![
-                    "focus return or cancel (config: down = [\"c\", \"j\"])",
+                    "close when done",
+                    "absent: config: down",
                     "pair: unbound Remove",
                     "No key in normal mode: mark.",
                     "absent: No default key",
@@ -6970,12 +6960,12 @@ fn inventory_toggles_every_marked_row_including_hidden_ones_and_reports_each_out
             (
                 vec![
                     "Batch / Toggle registration",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED alpha",
                     "pair: SUCCEEDED beta",
                     "pair: beta registered",
                     "pair: BLOCKED local",
-                    "Toggle registration: 2 succeeded, 1 blocked",
+                    "Batch done · 2 succeeded · 1 blocked",
                     "· 1 problem",
                 ],
                 b"\x1b".to_vec(),
@@ -7059,7 +7049,7 @@ fn inventory_preview_and_outcomes_name_hidden_targets_at_80_by_24() {
             (
                 vec![
                     "Batch / Toggle registration",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "r02 (hidden)",
                     "absent: r01 (hidden",
                 ],
@@ -7777,9 +7767,9 @@ fn inventory_add_registers_a_typed_reference_through_the_batch_and_keeps_marks()
             (
                 vec![
                     "Batch / Register",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED github.com/org/beta",
-                    "Register: 1 succeeded",
+                    "Batch done · 1 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -7900,10 +7890,10 @@ fn inventory_clone_register_hands_the_terminal_to_git_and_returns_with_the_new_s
             (
                 vec![
                     "Batch / Clone + register",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "SUCCEEDED",
                     "pair: cloned updated",
-                    "Clone + register: 1 succeeded",
+                    "Batch done · 1 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -7992,10 +7982,10 @@ fn inventory_clone_only_from_the_palette_runs_the_hook_on_the_terminal_and_keeps
             (
                 vec![
                     "Batch / Clone only",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED alpha",
                     "pair: alpha cloned",
-                    "Clone only: 1 succeeded",
+                    "Batch done · 1 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -8113,7 +8103,7 @@ fn inventory_clone_only_clones_a_remote_only_row_and_leaves_the_config_alone() {
             ),
             (vec!["Actions · zebra", "▸ Clone only"], b"\r".to_vec()),
             (
-                vec!["Batch / Clone only", "Clone only: 1 succeeded"],
+                vec!["Batch / Clone only", "Batch done · 1 succeeded"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL ·"], b"q".to_vec()),
@@ -8147,7 +8137,7 @@ fn inventory_clone_register_clones_a_remote_only_row_and_registers_it() {
                 b"\r".to_vec(),
             ),
             (
-                vec!["Batch / Clone + register", "Clone + register: 1 succeeded"],
+                vec!["Batch / Clone + register", "Batch done · 1 succeeded"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL ·"], b"q".to_vec()),
@@ -8219,7 +8209,7 @@ fn inventory_clone_batch_reports_each_target_and_continues_past_a_failed_and_a_s
             (
                 vec![
                     "Batch / Clone only",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED alpha",
                     "pair: alpha cloned",
                     "pair: FAILED broken",
@@ -8227,7 +8217,7 @@ fn inventory_clone_batch_reports_each_target_and_continues_past_a_failed_and_a_s
                     "pair: BLOCKED delta",
                     "stale: destination is no longer missing after",
                     "pair: SUCCEEDED gamma",
-                    "Clone only: 2 succeeded, 1 failed, 1 blocked",
+                    "Batch done · 2 succeeded · 1 failed · 1 blocked",
                     "· 2 problems",
                 ],
                 b"\x1b".to_vec(),
@@ -8343,6 +8333,12 @@ fn inventory_ctrl_c_during_a_clone_handoff_exits_130_and_keeps_the_earlier_clone
     );
 
     assert_eq!(modes, [false, true], "{transcript}");
+    assert_eq!(
+        transcript
+            .matches("lager: batch interrupted; completed changes remain")
+            .count(),
+        1
+    );
     assert_eq!(fs::read_to_string(&answers).unwrap(), "first\n");
     assert!(root.join("alpha/.git").is_dir());
     assert!(!root.join("beta").exists());
@@ -8391,10 +8387,10 @@ fn inventory_clone_register_on_a_matching_checkout_registers_without_cloning() {
             (
                 vec![
                     "Batch / Clone + register",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED github.com/org/alpha",
                     "pair: github.com/org/alpha updated",
-                    "Clone + register: 1 succeeded",
+                    "Batch done · 1 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -8451,12 +8447,12 @@ fn inventory_add_blocks_a_clone_whose_destination_appeared_after_the_preview() {
             (
                 vec![
                     "Batch / Clone + register",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "BLOCKED",
                     // The reason wraps or moves below its row, depending on the URL's width.
                     "stale: destination",
                     "preview",
-                    "Clone + register: 1 blocked",
+                    "Batch done · 1 blocked",
                     "· 1 problem",
                 ],
                 b"\x1b".to_vec(),
@@ -8536,13 +8532,13 @@ fn inventory_failed_hook_keeps_the_clone_skips_registration_and_lets_the_next_ta
             (
                 vec![
                     "Batch / Clone + register",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: FAILED alpha",
                     "pair: alpha cloned",
                     "hook exited with status 3",
                     "pair: SUCCEEDED beta",
                     "pair: beta cloned",
-                    "Clone + register: 1 succeeded, 1 failed",
+                    "Batch done · 1 succeeded · 1 failed",
                     "· 1 problem",
                 ],
                 b"\x1b".to_vec(),
@@ -8656,7 +8652,7 @@ fn inventory_ctrl_c_while_a_failed_clone_waits_for_enter_exits_130() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_keeps_keys_typed_at_it_when_a_suspend_starts_no_child() {
+fn inventory_stale_clone_outcome_ignores_keys_typed_before_it_is_drawn() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -8674,11 +8670,15 @@ fn inventory_keeps_keys_typed_at_it_when_a_suspend_starts_no_child() {
                 vec!["URL or reference"],
                 format!("{reference}\r").into_bytes(),
             ),
-            // The target is stale, so no child starts: the second Enter belongs to the
-            // inventory and closes the outcomes.
+            // The target is stale, so no child starts and the inventory shows the outcome; an
+            // Enter typed before it is on screen never closes it.
             (
                 vec!["to the reference", "pair: checkout missing"],
                 b"kkkkjj\r\r".to_vec(),
+            ),
+            (
+                vec!["Batch /", "Enter close · Esc close", "· 1 problem"],
+                b"\r".to_vec(),
             ),
             (
                 vec!["NORMAL", "absent: Batch /", "· 1 problem"],
@@ -8754,11 +8754,11 @@ fn recheck_blocks_a_vanished_checkout(exported_git: bool) {
             (
                 vec![
                     "Batch / Toggle registration",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED alpha",
                     "pair: BLOCKED beta",
                     "stale: checkout is gone",
-                    "Toggle registration: 1 succeeded, 1 blocked",
+                    "Batch done · 1 succeeded · 1 blocked",
                     "· 1 problem",
                 ],
                 b"\x1b".to_vec(),
@@ -8830,11 +8830,11 @@ fn inventory_blocks_a_previewed_target_whose_registration_changed_before_its_wri
             (
                 vec![
                     "Batch / Toggle registration",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED alpha",
                     "pair: BLOCKED zeta",
                     "stale: registration changed after preview",
-                    "Toggle registration: 1 succeeded, 1 blocked",
+                    "Batch done · 1 succeeded · 1 blocked",
                     "· 1 problem",
                 ],
                 b"\x1b".to_vec(),
@@ -8905,7 +8905,7 @@ fn inventory_long_preview_scrolls_its_targets_while_the_choices_stay_in_view() {
             (
                 vec![
                     "Batch / Toggle registration",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED r11",
                 ],
                 b"\x1b".to_vec(),
@@ -8964,12 +8964,12 @@ fn inventory_failed_registration_write_is_one_problem_per_identity_and_keeps_col
                 (
                     vec![
                         "Batch / Toggle registration",
-                        "j/k scroll · Esc return",
+                        "Enter close · Esc close",
                         "pair: FAILED beta",
                         "write failed",
                         "could not write config",
                         "shared with beta",
-                        "Toggle registration: 2 failed",
+                        "Batch done · 2 failed",
                         "· 1 problem",
                     ],
                     b"\x1b".to_vec(),
@@ -9015,7 +9015,7 @@ fn inventory_failed_registration_write_is_one_problem_per_identity_and_keeps_col
     // The outcome rows end at the popup's hint row.
     let rows = lines[header + 1..]
         .iter()
-        .take_while(|line| !String::from_iter(line.iter()).contains("Esc return"))
+        .take_while(|line| !String::from_iter(line.iter()).contains("Esc close"))
         .take_while(|line| {
             line.get(outcome..reason)
                 .is_some_and(|cells| cells.iter().any(|c| *c != ' '))
@@ -9297,10 +9297,7 @@ fn inventory_d_with_marks_deletes_every_marked_checkout_and_shows_no_github_line
             ),
             (vec!["[x] Registration"], b"\r".to_vec()),
             (
-                vec![
-                    "Batch / Remove + unregister",
-                    "Remove + unregister: 2 succeeded",
-                ],
+                vec!["Batch / Remove + unregister", "Batch done · 2 succeeded"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
@@ -9668,14 +9665,14 @@ fn inventory_remove_only_continues_past_blocked_targets_and_keeps_registration()
             (
                 vec![
                     "Batch / Remove only",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED alpha",
                     "pair: alpha removed",
                     "pair: BLOCKED core",
                     "dependent worktree metadata",
                     "pair: BLOCKED draft",
                     "losses not acknowledged: unstaged changes",
-                    "Remove only: 1 succeeded, 2 blocked",
+                    "Batch done · 1 succeeded · 2 blocked",
                     "· 2 problems",
                 ],
                 b"\x1b".to_vec(),
@@ -9745,14 +9742,14 @@ fn inventory_acknowledged_losses_are_removed_while_a_blocker_and_a_new_loss_stay
             (
                 vec![
                     "Batch / Remove only",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: BLOCKED core",
                     "dependent worktree metadata",
                     "pair: SUCCEEDED draft",
                     "pair: draft removed",
                     "pair: BLOCKED shifty",
                     "stale: local state changed after preview",
-                    "Remove only: 1 succeeded, 2 blocked",
+                    "Batch done · 1 succeeded · 2 blocked",
                     "· 2 problems",
                 ],
                 b"\x1b".to_vec(),
@@ -9833,7 +9830,7 @@ fn inventory_remove_unregister_reports_a_deleted_checkout_and_a_failed_config_wr
                 (
                     vec![
                         "Batch / Remove + unregister",
-                        "j/k scroll · Esc return",
+                        "Enter close · Esc close",
                         "pair: SUCCEEDED alpha",
                         // The first checkout is gone; its row points at the one that failed.
                         "registration kept: see alpha (copy)",
@@ -9842,7 +9839,7 @@ fn inventory_remove_unregister_reports_a_deleted_checkout_and_a_failed_config_wr
                         "pair: removed write",
                         "pair: write failed",
                         "could not write config",
-                        "Remove + unregister: 1 succeeded, 1 failed",
+                        "Batch done · 1 succeeded · 1 failed",
                         "· 1 problem",
                     ],
                     b"\x1b".to_vec(),
@@ -9912,12 +9909,12 @@ fn inventory_remove_unregister_keeps_registration_while_a_selected_checkout_of_t
             (
                 vec![
                     "Batch / Remove + unregister",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: BLOCKED alpha",
                     "dependent worktree metadata",
                     "pair: (copy) removed",
                     "registration kept: alpha was not removed",
-                    "Remove + unregister: 2 blocked",
+                    "Batch done · 2 blocked",
                     "· 2 problems",
                     "absent: updated",
                 ],
@@ -9985,7 +9982,7 @@ fn inventory_remove_unregister_writes_once_per_identity_and_previews_the_unselec
             (
                 vec![
                     "Batch / Remove + unregister",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: SUCCEEDED beta",
                     "pair: beta removed",
                     "unregistered with beta (copy)",
@@ -9994,7 +9991,7 @@ fn inventory_remove_unregister_writes_once_per_identity_and_previews_the_unselec
                     "absent · rechecked",
                     "pair: (copy) removed",
                     "pair: removed updated",
-                    "Remove + unregister: 3 succeeded",
+                    "Batch done · 3 succeeded",
                     "absent: problem",
                 ],
                 b"\x1b".to_vec(),
@@ -10065,7 +10062,7 @@ fn inventory_removal_blocks_targets_whose_origin_path_or_registration_changed_af
             (
                 vec![
                     "Batch / Remove + unregister",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "pair: BLOCKED alpha",
                     "stale: origin changed after preview",
                     "pair: SUCCEEDED delta",
@@ -10075,7 +10072,7 @@ fn inventory_removal_blocks_targets_whose_origin_path_or_registration_changed_af
                     "stale: registration changed after preview",
                     "pair: BLOCKED beta",
                     "stale: checkout is gone or unreadable",
-                    "Remove + unregister: 1 succeeded, 3 blocked",
+                    "Batch done · 1 succeeded · 3 blocked",
                     "· 3 problems",
                 ],
                 b"\x1b".to_vec(),
@@ -10362,7 +10359,7 @@ fn inventory_removal_never_follows_an_ancestor_that_became_a_symlink_to_another_
             (
                 vec![
                     "Batch / Remove only",
-                    "j/k scroll · Esc return",
+                    "Enter close · Esc close",
                     "BLOCKED",
                     "stale: selected clone path changed",
                     "· 1 problem",
@@ -10578,13 +10575,22 @@ fn inventory_removal_names_the_declaration_whose_destination_a_found_checkout_oc
     assert_eq!(checkout_tree(&root), tree);
 }
 
-/// Three clean marked checkouts, Remove only. A `git` stub holds the batch inside beta, its
-/// second target, while `typed` is written; the keys are read once beta is done and before
-/// gamma starts. `tail` continues from there.
 #[cfg(unix)]
 fn removal_held_at_its_second_target(
     typed: &[u8],
     tail: Vec<(Vec<&'static str>, Vec<u8>)>,
+) -> (tempfile::TempDir, std::path::PathBuf, String) {
+    removal_held_at_its_second_target_exiting(typed, tail, 0)
+}
+
+/// Three clean marked checkouts, Remove only. A `git` stub holds the batch inside beta, its
+/// second target, while `typed` is written; the keys are read once beta is done and before
+/// gamma starts. `tail` continues from there, and the run exits with `exit`.
+#[cfg(unix)]
+fn removal_held_at_its_second_target_exiting(
+    typed: &[u8],
+    tail: Vec<(Vec<&'static str>, Vec<u8>)>,
+    exit: i32,
 ) -> (tempfile::TempDir, std::path::PathBuf, String) {
     let temp = temp_dir();
     let home = temp.path().join("home");
@@ -10616,15 +10622,17 @@ fn removal_held_at_its_second_target(
     .unwrap();
     fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
     let held = vec![
+        "BATCH · 3 rows",
         "Batch / Remove only",
-        "1 / 3 processed",
+        "pair: only 1",
+        "1 / 3",
         "pair: SUCCEEDED alpha",
         "pair: ACTIVE beta",
         "pair: UNATTEMPTED gamma",
-        "Batch: 1 / 3 processed",
-        "absent: cancel batch",
-        "j/k focus · PageUp/PageDown scroll · Enter choose · Esc return · q quit",
-        "absent: Enter choose  Esc return",
+        "Batch running",
+        "Esc cancel before the next row",
+        "absent: processed",
+        "absent: Return to browsing",
     ];
     let mut actions = vec![
         (
@@ -10646,11 +10654,12 @@ fn removal_held_at_its_second_target(
     ];
     actions.extend(tail);
 
-    let transcript = run_inventory_pty_actions_with_hook(
+    let transcript = run_inventory_pty_with_exit(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
         &actions,
         32,
         132,
+        exit,
         |action| {
             if action == 2 {
                 fs::write(&armed, "hold").unwrap();
@@ -10676,8 +10685,11 @@ fn cancelled_batch_outcomes() -> Vec<(Vec<&'static str>, Vec<u8>)> {
     vec![
         (
             vec![
+                "RESULTS ·",
                 "Batch / Remove only",
-                "j/k scroll · Esc return",
+                "pair: only 2",
+                "2 / 3",
+                "Enter close · Esc close",
                 "pair: SUCCEEDED alpha",
                 "pair: SUCCEEDED beta",
                 "pair: UNATTEMPTED gamma",
@@ -10695,53 +10707,75 @@ fn cancelled_batch_outcomes() -> Vec<(Vec<&'static str>, Vec<u8>)> {
 }
 
 #[cfg(unix)]
-#[test]
-fn inventory_palette_cancellation_stops_the_remaining_targets_and_keeps_completed_ones() {
-    // Nine keys typed while the batch is held: all are read, in order, before gamma starts.
-    // Esc directly before Ctrl+p reaches the inventory as one Alt+Ctrl+p and still is both
-    // keys. The typed query ends on Cancel active batch in the palette only: in the batch
-    // popup the letters do nothing and Enter would choose Return to browsing.
-    let (_temp, root, _) =
-        removal_held_at_its_second_target(b"\x1b\x10cancel\r", cancelled_batch_outcomes());
-    assert!(root.join("org/gamma/.git").is_dir());
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_batch_popup_cancels_the_remaining_targets() {
-    let (_temp, root, _) = removal_held_at_its_second_target(b"j\r", cancelled_batch_outcomes());
-    assert!(root.join("org/gamma/.git").is_dir());
-}
-
-#[cfg(unix)]
-const QUIT_PROMPT: [&str; 9] = [
-    "CONFIRM",
-    "A batch is running",
-    "pair: processed 2",
-    "pair: unattempted gamma",
-    "Return to inventory",
-    "pair: quit completed",
-    "j/k focus · Enter choose · Esc return",
-    "absent: Cancelling leaves",
-    "absent: Enter choose  Esc return",
+const FINISHED_REMOVAL: [&str; 9] = [
+    "RESULTS ·",
+    "Batch / Remove only",
+    "pair: only 3",
+    "3 / 3",
+    "Enter close · Esc close",
+    "pair: SUCCEEDED gamma",
+    "absent: Batch running",
+    "absent: Esc cancel",
+    "absent: Scanning",
 ];
 
 #[cfg(unix)]
 #[test]
-fn inventory_quit_during_a_batch_returns_to_it_by_default() {
-    // One `q` with the batch popup open asks; it neither closes the popup nor quits.
-    let (_temp, root, _) = removal_held_at_its_second_target(
-        b"q",
+fn inventory_batch_popup_esc_stops_before_the_next_row_and_keeps_finished_rows() {
+    let (_temp, root, _) = removal_held_at_its_second_target(b"\x1b", cancelled_batch_outcomes());
+    assert!(root.join("org/gamma/.git").is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_ctrl_c_during_a_batch_exits_130_and_says_completed_changes_remain() {
+    let (_temp, root, transcript) = removal_held_at_its_second_target_exiting(b"\x03", vec![], 130);
+    assert_eq!(
+        transcript
+            .matches("lager: batch interrupted; completed changes remain")
+            .count(),
+        1
+    );
+    assert!(root.join("org/gamma/.git").is_dir());
+    assert_screen_left(&transcript);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_quit_and_other_keys_during_a_batch_neither_quit_nor_cancel_it() {
+    // q, Ctrl+q, Ctrl+p, ? and Enter typed while beta is held: the popup takes every one.
+    let (_temp, root, transcript) = removal_held_at_its_second_target(
+        b"q\x11\x10?\r",
         vec![
-            (QUIT_PROMPT.to_vec(), b"\r".to_vec()),
             (
-                vec![
-                    "Batch / Remove only",
-                    "j/k scroll · Esc return",
-                    "absent: A batch is running",
-                    "absent: Scanning",
-                    "Remove only: 3 succeeded",
-                ],
+                [FINISHED_REMOVAL.as_slice(), &["Batch done · 3 succeeded"]].concat(),
+                b"\r".to_vec(),
+            ),
+            (vec!["NORMAL · 0 rows", "absent: Batch /"], b"q".to_vec()),
+        ],
+    );
+    assert!(!transcript.contains("Actions ·"));
+    assert!(!transcript.contains("Keyboard /"));
+    assert!(!root.join("org/gamma").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_finished_batch_keeps_its_outcome_until_esc_closes_it() {
+    let (_temp, root, _) = removal_held_at_its_second_target(
+        b"",
+        vec![
+            (
+                [FINISHED_REMOVAL.as_slice(), &["Batch done · 3 succeeded"]].concat(),
+                b"jx".to_vec(),
+            ),
+            // Other keys leave it open; they only clear the status message.
+            (
+                [
+                    FINISHED_REMOVAL.as_slice(),
+                    &["absent: Batch done · 3 succeeded"],
+                ]
+                .concat(),
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL · 0 rows", "absent: Batch /"], b"q".to_vec()),
@@ -10752,35 +10786,11 @@ fn inventory_quit_during_a_batch_returns_to_it_by_default() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_quit_during_a_batch_can_cancel_the_remaining_targets_and_quit() {
-    let (_temp, root, _) = removal_held_at_its_second_target(
-        b"q",
-        vec![
-            (QUIT_PROMPT.to_vec(), b"?".to_vec()),
-            // Help over the prompt keeps the batch waiting.
-            (
-                vec!["Keyboard / effective bindings", "Confirmation mode"],
-                b"q".to_vec(),
-            ),
-            (QUIT_PROMPT.to_vec(), b"j\r".to_vec()),
-        ],
-    );
-    assert!(root.join("org/gamma/.git").is_dir());
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_esc_and_the_key_typed_after_it_during_a_target_are_both_applied_in_order() {
-    // Typed while beta is held, the popup open: Esc i, Esc Ctrl+r, q. Each Esc reaches the
-    // inventory glued to the next key as Alt+i and Alt+Ctrl+r.
-    // Esc closes the popup and i inspects; Esc closes Inspect and Ctrl+r refreshes; q, now in
-    // normal mode, asks. With i lost nothing is ever inspected; with Ctrl+r lost Inspect stays
-    // open, q closes it and no prompt appears.
-    let (_temp, root, transcript) = removal_held_at_its_second_target(
-        b"\x1bi\x1b\x12q",
-        vec![(QUIT_PROMPT.to_vec(), b"j\r".to_vec())],
-    );
-    assert!(transcript.contains("Inspect"), "i inspected a row");
+fn inventory_keys_typed_after_esc_during_a_target_never_close_the_outcome() {
+    // Esc and Enter typed while beta is held reach the inventory as one Alt+Enter. Esc cancels;
+    // the outcome is not yet on screen when Enter is read, so Enter leaves it open. With the
+    // Esc lost, gamma is removed.
+    let (_temp, root, _) = removal_held_at_its_second_target(b"\x1b\r", cancelled_batch_outcomes());
     assert!(root.join("org/gamma/.git").is_dir());
 }
 
@@ -15419,7 +15429,7 @@ fn inventory_registers_a_remote_candidate_without_asking_a_provider_again() {
             (
                 vec![
                     "RESULTS · 6 rows",
-                    "Register: 1 succeeded",
+                    "Batch done · 1 succeeded",
                     "bitbucket.org: ready, 0 candidates",
                     "github.com: ready, 3 candidates",
                 ],
@@ -16973,7 +16983,7 @@ fn inventory_d_on_a_cloned_row_lists_every_place_and_removes_only_the_ticked_che
                 vec![
                     "Batch / Remove only",
                     "pair: SUCCEEDED demo",
-                    "Remove only: 1 succeeded",
+                    "Batch done · 1 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -17023,7 +17033,7 @@ fn inventory_d_on_a_registered_row_without_a_checkout_ticks_and_removes_the_regi
                 b"\r".to_vec(),
             ),
             (
-                vec!["Batch / Unregister", "Unregister: 1 succeeded"],
+                vec!["Batch / Unregister", "Batch done · 1 succeeded"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
@@ -17247,7 +17257,7 @@ fn inventory_d_registration_alone_unregisters_and_keeps_the_checkout() {
                 b"\r".to_vec(),
             ),
             (
-                vec!["Batch / Unregister", "Unregister: 1 succeeded"],
+                vec!["Batch / Unregister", "Batch done · 1 succeeded"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
@@ -19647,7 +19657,7 @@ fn inventory_a_removal_leaves_the_removed_checkout_out_of_the_cache_before_the_r
             ),
             (vec!["Delete · alpha", "[x] Checkout"], b"\r".to_vec()),
             (
-                vec!["Remove only: 1 succeeded", "Local: scanning"],
+                vec!["Batch done · 1 succeeded", "Local: scanning"],
                 b"\x1b".to_vec(),
             ),
             (
