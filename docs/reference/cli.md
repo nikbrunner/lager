@@ -142,8 +142,8 @@ status, observed as a checkout's are. Owner, registration and the mark gutter st
 empty; they belong to the repository. A worktree whose directory is gone has no
 row, and the Worktrees popup still lists it as `prunable`. With sessions a
 worktree row shows its own `●`. On a worktree row Enter opens the worktree's
-session, `i` inspects the worktree, `g` starts lazygit in it, and Copy value…
-copies its path or branch. Every other row action answers with one status line,
+session, `i` inspects the worktree, `g` starts lazygit in it, and `y` yanks
+its path, remote or branch. Every other row action answers with one status line,
 `ACTION unavailable: REASON`: `w` with `Worktrees unavailable: a worktree row has
 no worktrees of its own`, Space with `Mark unavailable: a worktree row cannot be
 marked`, `r` with `Remove only unavailable: a worktree is removed in the
@@ -185,7 +185,7 @@ refresh; otherwise it returns `0`. Informational exclusions and deliberate
 cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
-mark the row, Enter for its session, `i` to inspect the selected repository, `a` to add a repository by reference, `r` to remove the checkout and keep its registration, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems, `m` for the action menu,
+mark the row, Enter for its session, `i` to inspect the selected repository, `y` to yank one of its values, `a` to add a repository by reference, `r` to remove the checkout and keep its registration, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems, `m` for the action menu,
 Ctrl+p for the palette, and `?` for effective bindings. Esc clears every mark; with
 no mark it clears the search, and with neither it does nothing. Search ranks the rows by repository name and owner, and
 worktree rows by worktree name and branch, best
@@ -211,20 +211,21 @@ While marks exist the hint footer leads with the clear key, `Esc clear marks` by
 Marks survive search, filter and refresh while their exact target remains; the search
 row shows the marked and hidden-marked counts, and the status line reports marks
 removed with a vanished entry. Wildcard pattern rows and worktree rows cannot be marked.
-The menu groups actions for this row (Repository actions…, Inspect, Copy value…,
+The menu groups actions for this row (Repository actions…, Inspect, Yank …,
 Open origin, Worktrees…, Open lazygit, and Open session with a `[session]` section), the
 selection (mark this row, mark visible concrete rows, clear all marks) and the
 inventory (Add, Filter…, Remote discovery…, Refresh, Problems…, batch cancellation, Help
 and Quit).
 Ctrl+p opens the palette, `Actions · <row>`: a text field over every action the
-menu offers for the selected row, each listed once, followed by Toggle display…,
+menu offers for the selected row, each listed once, with Yank path, Yank remote,
+Yank identity and Yank branch, followed by Toggle display…,
 Only open sessions (with a `[session]` section), Only dirty rows and Clear marks,
 then search. The title counts the
 matching ones as `N of M`. Typing filters them with the fuzzy match of search,
 best match first. Up and Down, or Ctrl+p and Ctrl+n, select; Enter runs the
 selected action as its menu entry or its key does; Esc closes the palette. Each line shows
 the action's normal-mode key on the right, as the key map binds it, and nothing
-for an action without one. A disabled action stays in the list, dimmed, with
+for an action without one; a yank shows its two keys, such as `y p`. A disabled action stays in the list, dimmed, with
 its reason in place of the key; Enter on it reports the reason on the status
 line and the palette stays open.
 `f` or Filter… opens a popup that narrows the rows by property. Changes offers
@@ -469,11 +470,17 @@ the inventory; Ctrl-C exits `130` there too. On return the inventory discards
 keys typed at the child and shows the batch outcomes; Git's own output stays in
 the shell's scrollback. Ctrl-C during the handover interrupts the child and the
 batch and exits `130` without returning to the inventory; targets already
-completed keep their checkouts and registrations. Copy value puts the full
-original Path, Origin, Identity or Branch on the clipboard through `pbcopy`
+completed keep their checkouts and registrations. `y`, at the table and in
+Inspect, opens Yank, a popup of the row's values, each with a fixed letter: `p`
+Path, `r` Remote, `i` Identity and `b` Branch. A row whose checkout has several
+remotes shows one line per remote, `Remote · <name>` with its URL, origin first;
+`r` yanks the first and `j`/`k` and Enter reach the others. A letter, or Enter
+on the selected line, puts the full original value on the clipboard and closes
+the popup; a value the row lacks stays listed, dimmed, with its reason, and
+choosing it reports the reason on the status line. Esc or `q` closes the popup.
+The clipboard is reached through `pbcopy`
 (macOS), `clip` (Windows) or `wl-copy`, `xclip` or `xsel`, trying the next one
-when a utility fails, and gives up after 2 seconds in total; in Inspect, `c` opens the
-same choices. Open origin hands an HTTPS address derived from the repository
+when a utility fails, and gives up after 2 seconds in total. Open origin hands an HTTPS address derived from the repository
 identity to `open` (macOS) or `xdg-open` without waiting for it, never the
 origin's own scheme; Windows has no opener. A missing or failing utility is
 explained in the status line and is not a failure.
@@ -503,11 +510,11 @@ shows their count.
 Popup content scrolls independently of its title and effective action hints.
 A popup shows its hints inside its frame, and the hint bar at the bottom of the
 screen stays empty while it is open.
-In Menu, Inspect, Help, Toggle display, the batch preview, the removal confirmation and the Add preview, q or Esc closes
+In Menu, Inspect, Help, Toggle display, Yank, the batch preview, the removal confirmation and the Add preview, q or Esc closes
 the current popup (the Add preview returns to its reference);
 Ctrl-Q quits the app. Normal-mode q quits.
 Configure shortcuts through [inventory key maps](config.md#inventory-key-maps).
-Register, Unregister, Clone only, Clone + register, Remove + unregister, Copy value,
+Register, Unregister, Clone only, Clone + register, Remove + unregister,
 Open origin and the three remote actions have no default key; a configured key runs the same entry as the
 menu. Hints and Help show the effective keys, and Help names the actions without
 one. A refresh with an invalid key map keeps the previous bindings and records a

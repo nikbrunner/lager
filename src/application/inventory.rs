@@ -1136,7 +1136,7 @@ impl CopyField {
     pub fn label(self) -> &'static str {
         match self {
             Self::Path => "Path",
-            Self::Origin => "Origin",
+            Self::Origin => "Remote",
             Self::Identity => "Identity",
             Self::Branch => "Branch",
         }
@@ -1212,7 +1212,7 @@ fn checkout_path(row: &InventoryRow) -> Result<&Path, &'static str> {
     }
 }
 
-/// The original full value a Copy choice puts on the clipboard, or why the row has none.
+/// The original full value a yank puts on the clipboard, or why the row has none.
 pub fn copy_value(row: &InventoryRow, field: CopyField) -> Result<OsString, &'static str> {
     match field {
         CopyField::Path => row
@@ -1225,7 +1225,7 @@ pub fn copy_value(row: &InventoryRow, field: CopyField) -> Result<OsString, &'st
             .remote
             .clone()
             .map(OsString::from)
-            .ok_or("no origin observed"),
+            .ok_or("no remote observed"),
         CopyField::Identity => match &row.key {
             RowKey::Declaration { identity, .. }
             | RowKey::Checkout { identity, .. }
@@ -1781,7 +1781,7 @@ mod tests {
             CopyField::ALL.map(|field| copy_value(&originless, field)),
             [
                 Ok("/r/scratch".into()),
-                Err("no origin observed"),
+                Err("no remote observed"),
                 Err("identity is the exact path"),
                 Err("detached HEAD"),
             ]

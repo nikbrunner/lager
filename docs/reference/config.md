@@ -229,17 +229,16 @@ page_down = ["x", "PageDown"]
 ```
 
 Normal actions are `up`, `down`, `refresh` (default `Ctrl+r`), `search`, `clear` (default Esc), `clear_search`, `inspect` (default `i`),
-`menu`, `palette` (default `Ctrl+p`), `mark`, `add`, `remove`, `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `register`, `unregister`,
-`clone`, `clone_register`, `remove_unregister`, `copy`, `open`, `remote`, `retry`
+`menu`, `palette` (default `Ctrl+p`), `mark`, `add`, `remove`, `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `copy` (default `y`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `copy` opens the Yank popup of the current row. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `register`, `unregister`,
+`clone`, `clone_register`, `remove_unregister`, `open`, `remote`, `retry`
 and `archives` have no default key. Bound to a key, each runs its menu entry on
 the marked rows or the current row, with the same previews, eligibility and
-outcomes; a disabled entry reports its reason instead. `copy` opens the Copy
-value menu, `remote` the Remote discovery menu; `retry` fetches the failed
+outcomes; a disabled entry reports its reason instead. `remote` opens the Remote discovery menu; `retry` fetches the failed
 providers again and `archives` switches the archive preference. Menu uses navigation, paging, accept, cancel, help,
 quit, Search, Inspect, Refresh and Clear search. It inherits those last four
 normal shortcuts unless a menu override or a menu-local binding takes precedence.
-Inspection uses navigation, paging, `copy` (default `c`), accept, cancel, help
-and quit. Help popups use inspection
+Inspection uses navigation, paging, `copy` (default `y`), which opens the Yank
+popup of the inspected row, accept, cancel, help and quit. Help popups use inspection
 bindings to scroll and close while listing the invoking mode's bindings.
 Menu, Inspect, Help and the batch preview default to Esc/q for cancel and Ctrl-Q
 for quit. Normal
@@ -252,6 +251,11 @@ does the same, cancel (Esc/q), which closes it, help and quit. Its letters are
 fixed: `w` shows or hides the linked worktrees as rows below their repository,
 `r` turns remote discovery on or off, and `a` includes or leaves out archived
 repositories, which needs remote discovery.
+
+Popup drives the Yank popup too: navigation selects a line, accept
+(Enter) copies it, cancel (Esc/q) closes the popup, and help and quit work as
+above. Its letters are fixed: `p` copies the path, `r` the first remote, `i` the
+identity and `b` the branch.
 
 Worktrees drives the list of the Worktrees popup: navigation, paging, `add`
 (default `a`), `remove` (default `r`), `copy` (default `c`), `session` (default

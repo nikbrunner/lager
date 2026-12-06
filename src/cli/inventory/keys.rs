@@ -324,7 +324,7 @@ impl Bindings {
                     (Clone, vec![]),
                     (CloneRegister, vec![]),
                     (RemoveUnregister, vec![]),
-                    (Copy, vec![]),
+                    (Copy, vec!["y"]),
                     (Open, vec![]),
                     (Remote, vec![]),
                     (Retry, vec![]),
@@ -361,7 +361,7 @@ impl Bindings {
                     defaults.extend([(Up, vec!["Up", "Ctrl+p"]), (Down, vec!["Down", "Ctrl+n"])]);
                 }
                 if mode == Mode::Inspection {
-                    defaults.push((Copy, vec!["c"]));
+                    defaults.push((Copy, vec!["y"]));
                 }
                 if mode == Mode::Confirmation {
                     defaults.extend([(Acknowledge, vec!["Space"]), (Session, vec!["s"])]);

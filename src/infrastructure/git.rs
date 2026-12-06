@@ -1037,6 +1037,10 @@ impl WorktreeGit for NativeGit {
             .collect())
     }
 
+    fn remote_url(&self, repository: &Path, remote: &str) -> Result<String, String> {
+        captured_text(git_at(repository).args(["remote", "get-url", "--", remote]))
+    }
+
     fn fetch(&self, repository: &Path, remote: &str, quiet: bool) -> Result<(), String> {
         let mut command = git_at(repository);
         command.args(["fetch", "--", remote]).stdin(Stdio::null());

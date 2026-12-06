@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::io::{self, IsTerminal, Stdout};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -30,7 +31,7 @@ use crate::application::inventory::{
 };
 use crate::application::ports::{
     CachedInventory, Desktop, EnsureEvent, EnsureReporter, HookRunner, HostError, InventoryCache,
-    ProviderCatalog, ToolInspector,
+    ProviderCatalog, ToolInspector, WorktreeGit,
 };
 use crate::application::remote::{
     self, ProviderPhase, ProviderState, RemoteBounds, RemoteDiscovery,
@@ -1760,7 +1761,6 @@ impl TerminalSession {
                                 | Action::Unregister
                                 | Action::Clone
                                 | Action::CloneRegister
-                                | Action::Copy
                                 | Action::Open
                                 | Action::Remote
                                 | Action::Retry
@@ -1943,6 +1943,36 @@ impl TerminalSession {
                                     && TOGGLES.iter().any(|(fixed, _)| *fixed == letter)
                                 {
                                     toggle_display(session, &report, letter);
+                                }
+                            }
+                            Some(Action::Copy) if view == View::Normal => {
+                                selection.yank =
+                                    selection.selected_row(&visible_rows).map(Yank::open);
+                            }
+                            Some(Action::Copy) if view == View::Inspect => {
+                                selection.yank =
+                                    selection.inspected_row(&visible_rows).map(Yank::open);
+                            }
+                            Some(Action::Cancel) if view == View::Yank => {
+                                selection.yank = None;
+                            }
+                            Some(action @ (Action::Up | Action::Down)) if view == View::Yank => {
+                                if let Some(open) = selection.yank.as_mut() {
+                                    open.cursor = if action == Action::Up {
+                                        open.cursor.saturating_sub(1)
+                                    } else {
+                                        (open.cursor + 1).min(open.lines() - 1)
+                                    };
+                                }
+                            }
+                            Some(Action::Accept) if view == View::Yank => {
+                                yank(session, &mut selection, &report.rows, None);
+                            }
+                            None if view == View::Yank => {
+                                if let KeyCode::Char(letter) = key.code
+                                    && key.modifiers.is_empty()
+                                {
+                                    yank(session, &mut selection, &report.rows, Some(letter));
                                 }
                             }
                             Some(Action::Cancel | Action::Accept) if view == View::Filter => {
@@ -2133,11 +2163,6 @@ impl TerminalSession {
                             Some(Action::Inspect) if view != View::Search => {
                                 selection.menu.clear();
                                 selection.open_inspection(&visible_rows);
-                            }
-                            Some(Action::Copy) if view == View::Inspect => {
-                                selection.menu = vec![(Menu::Copy, 0)];
-                                selection.menu_target = selection.inspection_key.clone();
-                                selection.menu_scroll = 0;
                             }
                             Some(Action::Mark) if view == View::Normal => {
                                 match selection.selected_row(&visible_rows) {
@@ -2503,7 +2528,7 @@ impl TerminalSession {
             1 => " · 1 problem".to_owned(),
             count => format!(" · {count} problems"),
         };
-        // Marks and hints wait for the host's answer and stay away while it is unavailable.
+        // Dots and hints wait for the host's answer and stay away while it is unavailable.
         let hosted = session.hosted_paths();
         let repositories = count_repositories(visible_rows.iter().copied());
         let marked = session.marks.len();
@@ -2695,7 +2720,7 @@ impl TerminalSession {
                     View::Inspect => {
                         let footer = [
                             format!("{} scroll", rows_hint(bindings, Mode::Inspection)),
-                            first_key_hint(bindings, Mode::Inspection, Action::Copy, "copy"),
+                            first_key_hint(bindings, Mode::Inspection, Action::Copy, "yank"),
                             close,
                         ]
                         .into_iter()
@@ -2833,6 +2858,39 @@ impl TerminalSession {
                         .collect::<Vec<_>>()
                         .join(" · "),
                     ),
+                    View::Yank => {
+                        let open = shown.yank.as_ref().expect("the y popup is open");
+                        let body = match report.rows.iter().find(|row| row.key == open.key) {
+                            Some(row) => yank_widget(
+                                &yank_lines(row, &open.remotes, home),
+                                open.cursor,
+                                popup_body_width(area, POPUP),
+                            ),
+                            None => Paragraph::new("The row is unavailable or stale.")
+                                .wrap(Wrap { trim: false }),
+                        };
+                        let select = rows_hint(bindings, Mode::Popup);
+                        draw_popup_in(
+                            frame,
+                            above_status(frame.area(), below_help),
+                            POPUP,
+                            "Yank",
+                            body,
+                            [
+                                if select.is_empty() {
+                                    select
+                                } else {
+                                    format!("{select} select")
+                                },
+                                first_key_hint(bindings, Mode::Popup, Action::Accept, "copy"),
+                                first_key_hint(bindings, Mode::Popup, Action::Cancel, "close"),
+                            ]
+                            .into_iter()
+                            .filter(|hint| !hint.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                        )
+                    }
                     View::Filter => draw_popup_in(
                         frame,
                         above_status(frame.area(), below_help),
@@ -3160,6 +3218,7 @@ enum View {
     Menu,
     Palette,
     Toggle,
+    Yank,
     Filter,
     Problems,
     Preview,
@@ -3188,6 +3247,7 @@ impl View {
             Self::Menu => "MENU",
             Self::Palette => "PALETTE",
             Self::Toggle => "TOGGLE",
+            Self::Yank => "YANK",
             Self::Filter => "FILTER",
             Self::Problems => "PROBLEMS",
             Self::Preview
@@ -3213,7 +3273,7 @@ impl View {
             Self::Search => Mode::Search,
             Self::Menu => Mode::Menu,
             Self::Palette => Mode::Palette,
-            Self::Toggle => Mode::Popup,
+            Self::Toggle | Self::Yank => Mode::Popup,
             Self::Filter => Mode::Filter,
             Self::Inspect | Self::Problems | Self::Batch | Self::Help | Self::WorktreeBlocked => {
                 Mode::Inspection
@@ -3442,6 +3502,7 @@ fn footer_widget(
                     (Action::Mark, "mark"),
                     (Action::Session, "session"),
                     (Action::Inspect, "inspect"),
+                    (Action::Copy, "yank"),
                     (Action::Remove, "remove"),
                     (Action::Menu, "menu"),
                     (Action::Palette, "palette"),
@@ -3470,7 +3531,8 @@ fn footer_widget(
     };
     // Least needed first; exit, help, the menu, the palette and clear marks always stay visible.
     for dropped in [
-        "session", "mark", "remove", "add", "rows", "refresh", "search", "inspect", "delete",
+        "session", "mark", "remove", "yank", "add", "rows", "refresh", "search", "inspect",
+        "delete",
     ] {
         if width_of(&items) <= usize::from(width) {
             break;
@@ -3770,8 +3832,12 @@ fn status_lines(
         }
         View::Normal if local_hidden && complete && remote.is_none() && !inspect.is_empty() => {
             format!(
-                "Path and origin: {} inspects, menu copies the full value",
-                inspect[0]
+                "Path and origin: {} inspects, {} yanks the full value",
+                inspect[0],
+                bindings
+                    .keys(Mode::Normal, Action::Copy)
+                    .first()
+                    .unwrap_or(&"menu")
             )
         }
         View::Normal if refresh.is_empty() => state.to_owned(),
@@ -3992,6 +4058,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 entry(single(Mark), "mark", &[Mark]),
                 entry(single(Inspect), "inspect", &[Inspect]),
                 entry(single(Remove), "remove, keep registration", &[Remove]),
+                entry(single(Copy), "yank …", &[Copy]),
                 entry(single(Worktrees), "worktrees …", &[Worktrees]),
                 entry(single(Lazygit), "lazygit", &[Lazygit]),
             ]);
@@ -4093,7 +4160,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 "page up / down",
                 &[PageUp, PageDown],
             ),
-            entry(single(Copy), "copy a value…", &[Copy]),
+            entry(single(Copy), "yank …", &[Copy]),
             entry(single(Accept), "close", &[Accept]),
             entry(single(Cancel), "close", &[Cancel]),
             entry(help_quit(), "help / quit", &[Help, Quit]),
@@ -4280,7 +4347,8 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 let mut spans = left
                     .get(index)
                     .map_or_else(Vec::new, |line| line.spans.clone());
-                if let Some(right) = right.get(index) {
+                // A line of padding alone would wrap into an extra row.
+                if let Some(right) = right.get(index).filter(|line| line.width() > 0) {
                     let used = left.get(index).map_or(0, Line::width);
                     spans.push(Span::raw(" ".repeat(left_width + GAP - used)));
                     spans.extend(right.spans.clone());
@@ -4344,13 +4412,12 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
 const SESSION_TICK: &str = "plan: open the session after · removal: close it after";
 
 /// Normal-mode actions that run a menu entry; none has a default key.
-const DIRECT_ACTIONS: [Action; 15] = [
+const DIRECT_ACTIONS: [Action; 14] = [
     Action::Register,
     Action::Unregister,
     Action::Clone,
     Action::CloneRegister,
     Action::RemoveUnregister,
-    Action::Copy,
     Action::Open,
     Action::Remote,
     Action::Retry,
@@ -4369,7 +4436,6 @@ fn direct_label(action: Action) -> &'static str {
         Action::Clone => "Clone only",
         Action::CloneRegister => "Clone + register",
         Action::RemoveUnregister => "Remove + unregister",
-        Action::Copy => "Copy",
         Action::Open => "Open origin",
         Action::Remote => "Remote",
         Action::Retry => "Retry remote",
@@ -5132,7 +5198,7 @@ fn menu_entries(
                     Some(String::new()),
                 ),
                 on_row(Entry::Inspect, "Inspect repository", None),
-                on_row(Entry::Open(Menu::Copy), "Copy value…", Some(String::new())),
+                on_row(Entry::Open(Menu::Copy), "Yank …", Some(String::new())),
                 on_row(
                     Entry::OpenOrigin,
                     "Open origin in browser",
@@ -5314,23 +5380,25 @@ fn menu_entries(
         .chain(github::group(session, row))
         .collect(),
         Menu::Visibility => github::visibility_lines(session, row),
-        Menu::Copy => CopyField::ALL
-            .into_iter()
-            .map(|field| {
-                let entry = Entry::Copy(field);
-                match row.map(|row| model::copy_value(row, field)) {
-                    Some(Ok(value)) => {
-                        let hint = match field {
-                            CopyField::Path => home_relative(Path::new(&value), &session.home),
-                            _ => escape(value.to_string_lossy()),
-                        };
-                        item(entry, field.label(), hint, true)
-                    }
-                    Some(Err(reason)) => item(entry, field.label(), reason.to_owned(), false),
-                    None => on_row(entry, field.label(), Some(String::new())),
-                }
-            })
-            .collect(),
+        // The palette lists each value as its key sequence in the y popup.
+        Menu::Copy => {
+            let yank = session.bindings.keys(Mode::Normal, Action::Copy);
+            CopyField::ALL
+                .into_iter()
+                .map(|field| {
+                    let entry = Entry::Copy(field);
+                    let label = format!("Yank {}", field.label().to_lowercase());
+                    let mut available = match row.map(|row| model::copy_value(row, field)) {
+                        Some(Err(reason)) => item(entry, &label, reason.to_owned(), false),
+                        _ => on_row(entry, &label, None),
+                    };
+                    available.key = yank
+                        .first()
+                        .map(|key| format!("{key} {}", yank_letter(field)));
+                    available
+                })
+                .collect()
+        }
         Menu::Remote => {
             let remote = &session.remote;
             let enabled = remote.enabled();
@@ -5528,6 +5596,11 @@ fn activate_menu_entry(
     }
     let entry = chosen.entry;
     match entry {
+        Entry::Open(Menu::Copy) => {
+            selection.menu.clear();
+            selection.yank = row.map(Yank::open);
+            return None;
+        }
         Entry::Open(menu) => {
             selection.menu.push((menu, 0));
             selection.menu_scroll = 0;
@@ -5809,7 +5882,9 @@ fn run_available(
         ));
         return None;
     }
-    if let Entry::Open(submenu) = found.entry {
+    if let Entry::Open(submenu) = found.entry
+        && submenu != Menu::Copy
+    {
         selection.menu = vec![(submenu, 0)];
         selection.menu_scroll = 0;
         return None;
@@ -6380,6 +6455,175 @@ fn toggle_state(session: &InventorySession) -> String {
         .join(" · ")
 }
 
+/// The fixed letter of each value in the y popup.
+fn yank_letter(field: CopyField) -> char {
+    match field {
+        CopyField::Path => 'p',
+        CopyField::Origin => 'r',
+        CopyField::Identity => 'i',
+        CopyField::Branch => 'b',
+    }
+}
+
+/// The open y popup: the row it yanks from, the selected line, and the row's remotes as Git
+/// named them when it opened, origin first.
+struct Yank {
+    key: model::RowKey,
+    cursor: usize,
+    remotes: Vec<(String, String)>,
+}
+
+impl Yank {
+    fn open(row: &model::InventoryRow) -> Self {
+        let remotes = model::working_tree(row)
+            .ok()
+            .and_then(|path| {
+                let mut names = NativeGit.remotes(path).ok()?;
+                names.sort_by_key(|name| name != "origin");
+                Some(
+                    names
+                        .into_iter()
+                        .filter_map(|name| {
+                            let url = NativeGit.remote_url(path, &name).ok()?;
+                            Some((name, url))
+                        })
+                        .collect(),
+                )
+            })
+            .unwrap_or_default();
+        Self {
+            key: row.key.clone(),
+            cursor: 0,
+            remotes,
+        }
+    }
+
+    fn lines(&self) -> usize {
+        3 + self.remotes.len().max(1)
+    }
+}
+
+/// One line of the y popup.
+struct YankLine {
+    letter: Option<char>,
+    label: String,
+    /// What a copy reports, such as `path` or `remote origin`.
+    what: String,
+    value: Result<OsString, &'static str>,
+    /// The value as the popup shows it, or the reason it has none.
+    shown: String,
+}
+
+/// The y popup's lines: path, remote, identity and branch, with one remote line per remote
+/// once a row has several.
+fn yank_lines(
+    row: &model::InventoryRow,
+    remotes: &[(String, String)],
+    home: &Path,
+) -> Vec<YankLine> {
+    let line = |letter, label: String, what: String, value: Result<OsString, &'static str>| {
+        let shown = match &value {
+            Ok(value) if letter == Some(yank_letter(CopyField::Path)) => {
+                home_relative(Path::new(value), home)
+            }
+            Ok(value) => escape(value.to_string_lossy()),
+            Err(reason) => (*reason).to_owned(),
+        };
+        YankLine {
+            letter,
+            label,
+            what,
+            value,
+            shown,
+        }
+    };
+    let field = |field: CopyField, value| {
+        line(
+            Some(yank_letter(field)),
+            field.label().to_owned(),
+            field.label().to_lowercase(),
+            value,
+        )
+    };
+    let mut lines = vec![field(
+        CopyField::Path,
+        model::copy_value(row, CopyField::Path),
+    )];
+    match remotes {
+        [] => lines.push(field(
+            CopyField::Origin,
+            model::copy_value(row, CopyField::Origin),
+        )),
+        [(_, url)] => lines.push(field(CopyField::Origin, Ok(url.into()))),
+        remotes => lines.extend(remotes.iter().enumerate().map(|(index, (name, url))| {
+            line(
+                (index == 0).then_some(yank_letter(CopyField::Origin)),
+                format!("Remote · {}", escape(name)),
+                format!("remote {}", escape(name)),
+                Ok(url.into()),
+            )
+        })),
+    }
+    lines.extend(
+        [CopyField::Identity, CopyField::Branch]
+            .map(|kind| field(kind, model::copy_value(row, kind))),
+    );
+    lines
+}
+
+fn yank_widget(lines: &[YankLine], cursor: usize, width: u16) -> Paragraph<'static> {
+    Paragraph::new(
+        lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                choice_line(
+                    &format!("{} {}", line.letter.unwrap_or(' '), line.label),
+                    &line.shown,
+                    line.value.is_ok(),
+                    index == cursor,
+                    usize::from(width),
+                )
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Copies the line of `letter`, or the selected line, and closes the popup; a line without a
+/// value says why and the popup stays.
+fn yank(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    rows: &[model::InventoryRow],
+    letter: Option<char>,
+) {
+    let Some(open) = &selection.yank else {
+        return;
+    };
+    let Some(row) = rows.iter().find(|row| row.key == open.key) else {
+        selection.yank = None;
+        return;
+    };
+    let lines = yank_lines(row, &open.remotes, &session.home);
+    let index = match letter {
+        Some(letter) => lines.iter().position(|line| line.letter == Some(letter)),
+        None => Some(open.cursor),
+    };
+    let Some(line) = index.and_then(|index| lines.get(index)) else {
+        return;
+    };
+    session.message = Some(match &line.value {
+        Err(reason) => format!("Yank {} unavailable: {reason}", line.what),
+        Ok(value) => {
+            selection.yank = None;
+            match NativeDesktop.copy(value) {
+                Ok(()) => format!("Copied {} of {}", line.what, short_names(rows)[&row.key]),
+                Err(reason) => format!("Copy unavailable: {}", escape(reason)),
+            }
+        }
+    });
+}
+
 fn quit(session: &mut InventorySession) -> i32 {
     session.worker.cancel();
     // A cancelled scan may still report `Complete`, so nothing it saw is saved.
@@ -6917,6 +7161,7 @@ struct Selection {
     palette: Option<Palette>,
     /// The open Toggle display popup, with its selected line.
     toggle: Option<usize>,
+    yank: Option<Yank>,
     /// The ticked filter values; they last for the run.
     filter: filter::Filter,
     /// The Filter popup is open; its cursor counts values, headings excluded.
@@ -7043,6 +7288,8 @@ impl Selection {
             View::Palette
         } else if self.toggle.is_some() {
             View::Toggle
+        } else if self.yank.is_some() {
+            View::Yank
         } else if !self.menu.is_empty() {
             View::Menu
         } else if let Some(add) = &self.add {

@@ -68,7 +68,7 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
                     vec![
                         "INSPECT · 2 rows",
                         "Inspect / alpha",
-                        "j/k scroll · c copy · Esc close",
+                        "j/k scroll · y yank · Esc close",
                         "absent: q quit",
                     ],
                     b"?".to_vec(),
@@ -241,7 +241,7 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
             &["  j/k rows  / search  i inspect  m menu  Ctrl+p palette  ? help  q quit"]
         } else {
             &[
-                "  j/k rows  / search  Space mark  i inspect  r remove  m menu  Ctrl+p palette  ? help  q quit",
+                "  j/k rows  / search  Space mark  i inspect  y yank  r remove  m menu  Ctrl+p palette  ? help  q quit",
             ]
         };
         let status = rows - 1 - footer.len();
@@ -252,7 +252,7 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
         assert_eq!(
             lines[status],
             if compact {
-                "  Path and origin: i inspects, menu copies the full value"
+                "  Path and origin: i inspects, y yanks the full value"
             } else {
                 "  No active operation · Ctrl+r refreshes local state, config and providers"
             },
@@ -343,7 +343,7 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
             field("Origin", "git@github.com:org/alpha.git"),
             field("Branch", "main"),
             field("Changes", "1 modified"),
-            "j/k scroll · c copy · Esc close".to_owned(),
+            "j/k scroll · y yank · Esc close".to_owned(),
         ];
         let visible = expected
             .iter()
@@ -362,7 +362,7 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
             "{screen}"
         );
         assert!(
-            body.contains(&"j/k scroll · c copy · Esc close"),
+            body.contains(&"j/k scroll · y yank · Esc close"),
             "{screen}"
         );
 
@@ -400,7 +400,7 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
             [
                 "scroll",
                 "page up / down",
-                "copy a value…",
+                "yank …",
                 "close",
                 "close",
                 "help / quit"
@@ -3325,15 +3325,15 @@ fn inventory_bindings_refresh_atomically_and_keep_failures_sticky() {
             ),
             (vec!["NORMAL", "selected: alpha"], b"n".to_vec()),
             (vec!["selected: beta"], b"\x12x".to_vec()),
-            (vec!["pair: y refreshes", "selected: beta"], b"y".to_vec()),
+            (vec!["pair: o refreshes", "selected: beta"], b"o".to_vec()),
             (
                 vec![
                     "! Config refresh failed: [inventory.keys.normal] binds j to down and to refresh",
                 ],
                 b"?".to_vec(),
             ),
-            (vec!["HELP", "pair: y refresh"], b"\x1b".to_vec()),
-            (vec!["NORMAL", "absent: HELP"], b"y".to_vec()),
+            (vec!["HELP", "pair: o refresh"], b"\x1b".to_vec()),
+            (vec!["NORMAL", "absent: HELP"], b"o".to_vec()),
             (vec!["pair: z refreshes", "selected: beta"], b"q".to_vec()),
         ],
         24,
@@ -3341,7 +3341,7 @@ fn inventory_bindings_refresh_atomically_and_keep_failures_sticky() {
         1,
         |index| {
             let keys = match index {
-                3 => "down = [\"n\"]\nrefresh = [\"y\"]",
+                3 => "down = [\"n\"]\nrefresh = [\"o\"]",
                 4 => "refresh = [\"j\"]",
                 7 => "down = [\"n\"]\nrefresh = [\"z\"]",
                 _ => return,
@@ -4023,12 +4023,12 @@ fn inventory_menu_refresh_uses_effective_binding_and_preserves_filter() {
                 vec![
                     "NORMAL ·",
                     "/ alpha",
-                    "pair: y refreshes",
+                    "pair: o refreshes",
                     "selected: alpha",
                 ],
                 b"m".to_vec(),
             ),
-            (vec!["All actions"], b"y".to_vec()),
+            (vec!["All actions"], b"o".to_vec()),
             (
                 vec!["NORMAL ·", "/ alpha", "pair: z refreshes"],
                 b"m".to_vec(),
@@ -4042,7 +4042,7 @@ fn inventory_menu_refresh_uses_effective_binding_and_preserves_filter() {
         24,
         132,
         |action| match action {
-            1 => fs::write(&config, settings("y")).unwrap(),
+            1 => fs::write(&config, settings("o")).unwrap(),
             3 => fs::write(&config, settings("z")).unwrap(),
             _ => {}
         },
@@ -4080,7 +4080,7 @@ fn inventory_compact_hints_keep_actions_and_popup_exit_routes_visible() {
                 b"j\r".to_vec(),
             ),
             (
-                vec!["Inspect / alpha", "j/k scroll · c copy · Esc close"],
+                vec!["Inspect / alpha", "j/k scroll · y yank · Esc close"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -4257,13 +4257,14 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
         "{screen}"
     );
     assert_eq!(
-        right[..22],
+        right[..23],
         [
             "This row",
             "Enter         open session",
             "Space         mark",
             "i             inspect",
             "r             remove, keep registration",
+            "y             yank …",
             "w             worktrees …",
             "g             lazygit",
             "",
@@ -4631,7 +4632,7 @@ fn inventory_dialog_overrides_refresh_atomically_and_keep_all_exit_routes_reacha
             ),
             (vec!["Inspect / alpha", "pair: Ctrl+e close"], vec![2]),
             (vec!["NORMAL", "absent: INSPECT"], b"R".to_vec()),
-            (vec!["NORMAL ·", "pair: y refreshes"], b"m\x1bOP".to_vec()),
+            (vec!["NORMAL ·", "pair: o refreshes"], b"m\x1bOP".to_vec()),
             (
                 vec!["Keyboard / effective bindings", "pair: Ctrl+e close"],
                 vec![4],
@@ -4647,7 +4648,7 @@ fn inventory_dialog_overrides_refresh_atomically_and_keep_all_exit_routes_reacha
                 vec![4],
             ),
             (vec!["INSPECT", "absent: HELP"], vec![5]),
-            (vec!["NORMAL", "absent: INSPECT"], b"y".to_vec()),
+            (vec!["NORMAL", "absent: INSPECT"], b"o".to_vec()),
             (
                 vec!["refresh failed:", "must remain reachable"],
                 b"m".to_vec(),
@@ -4663,7 +4664,7 @@ fn inventory_dialog_overrides_refresh_atomically_and_keep_all_exit_routes_reacha
         100,
         1,
         |action| match action {
-            3 => fs::write(&config, settings("Ctrl+d", "\"Ctrl+a\"", "y")).unwrap(),
+            3 => fs::write(&config, settings("Ctrl+d", "\"Ctrl+a\"", "o")).unwrap(),
             11 => fs::write(&config, settings("Ctrl+b", "", "z")).unwrap(),
             _ => {}
         },
@@ -5208,7 +5209,7 @@ fn inventory_footer_leads_with_the_effective_clear_key_while_marks_exist() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_copy_value_sends_the_full_original_value_to_the_clipboard() {
+fn inventory_y_yanks_each_full_original_value_from_the_root_and_from_inspect() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -5233,36 +5234,53 @@ fn inventory_copy_value_sends_the_full_original_value_to_the_clipboard() {
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
         &[
             (
-                vec!["NORMAL · 1 row", "absent: Scanning", "selected: alpha"],
-                b"mjj\r".to_vec(),
+                vec![
+                    "NORMAL · 1 row",
+                    "absent: Scanning",
+                    "selected: alpha",
+                    "y yank",
+                ],
+                b"y".to_vec(),
             ),
             (
                 vec![
-                    "Copy value / alpha",
+                    "YANK",
+                    "Yank",
+                    "pair: p Path",
                     "pair: Path ~/repos/archive\\tcopy/alpha",
-                    "pair: Origin git@github.com:org/alpha.git",
+                    "pair: r Remote",
+                    "pair: Remote git@github.com:org/alpha.git",
+                    "pair: i Identity",
                     "pair: Identity github.com/org/alpha",
+                    "pair: b Branch",
+                    "j/k select · Enter copy · Esc close",
                 ],
-                b"\r".to_vec(),
+                b"p".to_vec(),
             ),
-            (vec!["Copied path of alpha"], b"i".to_vec()),
-            (vec!["Inspect / alpha", "c copy · Esc close"], b"c".to_vec()),
-            (vec!["Copy value / alpha"], b"j\r".to_vec()),
+            (vec!["Copied path of alpha", "NORMAL"], b"yr".to_vec()),
+            (vec!["Copied remote of alpha", "NORMAL"], b"i".to_vec()),
             (
-                vec!["Copied origin of alpha", "Inspect / alpha"],
+                vec!["Inspect / alpha", "y yank · Esc close", "absent: c copy"],
                 b"c".to_vec(),
             ),
-            (vec!["Copy value / alpha"], b"jj\r".to_vec()),
-            (vec!["Copied identity of alpha"], b"c".to_vec()),
-            (vec!["Copy value / alpha"], b"jjj\r".to_vec()),
-            (vec!["Copied branch of alpha"], b"\x1b".to_vec()),
+            (vec!["Inspect / alpha", "absent: YANK"], b"y".to_vec()),
+            (vec!["YANK", "pair: i Identity"], b"i".to_vec()),
+            (
+                vec!["Copied identity of alpha", "INSPECT", "absent: YANK"],
+                b"y".to_vec(),
+            ),
+            (vec!["YANK"], b"jjj\r".to_vec()),
+            (
+                vec!["Copied branch of alpha", "INSPECT", "absent: YANK"],
+                b"\x1b".to_vec(),
+            ),
             (vec!["NORMAL", "absent: INSPECT"], b"q".to_vec()),
         ],
         32,
         132,
         0,
         |action| {
-            if matches!(action, 2 | 5 | 7 | 9) {
+            if matches!(action, 2 | 3 | 7 | 9) {
                 values.push(fs::read(&copied).unwrap());
             }
         },
@@ -5288,7 +5306,7 @@ fn inventory_copy_value_sends_the_full_original_value_to_the_clipboard() {
         &[
             (
                 vec!["NORMAL · 1 row", "absent: Scanning", "selected: alpha"],
-                b"mjj\r\r".to_vec(),
+                b"yp".to_vec(),
             ),
             (
                 vec![
@@ -5301,6 +5319,163 @@ fn inventory_copy_value_sends_the_full_original_value_to_the_clipboard() {
         32,
         132,
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_y_lists_one_line_per_remote_and_r_yanks_the_first() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    let checkout = root.join("org/alpha");
+    init_repo(&checkout, "git@github.com:org/alpha.git", true);
+    // `mirror` sorts before `origin`, so origin leads by rule, not by Git's order.
+    run_git(
+        &checkout,
+        &[
+            "remote",
+            "add",
+            "mirror",
+            "https://bitbucket.org/org/alpha.git",
+        ],
+    );
+    let tools = temp.path().join("tools");
+    let copied = temp.path().join("copied");
+    desktop_stubs(
+        &tools,
+        &["pbcopy", "wl-copy", "xclip", "xsel", "clip"],
+        &format!("exec cat > {}", shell_word(&copied)),
+    );
+    warm_clipboard_stub(&tools);
+
+    let mut values = Vec::new();
+    run_inventory_pty_with_exit(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: alpha"],
+                b"y".to_vec(),
+            ),
+            (
+                vec![
+                    "YANK",
+                    "r Remote · origin",
+                    "pair: origin git@github.com:org/alpha.git",
+                    "Remote · mirror",
+                    "absent: r Remote · mirror",
+                    "pair: mirror https://bitbucket.org/org/alpha.git",
+                    "pair: i Identity",
+                ],
+                b"r".to_vec(),
+            ),
+            (
+                vec!["Copied remote origin of alpha", "absent: YANK"],
+                b"y".to_vec(),
+            ),
+            (vec!["YANK"], b"jj\r".to_vec()),
+            (
+                vec!["Copied remote mirror of alpha", "absent: YANK"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        0,
+        |action| {
+            if matches!(action, 2 | 4) {
+                values.push(fs::read(&copied).unwrap());
+            }
+        },
+    );
+    assert_eq!(
+        values,
+        [
+            b"git@github.com:org/alpha.git".to_vec(),
+            b"https://bitbucket.org/org/alpha.git".to_vec(),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_y_keeps_a_value_the_row_lacks_disabled_and_the_palette_lists_each_yank_once() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    init_repo_without_origin(&root.join("scratch"));
+    let tools = temp.path().join("tools");
+    let copied = temp.path().join("copied");
+    desktop_stubs(
+        &tools,
+        &["pbcopy", "wl-copy", "xclip", "xsel", "clip"],
+        &format!("exec cat > {}", shell_word(&copied)),
+    );
+    warm_clipboard_stub(&tools);
+
+    let mut values = Vec::new();
+    run_inventory_pty_with_exit(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: scratch"],
+                b"y".to_vec(),
+            ),
+            (
+                vec![
+                    "YANK",
+                    "pair: r Remote",
+                    "pair: Remote no",
+                    "no remote observed",
+                    "pair: Identity identity",
+                ],
+                b"r".to_vec(),
+            ),
+            (
+                vec!["Yank remote unavailable: no remote observed", "YANK"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: YANK"], b"\x10yank".to_vec()),
+            (
+                vec![
+                    "PALETTE",
+                    "pair: path y",
+                    "pair: y p",
+                    "pair: remote no",
+                    "pair: identity identity",
+                    "absent: Identity",
+                    "pair: y b",
+                    "absent: Copy value",
+                    "absent: Origin",
+                    "▸ Yank …",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["YANK", "pair: p Path", "absent: PALETTE"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: YANK"], b"\x10yank bra\r".to_vec()),
+            (
+                vec!["Copied branch of scratch", "NORMAL", "absent: PALETTE"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        0,
+        |action| {
+            if action == 7 {
+                values.push(fs::read(&copied).unwrap());
+            }
+        },
+    );
+    assert_eq!(values, [b"main".to_vec()]);
 }
 
 #[cfg(unix)]
@@ -5420,7 +5595,7 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
                     "This row · alpha",
                     "absent: clone, register",
                     "pair: repository i",
-                    "Copy value…",
+                    "Yank …",
                     "Open origin in browser",
                     "Worktrees…",
                     "pair: lazygit g",
@@ -5517,10 +5692,17 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
             (vec!["Inspect / alpha"], b"\x1b".to_vec()),
             (vec!["NORMAL", "absent: Inspect /"], b"mjj\r".to_vec()),
             (
-                vec!["Copy value / alpha", "Path", "Origin", "Identity", "Branch"],
+                vec![
+                    "YANK",
+                    "pair: p Path",
+                    "pair: r Remote",
+                    "pair: i Identity",
+                    "pair: b Branch",
+                    "absent: All actions",
+                ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["All actions", "absent: Copy value /"], b"j\r".to_vec()),
+            (vec!["NORMAL", "absent: YANK"], root_entry(3)),
             (
                 vec!["Open origin unavailable: no URL opener found"],
                 root_entry(4),
@@ -5942,10 +6124,10 @@ fn inventory_direct_bindings_cover_marks_copy_open_and_remote_actions() {
                 vec!["Opening https://github.com/org/alpha in the browser"],
                 b"y".to_vec(),
             ),
-            // Copy opens the Copy value menu alone; cancelling it returns to the table.
-            (vec!["Copy value / alpha", "Identity"], b"\x1b".to_vec()),
+            // Copy opens the Yank popup alone; cancelling it returns to the table.
+            (vec!["YANK", "pair: i Identity"], b"\x1b".to_vec()),
             (
-                vec!["NORMAL", "absent: Copy value /", "absent: All actions"],
+                vec!["NORMAL", "absent: YANK", "absent: All actions"],
                 b"e".to_vec(),
             ),
             // Remote opens its submenu alone; retry and archives run their entries.
@@ -6082,14 +6264,11 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
                 vec!["All actions", "absent: Repository actions /"],
                 b"b".to_vec(),
             ),
-            // Inspection: q is dead, so c opens the copy menu over Inspect.
+            // Inspection: q is dead, so y opens Yank over Inspect and closing it returns there.
             (vec!["NORMAL", "absent: All actions"], b"i".to_vec()),
-            (vec!["Inspect / beta", "pair: h close"], b"qc".to_vec()),
-            (vec!["Copy value / beta", "pair: b back"], b"b".to_vec()),
-            (
-                vec!["Inspect / beta", "absent: Copy value /"],
-                b"h".to_vec(),
-            ),
+            (vec!["Inspect / beta", "pair: h close"], b"qy".to_vec()),
+            (vec!["YANK", "pair: p Path"], b"\x1b".to_vec()),
+            (vec!["Inspect / beta", "absent: YANK"], b"h".to_vec()),
             // Search: Enter is dead, so a is typed into the query.
             (vec!["NORMAL", "absent: Inspect /"], b"/bet".to_vec()),
             (vec!["SEARCH ·", "pair: Ctrl+a accept"], b"\x1bOP".to_vec()),
@@ -6167,7 +6346,7 @@ fn inventory_moved_defaults_free_their_keys_and_confirmation_quit_can_sit_on_q()
         support::lager(&home, &config).arg("tui"),
         &[
             (vec!["NORMAL · 2 rows", "absent: Scanning"], b"kki".to_vec()),
-            // c moves up in Inspect instead of opening the copy menu.
+            // c moves up in Inspect while copy has no key.
             (vec!["Inspect /", "absent: c copy"], b"c?".to_vec()),
             (
                 vec![
@@ -11867,7 +12046,7 @@ fn highlighted_inventory_row(
                     .collect::<String>()
             };
             // The mark slot, then the session slot when sessions are shown.
-            let slot = [1, 3].into_iter().find(|&width| {
+            let slot = [3, 1].into_iter().find(|&width| {
                 start >= width
                     && MARK_SLOTS.contains(&line[start - width].0)
                     && (width == 1 || ["  ", "● "].contains(&text(start - 2, start).as_str()))

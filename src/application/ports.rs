@@ -510,6 +510,8 @@ pub trait WorktreeGit {
     fn commit(&self, repository: &Path, revision: &str) -> Option<String>;
     /// The names of the repository's remotes.
     fn remotes(&self, repository: &Path) -> Result<Vec<String>, String>;
+    /// The fetch URL of `remote`, after `url.<base>.insteadOf` rewrites.
+    fn remote_url(&self, repository: &Path, remote: &str) -> Result<String, String>;
     /// `git fetch <remote>`, leaving pruning to Git's configuration. Git's output goes to
     /// stderr; with `quiet` it is dropped and Git runs detached from the terminal, so it asks
     /// for no credentials there. The error is the first line of Git's complaint.
