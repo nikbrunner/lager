@@ -532,16 +532,19 @@ when a utility fails, and gives up after 2 seconds in total. Open origin hands a
 identity to `open` (macOS) or `xdg-open` without waiting for it, never the
 origin's own scheme; Windows has no opener. A missing or failing utility is
 explained in the status line and is not a failure.
-Add (`a`, or Add repository in the menu) takes one concrete reference through
+Add (`a`, or Add … in the menu and the palette) takes one concrete reference through
 the same parser as the CLI: shorthand, a canonical identity or a supported clone
-URL. Its letters are text; Enter previews and Esc closes the form.
+URL. Its letters are text; Enter previews and Esc closes the form. On a remote
+candidate row, Add holds the candidate's identity and opens on its preview.
 References with credentials, a query or a fragment are rejected without showing
 the value again: the field is emptied and only the reason remains. Any `*`
 rejects the reference as a wildcard; a wildcard or an unparsable reference keeps
 its text in the field for editing. The preview
-shows the identity, the configured destination, the checkout state observed there,
+shows the identity, the checkout state observed at the configured destination,
 the registration and any declared post-clone hook, then offers Register only,
-Clone only, Clone + register and Back to reference. Only a destination that does
+Clone only and Clone + register, each clone with the configured destination, and
+Back, which returns to the field with the reference kept. Esc closes Add from
+the preview. Only a destination that does
 not exist reads `missing`; a file, a symlink or a path that cannot be read reads
 `unreadable`; a directory reads `cloned` or `conflict` once the scan has observed
 a checkout there and `unknown` otherwise, either not observed yet or holding no
@@ -641,10 +644,8 @@ Closing the session the inventory runs in ends the inventory too. Lager saves it
 Remote discovery adds what the configured providers list to the table. It reads
 from providers and changes nothing: no registration, no clone, no hook.
 `tui --remote` starts with it on, and "Remote discovery…" in the menu turns it
-on and off. Opening Add turns it on when a provider is configured: the providers
-load while the reference is typed, and "Browse remote candidates" closes the
-form to show them. It stays on until it is disabled; cancelling Add leaves it
-on.
+on and off. It stays on until it is disabled. Add leaves it as it is; `a` on a
+candidate row opens Add on that candidate.
 
 Each provider is asked for its whole catalog and for the members of the wildcard
 declarations on its host. The rows are merged as `status --remote` merges them:

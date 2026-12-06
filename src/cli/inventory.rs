@@ -1755,7 +1755,8 @@ impl TerminalSession {
                                 worktrees::open(session, &mut selection, row, name);
                             }
                             Some(Action::Add) if view == View::Normal => {
-                                open_add(session, &mut selection);
+                                let row = selection.selected_row(&visible_rows);
+                                open_add(session, &mut selection, &report, row);
                             }
                             Some(Action::ToggleRegistration) if view == View::Normal => {
                                 let row = selection.selected_row(&visible_rows);
@@ -1830,51 +1831,15 @@ impl TerminalSession {
                                     return code;
                                 }
                             }
-                            // Opening Add turned remote discovery on; browsing only closes
-                            // the form.
-                            Some(Action::Accept)
-                                if view == View::AddInput
-                                    && selection.add.as_ref().is_some_and(|form| form.browse) =>
-                            {
-                                selection.add = None;
-                            }
                             Some(Action::Accept) if view == View::AddInput => {
-                                let form = selection.add.as_mut().expect("Add is open");
-                                match batch::add_preview(
-                                    &form.text,
-                                    &session.config,
-                                    &session.root,
-                                    &report.rows,
-                                    session.complete,
-                                    &LocalInventoryFilesystem,
-                                ) {
-                                    Ok(preview) => {
-                                        form.choice =
-                                            match preview.eligibility(AddChoice::CloneRegister) {
-                                                Eligibility::Unavailable(_) => 0,
-                                                _ => 2,
-                                            };
-                                        form.preview = Some(preview);
-                                        form.rejected = None;
-                                        selection.preview_fresh = true;
-                                    }
-                                    Err(reason) => {
-                                        if validate_reference_safety(&form.text).is_err() {
-                                            form.text.clear();
-                                        }
-                                        form.rejected = Some(reason);
-                                    }
-                                }
+                                preview_add(session, &mut selection, &report);
                             }
-                            Some(Action::Cancel) if view == View::AddInput => {
+                            Some(Action::Cancel)
+                                if matches!(view, View::AddInput | View::AddPreview) =>
+                            {
                                 selection.add = None;
                                 session.message =
                                     Some("Add cancelled · nothing changed".to_owned());
-                            }
-                            Some(Action::Cancel) if view == View::AddPreview => {
-                                if let Some(form) = selection.add.as_mut() {
-                                    form.preview = None;
-                                }
                             }
                             Some(action @ (Action::Up | Action::Down))
                                 if view == View::AddPreview =>
@@ -1889,14 +1854,6 @@ impl TerminalSession {
                             }
                             Some(Action::Accept) if view == View::AddPreview => {
                                 choose_add(session, &mut selection);
-                            }
-                            // Tab is the form's own focus key unless the input map binds it.
-                            None if view == View::AddInput
-                                && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) =>
-                            {
-                                if let Some(form) = selection.add.as_mut() {
-                                    form.browse = !form.browse;
-                                }
                             }
                             None if view == View::AddInput => {
                                 if let Some(form) = selection.add.as_mut() {
@@ -3072,20 +3029,21 @@ impl TerminalSession {
                     }
                     View::AddInput => {
                         if let Some(form) = &shown.add {
-                            draw_popup(
+                            draw_titled_popup(
                                 frame,
+                                frame.area(),
                                 POPUP,
-                                "Add / URL or reference",
-                                add_input_widget(form, popup_body_width(area, POPUP)),
+                                ["Add repository", "reference"],
+                                add_input_widget(form),
                                 format!(
-                                    "{} · Tab focus · {}",
+                                    "{} · {}",
                                     first_key_hint(
                                         bindings,
                                         Mode::Input,
                                         Action::Accept,
-                                        if form.browse { "browse" } else { "preview" }
+                                        "preview"
                                     ),
-                                    first_key_hint(bindings, Mode::Input, Action::Cancel, "back")
+                                    first_key_hint(bindings, Mode::Input, Action::Cancel, "close")
                                 ),
                             )
                         }
@@ -3126,7 +3084,14 @@ impl TerminalSession {
                             .areas(content);
                             frame.render_widget(Clear, popup);
                             frame.render_widget(Block::bordered().border_style(focus()), popup);
-                            frame.render_widget(bar("Add / preview", "lager", title.width), title);
+                            frame.render_widget(
+                                bar(
+                                    "Add repository",
+                                    &escape(trailing(&preview.identity, '/', 1)),
+                                    title.width,
+                                ),
+                                title,
+                            );
                             frame.render_widget(fields, fields_area);
                             frame.render_widget(choices, choices_area);
                             frame.render_widget(
@@ -3143,7 +3108,7 @@ impl TerminalSession {
                                         bindings,
                                         Mode::Confirmation,
                                         Action::Cancel,
-                                        "back"
+                                        "close"
                                     )
                                 ))
                                 .style(dim()),
@@ -3251,14 +3216,11 @@ impl View {
             | Self::WorktreeConfirm
             | Self::RemoteVisibilityConfirm => "CONFIRM",
             Self::Delete | Self::DeleteName => "DELETE",
+            Self::AddInput | Self::AddPreview => "ADD",
             Self::Worktrees | Self::WorktreeBlocked => "WORKTREES",
             Self::Batch => "RESULTS",
             Self::Help => "HELP",
-            Self::AddInput
-            | Self::AddPreview
-            | Self::WorktreeInput
-            | Self::RemoteCreateInput
-            | Self::RemoteRenameInput => "INPUT",
+            Self::WorktreeInput | Self::RemoteCreateInput | Self::RemoteRenameInput => "INPUT",
         }
     }
 
@@ -3376,10 +3338,18 @@ fn empty_inventory(session: &InventorySession, root_missing: bool) -> Text<'stat
     let mut next = Vec::new();
     if let Some(key) = session.bindings.keys(Mode::Normal, Action::Add).first() {
         next.push(Span::styled((*key).to_owned(), focus()));
-        next.push(Span::styled(
-            " adds one by reference or from your providers.",
-            dim(),
-        ));
+        next.push(Span::styled(" adds one by reference.", dim()));
+    }
+    if let Some(key) = session
+        .bindings
+        .keys(Mode::Normal, Action::ToggleDisplay)
+        .first()
+    {
+        if !next.is_empty() {
+            next.push(Span::raw(" "));
+        }
+        next.push(Span::styled(format!("{key} r"), focus()));
+        next.push(Span::styled(" lists your providers' repositories.", dim()));
     }
     if !session.remote.enabled() && session.remote_cached == 0 {
         next.push(Span::styled(
@@ -3907,10 +3877,22 @@ fn draw_popup_in(
     body: Paragraph<'static>,
     footer: String,
 ) {
+    draw_titled_popup(frame, area, cap, [title, "lager"], body, footer);
+}
+
+/// A popup whose title bar reads `left` and `right`.
+fn draw_titled_popup(
+    frame: &mut ratatui::Frame<'_>,
+    area: Rect,
+    cap: u16,
+    [left, right]: [&str; 2],
+    body: Paragraph<'static>,
+    footer: String,
+) {
     let [popup, title_area, content, footer_area] = popup_regions(area, cap, &body);
     frame.render_widget(Clear, popup);
     frame.render_widget(Block::bordered().border_style(focus()), popup);
-    frame.render_widget(bar(title, "lager", title_area.width), title_area);
+    frame.render_widget(bar(left, right, title_area.width), title_area);
     frame.render_widget(body, content);
     frame.render_widget(Paragraph::new(footer).style(dim()), footer_area);
 }
@@ -5248,7 +5230,7 @@ fn menu_entries(
                     String::new(),
                     true,
                 ),
-                keyed(Entry::Add, "Add repository"),
+                keyed(Entry::Add, "Add …"),
                 keyed(Entry::Filter, "Filter…"),
             ])
             .chain(github::create_line(session))
@@ -5631,8 +5613,8 @@ fn activate_menu_entry(
             refresh_all(session);
             None
         }
-        (Entry::Add, _) => {
-            open_add(session, selection);
+        (Entry::Add, row) => {
+            open_add(session, selection, report, row);
             return None;
         }
         (Entry::Filter, _) => {
@@ -6086,16 +6068,54 @@ fn select_hint(bindings: &Bindings, mode: Mode) -> String {
     paired_keys(&first(Action::Down), &first(Action::Up))
 }
 
-/// Opens the Add form. Opening it turns remote discovery on when a provider is configured, and
-/// it stays on when the form closes.
-fn open_add(session: &mut InventorySession, selection: &mut Selection) {
-    selection.add = Some(AddForm::default());
-    // Without a configured provider there is nothing to turn on.
-    if session.remote.enabled() || session.remote.providers().is_empty() {
-        return;
+/// Opens the Add form; on a remote candidate it holds the candidate and opens on its choices.
+fn open_add(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    report: &InventoryReport,
+    row: Option<&model::InventoryRow>,
+) {
+    let candidate = row
+        .filter(|row| row.checkout == model::CheckoutState::RemoteOnly)
+        .and_then(identity);
+    selection.add = Some(AddForm {
+        text: candidate.unwrap_or_default().to_owned().into(),
+        ..AddForm::default()
+    });
+    if candidate.is_some() {
+        preview_add(session, selection, report);
     }
-    enable_remote(session);
-    session.message = Some("Remote enabled by Add · providers loading".to_owned());
+}
+
+/// Previews the form's reference, or says why it is rejected.
+fn preview_add(session: &InventorySession, selection: &mut Selection, report: &InventoryReport) {
+    let Some(form) = selection.add.as_mut() else {
+        return;
+    };
+    match batch::add_preview(
+        &form.text,
+        &session.config,
+        &session.root,
+        &report.rows,
+        session.complete,
+        &LocalInventoryFilesystem,
+    ) {
+        Ok(preview) => {
+            form.choice = match preview.eligibility(AddChoice::CloneRegister) {
+                Eligibility::Unavailable(_) => 0,
+                _ => 2,
+            };
+            form.preview = Some(preview);
+            form.rejected = None;
+            selection.preview_fresh = true;
+        }
+        Err(reason) => {
+            if validate_reference_safety(&form.text).is_err() {
+                form.text.clear();
+            }
+            form.rejected = Some(reason);
+        }
+    }
 }
 
 fn enable_remote(session: &mut InventorySession) {
@@ -6183,24 +6203,21 @@ struct AddForm {
     rejected: Option<String>,
     preview: Option<AddPreview>,
     choice: usize,
-    /// The reference form focuses "Browse remote candidates" instead of the preview.
-    browse: bool,
 }
 
 /// A spacer and the four preview choices, kept in view before the fields.
 const ADD_CHOICES_HEIGHT: u16 = 5;
 
-/// The preview's choices in board order; the cursor index past them is "Back to reference".
+/// The preview's choices in board order; the cursor index past them is Back.
 const ADD_CHOICES: [AddChoice; 3] = [
     AddChoice::Register,
     AddChoice::Clone,
     AddChoice::CloneRegister,
 ];
 
-fn add_input_widget(form: &AddForm, width: u16) -> Paragraph<'static> {
-    let width = usize::from(width);
+fn add_input_widget(form: &AddForm) -> Paragraph<'static> {
     let mut lines = vec![
-        Line::styled("reference", dim()),
+        Line::styled("URL or reference", dim()),
         Line::from(form.text.spans(cursor())).style(focus()),
     ];
     if let Some(reason) = &form.rejected {
@@ -6209,11 +6226,6 @@ fn add_input_widget(form: &AddForm, width: u16) -> Paragraph<'static> {
             tint(Color::Red),
         ));
     }
-    lines.extend([
-        Line::default(),
-        choice_line("Preview destination", "", true, !form.browse, width),
-        choice_line("Browse remote candidates", "", true, form.browse, width),
-    ]);
     Paragraph::new(lines).wrap(Wrap { trim: false })
 }
 
@@ -6239,11 +6251,6 @@ fn add_preview_lines(
     };
     let fields = [
         ("identity", escape(&preview.identity), Style::default()),
-        (
-            "destination",
-            home_relative(&preview.destination, home),
-            Style::default(),
-        ),
         ("checkout", checkout.to_owned(), checkout_style),
         (
             "registration",
@@ -6270,11 +6277,18 @@ fn add_preview_lines(
     .collect::<Vec<_>>();
     let mut lines = vec![Line::default()];
     let width = usize::from(width);
+    let destination = home_relative(&preview.destination, home);
     for (index, action) in ADD_CHOICES.into_iter().enumerate() {
-        let (hint, enabled) = match preview.eligibility(action) {
-            Eligibility::Available => (String::new(), true),
-            Eligibility::Noop(reason) => (format!("no-op · {reason}"), true),
-            Eligibility::Unavailable(reason) => (reason.to_owned(), false),
+        let (reason, enabled) = match preview.eligibility(action) {
+            Eligibility::Available => (None, true),
+            Eligibility::Noop(reason) => (Some(format!("no-op · {reason}")), true),
+            Eligibility::Unavailable(reason) => (Some(reason.to_owned()), false),
+        };
+        let hint = match (action, reason) {
+            (AddChoice::Register, None) => "writes the registration, no checkout".to_owned(),
+            (AddChoice::Register, Some(reason)) => reason,
+            (_, None) => destination.clone(),
+            (_, Some(reason)) => format!("{destination} · {reason}"),
         };
         lines.push(choice_line(
             action.label(),
@@ -6285,8 +6299,8 @@ fn add_preview_lines(
         ));
     }
     lines.push(choice_line(
-        "Back to reference",
-        "",
+        "Back",
+        "to the reference",
         true,
         choice == ADD_CHOICES.len(),
         width,

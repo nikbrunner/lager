@@ -1724,8 +1724,14 @@ fn inventory_empty_and_partial_states_follow_the_canvas_at_both_sizes() {
             "{screen}"
         );
         assert_eq!(
-            lines[9],
-            "  a adds one by reference or from your providers. Nothing has been contacted.",
+            lines[9..]
+                .iter()
+                .take_while(|line| !line.is_empty())
+                .map(|line| line.trim())
+                .collect::<Vec<_>>()
+                .join(" "),
+            "a adds one by reference. t r lists your providers' repositories. \
+             Nothing has been contacted.",
             "{screen}"
         );
         assert_eq!(
@@ -5607,8 +5613,8 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
                     "Selection · 0 marked",
                     "absent: marks the row",
                     "Inventory",
-                    "Add repository",
-                    "pair: repository a",
+                    "Add …",
+                    "pair: … a",
                     "pair: Filter… f",
                     "pair: discovery… off",
                     "pair: all Ctrl+r",
@@ -5735,7 +5741,7 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
                 vec!["Marked visible concrete rows", "1 marked · 0 hidden"],
                 root_entry(7),
             ),
-            (vec!["Add / URL or reference"], b"\x1b".to_vec()),
+            (vec!["URL or reference"], b"\x1b".to_vec()),
             (
                 vec!["Add cancelled · nothing changed", "absent: Add /"],
                 root_entry(8),
@@ -6555,7 +6561,7 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
             // Input: Enter is dead, so a is typed into the reference.
             (vec!["NORMAL ·", "absent: / beta"], b"a".to_vec()),
             (
-                vec!["Add / URL or reference", "pair: Ctrl+p preview"],
+                vec!["URL or reference", "pair: Ctrl+p preview"],
                 b"\x1bOP".to_vec(),
             ),
             (
@@ -6566,19 +6572,21 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
                 b"h".to_vec(),
             ),
             (
-                vec!["Add / URL or reference", "absent: Keyboard /"],
+                vec!["URL or reference", "absent: Keyboard /"],
                 b"github.com/org/gamm\ra".to_vec(),
             ),
             (
-                vec!["github.com/org/gamma", "absent: Add / preview"],
+                vec!["github.com/org/gamma", "absent: to the reference"],
                 vec![16],
             ),
-            (vec!["Add / preview", "pair: n back"], b"n".to_vec()),
+            (vec!["to the reference", "pair: n close"], b"n".to_vec()),
             (
-                vec!["Add / URL or reference", "absent: Add / preview"],
-                b"\x1b".to_vec(),
+                vec![
+                    "Add cancelled · nothing changed",
+                    "absent: URL or reference",
+                ],
+                b"q".to_vec(),
             ),
-            (vec!["Add cancelled · nothing changed"], b"q".to_vec()),
         ],
         60,
         132,
@@ -7328,8 +7336,8 @@ fn inventory_add_follows_its_boards_with_one_hint_row_over_an_empty_hint_bar() {
                 (vec!["NORMAL · 0 rows", "absent: Scanning"], b"a".to_vec()),
                 (
                     vec![
-                        "Add / URL or reference",
-                        "Enter preview · Tab focus · Esc back",
+                        "URL or reference",
+                        "Enter preview · Esc close",
                         "absent: q quit",
                     ],
                     b"org/*\r".to_vec(),
@@ -7337,16 +7345,16 @@ fn inventory_add_follows_its_boards_with_one_hint_row_over_an_empty_hint_bar() {
                 (
                     vec![
                         "Rejected: wildcards are not accepted",
-                        "Enter preview · Tab focus · Esc back",
+                        "Enter preview · Esc close",
                         "absent: q quit",
                     ],
                     [vec![0x7f; 5], b"org/link\r".to_vec()].concat(),
                 ),
                 (
                     vec![
-                        "Add / preview",
+                        "to the reference",
                         "pair: checkout unreadable",
-                        "j/k select · Enter choose · Esc back",
+                        "j/k select · Enter choose · Esc close",
                         "absent: q quit",
                     ],
                     b"kkkkj\r".to_vec(),
@@ -7354,12 +7362,11 @@ fn inventory_add_follows_its_boards_with_one_hint_row_over_an_empty_hint_bar() {
                 (
                     vec![
                         "Clone only unavailable: destination is unreadable",
-                        "j/k select · Enter choose · Esc back",
+                        "j/k select · Enter choose · Esc close",
                         "absent: q quit",
                     ],
                     b"\x1b".to_vec(),
                 ),
-                (vec!["Add / URL or reference"], b"\x1b".to_vec()),
                 (
                     vec!["NORMAL", "Add cancelled · nothing changed"],
                     b"q".to_vec(),
@@ -7388,26 +7395,46 @@ fn inventory_add_follows_its_boards_with_one_hint_row_over_an_empty_hint_bar() {
             (screen, body)
         };
         let (screen, body) = frame(1);
-        for line in [
-            "reference",
-            "Preview destination",
-            "Browse remote candidates",
-            "Enter preview · Tab focus · Esc back",
-        ] {
+        for line in ["URL or reference", "Enter preview · Esc close"] {
             assert!(body.iter().any(|body| body == line), "{line}:\n{screen}");
         }
-        for absent in ["Shorthand", "Cancel", "type text"] {
+        for absent in [
+            "Shorthand",
+            "Cancel",
+            "type text",
+            "Preview destination",
+            "Browse remote candidates",
+        ] {
             assert!(!screen.contains(absent), "{absent}:\n{screen}");
         }
+        assert!(screen_has_pair(&screen, "repository reference"), "{screen}");
         for index in [3, 4] {
             let (screen, body) = frame(index);
-            for line in [
-                "Register only",
-                "Back to reference",
-                "j/k select · Enter choose · Esc back",
+            assert!(screen_has_pair(&screen, "repository link"), "{screen}");
+            for (label, hint) in [
+                ("Register only", "writes the registration, no checkout"),
+                ("Clone only", "~/repos/org/link · destination is unreadable"),
+                (
+                    "Clone + register",
+                    "~/repos/org/link · destination is unreadable",
+                ),
+                ("Back", "to the reference"),
             ] {
-                assert!(body.iter().any(|body| body == line), "{line}:\n{screen}");
+                assert!(
+                    body.iter()
+                        .any(|body| body.starts_with(label) && body.ends_with(hint)),
+                    "{label} {hint}:\n{screen}"
+                );
             }
+            assert!(
+                body.iter()
+                    .any(|body| body == "j/k select · Enter choose · Esc close"),
+                "{screen}"
+            );
+            assert!(
+                !body.iter().any(|body| body.starts_with("destination")),
+                "{screen}"
+            );
             for (label, value) in [
                 ("identity", "github.com/org/link"),
                 ("checkout", "unreadable"),
@@ -7458,10 +7485,9 @@ fn inventory_add_rejects_wildcards_and_credentials_without_showing_them() {
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"a".to_vec()),
             (
                 vec![
-                    "INPUT · 1 row",
-                    "Add / URL or reference",
-                    "Browse remote candidates",
-                    "Enter preview · Tab focus · Esc back",
+                    "ADD · 1 row",
+                    "URL or reference",
+                    "Enter preview · Esc close",
                     "absent: marked row",
                 ],
                 b"acme/*\r".to_vec(),
@@ -7470,7 +7496,7 @@ fn inventory_add_rejects_wildcards_and_credentials_without_showing_them() {
                 vec![
                     "Rejected: wildcards are not accepted",
                     "acme/*█",
-                    "absent: Add / preview",
+                    "absent: to the reference",
                 ],
                 [vec![0x7f; 6], b"org/*/repo\r".to_vec()].concat(),
             ),
@@ -7479,7 +7505,7 @@ fn inventory_add_rejects_wildcards_and_credentials_without_showing_them() {
                     "Rejected: wildcards are not accepted",
                     "org/*/repo█",
                     "absent: acme/*",
-                    "absent: Add / preview",
+                    "absent: to the reference",
                 ],
                 [
                     vec![0x7f; 10],
@@ -7493,7 +7519,7 @@ fn inventory_add_rejects_wildcards_and_credentials_without_showing_them() {
                     "absent: hunter2",
                     "absent: user:",
                     "absent: org/*/repo",
-                    "absent: Add / preview",
+                    "absent: to the reference",
                 ],
                 b"org/beta?token=s3cr3t".to_vec(),
             ),
@@ -7510,7 +7536,7 @@ fn inventory_add_rejects_wildcards_and_credentials_without_showing_them() {
                 b"\r".to_vec(),
             ),
             (
-                vec!["Rejected:", "absent: #frag", "absent: Add / preview"],
+                vec!["Rejected:", "absent: #frag", "absent: to the reference"],
                 b"https://user:secret-token-123@github.com/org/*".to_vec(),
             ),
             (
@@ -7525,7 +7551,7 @@ fn inventory_add_rejects_wildcards_and_credentials_without_showing_them() {
                     "Rejected: repository reference is malformed",
                     "absent: secret-token-123",
                     "absent: user",
-                    "absent: Add / preview",
+                    "absent: to the reference",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -7566,7 +7592,7 @@ fn inventory_cancelled_add_changes_nothing_and_keeps_query_cursor_and_marks() {
     let kept = vec![
         "NORMAL · 2 rows",
         "Add cancelled · nothing changed",
-        "absent: Add /",
+        "absent: Add repository",
         "1 marked · 1 hidden",
         "/ org/alpha",
         "selected: alpha1",
@@ -7586,12 +7612,12 @@ fn inventory_cancelled_add_changes_nothing_and_keeps_query_cursor_and_marks() {
                 b"a".to_vec(),
             ),
             (
-                vec!["Add / URL or reference", "absent: target of Add"],
+                vec!["URL or reference", "absent: target of Add"],
                 b"qam/new\r".to_vec(),
             ),
             (
                 vec![
-                    "Add / preview",
+                    "to the reference",
                     "absent: Reference",
                     "pair: identity github.com/qam/new",
                     "~/repos/qam/new",
@@ -7602,27 +7628,23 @@ fn inventory_cancelled_add_changes_nothing_and_keeps_query_cursor_and_marks() {
                     "Register only",
                     "Clone only",
                     "Clone + register",
-                    "Back to reference",
-                    "j/k select · Enter choose · Esc back",
+                    "to the reference",
+                    "j/k select · Enter choose · Esc close",
                 ],
                 b"kkkkjjj\r".to_vec(),
             ),
             (
-                vec!["Add / URL or reference", "qam/new", "absent: Add / preview"],
+                vec!["URL or reference", "qam/new", "absent: to the reference"],
                 b"\x1b".to_vec(),
             ),
             (kept.clone(), b"mjjjjjjj\r".to_vec()),
             (
-                vec!["Add / URL or reference", "absent: qam/new"],
+                vec!["URL or reference", "absent: qam/new"],
                 b"x/y\r".to_vec(),
             ),
             (
-                vec!["Add / preview", "pair: identity github.com/x/y"],
+                vec!["to the reference", "pair: identity github.com/x/y"],
                 b"q".to_vec(),
-            ),
-            (
-                vec!["Add / URL or reference", "x/y", "absent: Add / preview"],
-                b"\x1b".to_vec(),
             ),
             (kept, b"q".to_vec()),
         ],
@@ -7682,13 +7704,13 @@ fn inventory_add_never_offers_an_unknown_destination_as_missing() {
         ("org/fresh", "pair: checkout missing", "", ""),
     ] {
         actions.push((
-            vec!["Add / URL or reference"],
+            vec!["URL or reference"],
             format!("{reference}\r").into_bytes(),
         ));
         if clone_only.is_empty() {
             actions.push((
                 vec![
-                    "Add / preview",
+                    "to the reference",
                     checkout,
                     "absent: destination conflicts",
                     "absent: destination is unreadable",
@@ -7698,21 +7720,15 @@ fn inventory_add_never_offers_an_unknown_destination_as_missing() {
             ));
         } else {
             actions.extend([
-                (vec!["Add / preview", checkout], b"kkkkj\r".to_vec()),
-                (vec!["Add / preview", clone_only], b"j\r".to_vec()),
-                (vec!["Add / preview", clone_register], b"\x1b".to_vec()),
+                (vec!["to the reference", checkout], b"kkkkj\r".to_vec()),
+                (vec!["to the reference", clone_only], b"j\r".to_vec()),
+                (vec!["to the reference", clone_register], b"\x1b".to_vec()),
             ]);
         }
-        actions.extend([
-            (
-                vec!["Add / URL or reference", "absent: Add / preview"],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["NORMAL", "Add cancelled · nothing changed"],
-                b"a".to_vec(),
-            ),
-        ]);
+        actions.push((
+            vec!["NORMAL", "Add cancelled · nothing changed"],
+            b"a".to_vec(),
+        ));
     }
     actions.pop();
     actions.push((
@@ -7763,10 +7779,10 @@ fn inventory_add_stays_usable_while_a_probe_is_pending_and_keeps_its_state_unkno
                 vec!["Scanning local repositories", "arrives", "pending"],
                 b"a".to_vec(),
             ),
-            (vec!["Add / URL or reference"], b"org/arrives\r".to_vec()),
+            (vec!["URL or reference"], b"org/arrives\r".to_vec()),
             (
                 vec![
-                    "Add / preview",
+                    "to the reference",
                     "pair: checkout unknown",
                     "pending",
                     "checkout state is unknown until it is observed",
@@ -7780,7 +7796,6 @@ fn inventory_add_stays_usable_while_a_probe_is_pending_and_keeps_its_state_unkno
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["Add / URL or reference"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL", "Add cancelled · nothing changed", "pending"],
                 b"q".to_vec(),
@@ -7815,12 +7830,12 @@ fn inventory_add_registers_a_typed_reference_through_the_batch_and_keeps_marks()
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"kk a".to_vec()),
             (
-                vec!["Add / URL or reference", "absent: target of Add"],
+                vec!["URL or reference", "absent: target of Add"],
                 format!("{reference}\r").into_bytes(),
             ),
             (
                 vec![
-                    "Add / preview",
+                    "to the reference",
                     "pair: identity github.com/org/beta",
                     "pair: checkout missing",
                     "pair: registration unregistered",
@@ -7936,12 +7951,12 @@ fn inventory_clone_register_hands_the_terminal_to_git_and_returns_with_the_new_s
         &[
             (vec!["NORMAL · 0 rows", "absent: Scanning"], b"a".to_vec()),
             (
-                vec!["Add / URL or reference"],
+                vec!["URL or reference"],
                 format!("{reference}\r").into_bytes(),
             ),
             (
                 vec![
-                    "Add / preview",
+                    "to the reference",
                     "~/repos/beta",
                     "pair: checkout missing",
                     "pair: registration unregistered",
@@ -8439,7 +8454,7 @@ fn inventory_clone_register_on_a_matching_checkout_registers_without_cloning() {
             ),
             (
                 vec![
-                    "Add / preview",
+                    "to the reference",
                     "pair: checkout cloned",
                     "pair: registration unregistered",
                 ],
@@ -8498,11 +8513,11 @@ fn inventory_add_blocks_a_clone_whose_destination_appeared_after_the_preview() {
         &[
             (vec!["NORMAL · 0 rows", "absent: Scanning"], b"a".to_vec()),
             (
-                vec!["Add / URL or reference"],
+                vec!["URL or reference"],
                 format!("{reference}\r").into_bytes(),
             ),
             (
-                vec!["Add / preview", "pair: checkout missing"],
+                vec!["to the reference", "pair: checkout missing"],
                 b"kkkkjj\r".to_vec(),
             ),
             (
@@ -8731,13 +8746,13 @@ fn inventory_keeps_keys_typed_at_it_when_a_suspend_starts_no_child() {
         &[
             (vec!["NORMAL · 0 rows", "absent: Scanning"], b"a".to_vec()),
             (
-                vec!["Add / URL or reference"],
+                vec!["URL or reference"],
                 format!("{reference}\r").into_bytes(),
             ),
             // The target is stale, so no child starts: the second Enter belongs to the
             // inventory and closes the outcomes.
             (
-                vec!["Add / preview", "pair: checkout missing"],
+                vec!["to the reference", "pair: checkout missing"],
                 b"kkkkjj\r\r".to_vec(),
             ),
             (
@@ -10872,19 +10887,12 @@ fn inventory_keys_typed_before_the_add_preview_is_drawn_never_choose_in_it() {
     let home = temp.path().join("home");
     let root = home.join("repos");
     let config = temp.path().join("config.toml");
-    let original = "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n";
+    let original = "root = \"repos\"\n";
     fs::write(&config, original).unwrap();
     fs::create_dir_all(&root).unwrap();
-    // Opening Add asks the provider: a stub answers with an empty catalog.
-    let tools = temp.path().join("tools");
-    desktop_stubs(
-        &tools,
-        &["gh"],
-        r#"echo '[{"data":{"viewer":{"repositories":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}]'"#,
-    );
 
     run_inventory_pty_actions(
-        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        support::lager(&home, &config).arg("tui"),
         &[
             // The second Enter would choose the focused Clone + register.
             (
@@ -10893,15 +10901,11 @@ fn inventory_keys_typed_before_the_add_preview_is_drawn_never_choose_in_it() {
             ),
             (
                 vec![
-                    "Add / preview",
+                    "to the reference",
                     "github.com/org/fresh",
                     "Clone + register",
                     "absent: Batch /",
                 ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["Add / URL or reference", "absent: Add / preview"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -13181,7 +13185,7 @@ fn inventory_add_reference_and_search_edit_at_the_cursor() {
         &[
             (POPUP_READY.to_vec(), b"a".to_vec()),
             (
-                vec!["INPUT · 1 row", "Add / URL or reference"],
+                vec!["ADD · 1 row", "URL or reference"],
                 b"org/cre\x1b[D\x1b[Do".to_vec(),
             ),
             (
@@ -14796,11 +14800,12 @@ fn inventory_add_shows_a_failed_provider_as_its_status() {
         &[
             (
                 vec!["NORMAL · 5 rows · 1 problem", "bitbucket.org: failed"],
-                b"a".to_vec(),
+                b"jja".to_vec(),
             ),
             (
                 vec![
-                    "Enter preview · Tab focus · Esc back",
+                    "URL or reference",
+                    "Enter preview · Esc close",
                     "! bitbucket.org failed: bitbucket request failed",
                 ],
                 b"\x1b".to_vec(),
@@ -14944,19 +14949,126 @@ fn inventory_remote_disable_hides_candidates_removes_their_marks_and_keeps_the_c
 
 #[cfg(unix)]
 #[test]
-fn inventory_opening_add_enables_remote_and_cancelling_add_leaves_it_on() {
+fn inventory_a_on_a_remote_candidate_prefills_add_and_goes_straight_to_its_choices() {
     let fixture = RemoteFixture::new();
     let original = fs::read_to_string(&fixture.config).unwrap();
-    fixture.hold_gh();
-    fixture.bitbucket.hold();
-    let wait_for_requests = || {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while fixture.gh_requests() < 1 || fixture.bitbucket.requests() < 1 {
-            assert!(Instant::now() < deadline, "opening Add asked no provider");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
-    let mut frames = Vec::new();
+    run_inventory_pty_actions(
+        &mut fixture.command(&["tui", "--remote"]),
+        &[
+            (REMOTE_READY.to_vec(), b"/zebra\r".to_vec()),
+            (
+                vec!["remote only", "absent: github.com/org/explicit"],
+                b"a".to_vec(),
+            ),
+            (
+                vec![
+                    "ADD · ",
+                    "Add repository",
+                    "github.com/me/zebra",
+                    "registration",
+                    "hook",
+                    "Register only",
+                    "writes the registration, no checkout",
+                    "Clone only",
+                    "Clone + register",
+                    "to the reference",
+                    "j/k select · Enter choose · Esc close",
+                    "absent: URL or reference",
+                    "absent: destination",
+                ],
+                b"j\r".to_vec(),
+            ),
+            // Back returns to the reference field with the candidate filled in.
+            (
+                vec![
+                    "Add repository",
+                    "URL or reference",
+                    "github.com/me/zebra█",
+                    "Enter preview · Esc close",
+                    "absent: Register only",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["Register only", "to the reference"], b"\x1b".to_vec()),
+            // Esc on the choices closes Add, and discovery stays on.
+            (
+                [
+                    &REMOTE_READY[1..],
+                    &["Add cancelled · nothing changed", "absent: Add repository"][..],
+                ]
+                .concat(),
+                [&[16][..], b"add"].concat(),
+            ),
+            // The palette's Add opens on the candidate too.
+            (vec!["Add …", "pair: … a"], b"\r".to_vec()),
+            (
+                vec!["Add repository", "github.com/me/zebra", "to the reference"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Add cancelled · nothing changed", "absent: Add repository"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(fs::read_to_string(&fixture.config).unwrap(), original);
+    assert!(!fixture.root.join("me/zebra").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_on_a_cloned_row_opens_add_empty_and_leaves_remote_off() {
+    let fixture = RemoteFixture::new();
+    run_inventory_pty_actions(
+        &mut fixture.command(&["tui"]),
+        &[
+            (
+                vec!["NORMAL · 2 rows", "Local + declarations · remote off"],
+                b"/local\r".to_vec(),
+            ),
+            (
+                vec!["~/repos/org/local", "absent: github.com/org/explicit"],
+                b"a".to_vec(),
+            ),
+            (
+                vec![
+                    "ADD · ",
+                    "Add repository",
+                    "reference",
+                    "URL or reference",
+                    "Enter preview · Esc close",
+                    "Local + declarations · remote off",
+                    "absent: github.com/org/local█",
+                    "absent: Register only",
+                    "absent: Browse remote candidates",
+                    "absent: loading",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec![
+                    "Add cancelled · nothing changed",
+                    "Local + declarations · remote off",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        (fixture.gh_requests(), fixture.bitbucket.requests()),
+        (0, 0)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_add_leaves_remote_discovery_as_it_was() {
+    let fixture = RemoteFixture::new();
+    let original = fs::read_to_string(&fixture.config).unwrap();
     run_inventory_pty_with_exit_observing(
         &mut fixture.command(&["tui"]),
         &[
@@ -14964,75 +15076,76 @@ fn inventory_opening_add_enables_remote_and_cancelling_add_leaves_it_on() {
                 vec!["NORMAL · 2 rows", "Local + declarations · remote off"],
                 b"kka".to_vec(),
             ),
-            // AddInput: the form is open, the providers load, typing works meanwhile.
+            // Off stays off: Add asks no provider, typing works.
             (
                 vec![
-                    "INPUT · 2 rows",
-                    "Add / URL or reference",
-                    "bitbucket.org: loading…",
-                    "github.com: loading…",
-                    "Remote enabled by Add · providers loading",
-                    "absent: typed input works",
+                    "ADD · 2 rows",
+                    "URL or reference",
+                    "Local + declarations · remote off",
+                    "absent: loading",
+                    "absent: Remote enabled",
                 ],
                 b"org/thing".to_vec(),
             ),
-            (vec!["org/thing█", "github.com: loading…"], b"\x1b".to_vec()),
-            // Cancelling Add leaves remote discovery on.
+            (vec!["org/thing█"], b"\x1b".to_vec()),
             (
                 vec![
                     "NORMAL · 2 rows",
                     "Add cancelled · nothing changed",
-                    "Local: ready",
-                    "bitbucket.org: loading…",
-                    "github.com: loading…",
-                    "absent: Add / URL",
+                    "Local + declarations · remote off",
+                    "absent: URL or reference",
                 ],
-                b"j".to_vec(),
+                b"t".to_vec(),
             ),
-            (REMOTE_READY.to_vec(), b"a".to_vec()),
-            // Opening Add again asks no provider; "Browse remote candidates" closes the form.
+            // Candidates come with t r, and a on one opens Add on it.
+            (vec!["r [ ] Remotes"], b"r\x1b".to_vec()),
+            (REMOTE_READY.to_vec(), b"/org/local\r".to_vec()),
+            // With discovery on, a on a cloned row still opens Add empty.
+            (
+                vec!["~/repos/org/local", "absent: remote only"],
+                b"a".to_vec(),
+            ),
+            (
+                vec![
+                    "URL or reference",
+                    "absent: github.com/org/local█",
+                    "absent: to the reference",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Add cancelled · nothing changed"],
+                b"\x7f/zebra\r".to_vec(),
+            ),
+            (
+                vec!["remote only", "absent: github.com/org/explicit"],
+                b"a".to_vec(),
+            ),
+            (
+                vec!["github.com/me/zebra", "to the reference"],
+                b"\x1b".to_vec(),
+            ),
+            // On stays on.
             (
                 [
                     &REMOTE_READY[1..],
-                    &[
-                        "Add / URL or reference",
-                        "Browse remote candidates",
-                        "absent: closes this form",
-                        "absent: Remote enabled by Add",
-                    ][..],
+                    &["Add cancelled · nothing changed", "absent: Add repository"][..],
                 ]
                 .concat(),
-                b"\t\r".to_vec(),
-            ),
-            (
-                [&REMOTE_READY[..], &["absent: Add / URL"][..]].concat(),
                 b"q".to_vec(),
             ),
         ],
         32,
         132,
         0,
-        |action, _, frame| {
-            frames.push(screen_text(frame, 32, 132));
-            match action {
-                0 => assert_eq!(
+        |action, _, _| {
+            if action < 4 {
+                assert_eq!(
                     (fixture.gh_requests(), fixture.bitbucket.requests()),
                     (0, 0)
-                ),
-                2 => wait_for_requests(),
-                3 => {
-                    fixture.release_gh();
-                    fixture.bitbucket.open_from(0);
-                }
-                _ => {}
+                );
             }
         },
-    );
-    let lines = frames[1].lines().collect::<Vec<_>>();
-    assert!(
-        lines[1].starts_with("  Local: ready · bitbucket.org: loading… "),
-        "{}",
-        frames[1]
     );
     assert_eq!(
         (fixture.gh_requests(), fixture.bitbucket.requests()),
@@ -15045,7 +15158,7 @@ fn inventory_opening_add_enables_remote_and_cancelling_add_leaves_it_on() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_opening_add_from_the_menu_enables_remote_and_without_providers_asks_nothing() {
+fn inventory_opening_add_from_the_menu_leaves_remote_off_and_without_providers_asks_nothing() {
     let fixture = RemoteFixture::new();
     run_inventory_pty_actions(
         &mut fixture.command(&["tui"]),
@@ -15055,11 +15168,14 @@ fn inventory_opening_add_from_the_menu_enables_remote_and_without_providers_asks
                 b"kkmjjjjjjj\r".to_vec(),
             ),
             (
-                [&REMOTE_READY[1..], &["Add / URL or reference"][..]].concat(),
+                vec!["URL or reference", "Local + declarations · remote off"],
                 b"\x1b".to_vec(),
             ),
             (
-                [&REMOTE_READY[..], &["Add cancelled · nothing changed"][..]].concat(),
+                vec![
+                    "Add cancelled · nothing changed",
+                    "Local + declarations · remote off",
+                ],
                 b"q".to_vec(),
             ),
         ],
@@ -15068,7 +15184,7 @@ fn inventory_opening_add_from_the_menu_enables_remote_and_without_providers_asks
     );
     assert_eq!(
         (fixture.gh_requests(), fixture.bitbucket.requests()),
-        (2, 2)
+        (0, 0)
     );
 
     // No provider configured: remote stays off, nothing is asked, nothing is a problem.
@@ -15084,7 +15200,7 @@ fn inventory_opening_add_from_the_menu_enables_remote_and_without_providers_asks
             (vec!["NORMAL · 0 rows", "absent: Scanning"], b"a".to_vec()),
             (
                 vec![
-                    "Add / URL or reference",
+                    "URL or reference",
                     "Scan complete · 0 repositories · 0 declarations",
                     "absent: nothing is saved yet",
                     "Local + declarations · remote off",

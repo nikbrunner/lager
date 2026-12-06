@@ -298,8 +298,8 @@ clears the session line of a worktree's plan or removal summary.
 Input settings drive the Add reference form: accept previews the reference,
 cancel closes the form, plus help and quit, with Enter, Esc, F1 and Ctrl-Q as
 defaults; its letters remain text. The Add preview uses the confirmation
-settings: up and down move between its choices, accept chooses and cancel returns
-to the reference.
+settings: up and down move between its choices, accept chooses and cancel closes
+Add.
 
 Every mode is validated when the inventory starts and on every refresh. An
 unknown mode or action name, a key bound to two actions in one mode, an explicit
