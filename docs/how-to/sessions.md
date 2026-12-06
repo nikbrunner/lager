@@ -73,12 +73,12 @@ lager worktree remove ~/repos/org/project.worktrees/hotfix --close-session
 
 `--create-session` on `add` creates the session without switching Rex to it. The [worktrees how-to](worktrees.md#start-a-topic-in-its-own-session) has the details.
 
-In the inventory, press `w` on a repository. The Worktrees popup marks each worktree that has a session with `●`, and `s` opens the selected one. Its plan and its removal summary carry a ticked session line:
+In the inventory, press `w` on a repository. The Worktrees popup marks each worktree that has a session with `●`, and Enter opens the selected one. Its plan and its Delete popup carry a session line:
 
-- Create worktree with `[x] Open session` creates the worktree, opens its session, closes the inventory and prints both lines. The second reads `Switched to session LABEL` when a session for that path was still running.
-- A removal with `[x] Close session` closes the session once Git has removed the worktree. The inventory stays open.
+- Create worktree with `[x] Open session` creates the worktree, opens its session, closes the inventory and prints both lines. The second reads `Switched to session LABEL` when a session for that path was still running. Press `s` in the plan to clear the tick for that worktree.
+- `d` with `[x] Close session` ticked closes the session once Git has removed the worktree. The inventory stays open.
 
-Press `s` in the plan or the summary to clear the tick for that worktree. A blocked removal leaves the session running and shows it as open. The [CLI reference](../reference/cli.md#sessions-in-the-worktrees-popup) lists every outcome.
+A blocked removal leaves the session running and shows it as open. The [CLI reference](../reference/cli.md#sessions-in-the-worktrees-popup) lists every outcome.
 
 ## Close a session
 

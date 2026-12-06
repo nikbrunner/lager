@@ -15,7 +15,7 @@ use super::text::TextInput;
 use super::worktrees::Native;
 use super::{
     InventoryReport, InventorySession, Selection, View, WIDE_POPUP, abbreviate, acknowledgment,
-    bar, choice_line, column_chunks, dim, field_lines, first_key_hint, focus, github,
+    bar, cell_chunks, choice_line, column_chunks, dim, field_lines, first_key_hint, focus, github,
     home_relative, model, path_first_lines, popup_body_width, popup_regions, preview_lines,
     removal_notes, short_names, start_batch, tint, unlisted_target, warn,
 };
@@ -327,11 +327,6 @@ pub(super) fn open(
         None => session.marks.keys().cloned().collect(),
     };
     let names = short_names(&report.rows);
-    let (title, mut case) = match row {
-        Some(row) => (names[&row.key].clone(), String::new()),
-        None => (format!("{} marked", keys.len()), String::new()),
-    };
-    let (mut worktree, mut worktree_path, mut live) = (None, String::new(), None);
     if let Some((row, primary)) = row.and_then(|row| Some((row, row.worktree_of()?))) {
         let path = row.observed_path.as_deref().unwrap_or(primary);
         let inspection = worktrees::inspect_removal(
@@ -341,50 +336,23 @@ pub(super) fn open(
             Some(primary),
             Some("in the worktree: git"),
         );
-        if let Some(blocker) = inspection.blockers.first() {
-            session.message = Some(format!("Delete unavailable: {}", escape(&blocker.message)));
-            return;
-        }
-        let home = std::fs::canonicalize(&session.home).unwrap_or(session.home.clone());
-        worktree_path = home_relative(&inspection.path, &home);
-        if let Some(beside) = inspection
-            .primary
-            .as_deref()
-            .and_then(Path::parent)
-            .and_then(|parent| inspection.path.strip_prefix(parent).ok())
-        {
-            ticks[0].hint = escape(beside.to_string_lossy());
-        }
-        live = session
-            .hosted
-            .as_ref()
-            .and_then(|hosted| hosted.as_ref().ok())
-            .and_then(|hosted| hosted.get(&inspection.path))
-            .cloned();
-        if let Some(label) = &live {
-            ticks.push(tick(Place::CloseSession, "Close session", escape(label)));
-        }
-        case = format!(
-            "worktree of {}",
-            escape(
-                primary
-                    .file_name()
-                    .unwrap_or(primary.as_os_str())
-                    .to_string_lossy()
-            )
-        );
-        worktree = Some(inspection);
-    } else if let Some(row) = row {
-        let has = |place| ticks.iter().any(|tick: &Tick| tick.place == place);
-        case = match (has(Place::Checkout), has(Place::Registration)) {
-            (true, true) => "cloned, registered",
-            (true, false) => "cloned",
-            (false, true) => "registered, not cloned",
-            _ if row.checkout == model::CheckoutState::RemoteOnly => "remote candidate",
-            _ => "",
-        }
-        .to_owned();
+        open_worktree(session, selection, names[&row.key].clone(), inspection);
+        return;
     }
+    let (title, case) = match row {
+        Some(row) => {
+            let has = |place| ticks.iter().any(|tick: &Tick| tick.place == place);
+            let case = match (has(Place::Checkout), has(Place::Registration)) {
+                (true, true) => "cloned, registered",
+                (true, false) => "cloned",
+                (false, true) => "registered, not cloned",
+                _ if row.checkout == model::CheckoutState::RemoteOnly => "remote candidate",
+                _ => "",
+            };
+            (names[&row.key].clone(), case.to_owned())
+        }
+        None => (format!("{} marked", keys.len()), String::new()),
+    };
     let github_off = ticks
         .iter()
         .find(|tick| tick.place == Place::Github)
@@ -453,7 +421,77 @@ pub(super) fn open(
         batch,
         github,
         name: TextInput::default(),
-        worktree,
+        worktree: None,
+        worktree_path: String::new(),
+        session: None,
+        accepted: false,
+        scroll: 0,
+        seen: 0,
+    });
+}
+
+/// Opens the popup on the linked worktree `inspection` names, titled `title`, or says which
+/// blocker refuses it.
+pub(super) fn open_worktree(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    title: String,
+    inspection: RemovalInspection,
+) {
+    if let Some(reason) = session.batch_blocked() {
+        session.message = Some(reason.to_owned());
+        return;
+    }
+    if let Some(blocker) = inspection.blockers.first() {
+        session.message = Some(format!("Delete unavailable: {}", escape(&blocker.message)));
+        return;
+    }
+    let home = std::fs::canonicalize(&session.home).unwrap_or(session.home.clone());
+    let worktree_path = home_relative(&inspection.path, &home);
+    let primary = inspection.primary.as_deref();
+    let beside = primary
+        .and_then(Path::parent)
+        .and_then(|parent| inspection.path.strip_prefix(parent).ok())
+        .map_or_else(
+            || worktree_path.clone(),
+            |beside| escape(beside.to_string_lossy()),
+        );
+    let mut ticks = vec![Tick {
+        ticked: true,
+        ..tick(Place::Worktree, "Worktree", beside)
+    }];
+    let live = session
+        .hosted
+        .as_ref()
+        .and_then(|hosted| hosted.as_ref().ok())
+        .and_then(|hosted| hosted.get(&inspection.path))
+        .cloned();
+    if let Some(label) = &live {
+        ticks.push(tick(Place::CloseSession, "Close session", escape(label)));
+    }
+    let case = primary.map_or_else(String::new, |primary| {
+        format!(
+            "worktree of {}",
+            escape(
+                primary
+                    .file_name()
+                    .unwrap_or(primary.as_os_str())
+                    .to_string_lossy()
+            )
+        )
+    });
+    selection.preview_fresh = true;
+    selection.delete = Some(Delete {
+        title,
+        case,
+        ticks,
+        cursor: 0,
+        marked: false,
+        keys: Vec::new(),
+        batch: None,
+        github: None,
+        name: TextInput::default(),
+        worktree: Some(inspection),
         worktree_path,
         session: live,
         accepted: false,
@@ -486,7 +524,7 @@ pub(super) fn key(
     } else {
         action
     };
-    let (page, limit) = measure(open, &session.home, area);
+    let (page, limit, readable) = measure(open, &session.home, area);
     match action {
         Some(Action::Cancel) => {
             selection.delete = None;
@@ -499,7 +537,10 @@ pub(super) fn key(
             open.scroll = open.scroll.saturating_add(page).min(limit);
             open.seen = open.seen.max(open.scroll);
         }
-        Some(Action::Toggle) => toggle(session, selection, report, visible_rows, limit),
+        Some(Action::Toggle) => {
+            toggle(session, selection, report, visible_rows, limit, readable);
+        }
+        Some(Action::Accept) if !readable => session.message = Some(TOO_SMALL.to_owned()),
         Some(Action::Accept) => return accept(session, selection, report, visible_rows),
         None if open.naming() => open.name.edit(key),
         _ => {}
@@ -513,13 +554,16 @@ fn toggle(
     report: &InventoryReport,
     visible_rows: &[&model::InventoryRow],
     limit: u16,
+    readable: bool,
 ) {
     let Some(open) = selection.delete.as_mut() else {
         return;
     };
     let Some(place) = open.ticks.get(open.cursor).map(|tick| tick.place) else {
         // Accepting a loss the user has not seen does nothing.
-        if open.seen < limit {
+        if !readable {
+            session.message = Some(TOO_SMALL.to_owned());
+        } else if open.seen < limit {
             session.message = Some(format!(
                 "Scroll through every loss before accepting · {}",
                 session
@@ -773,12 +817,21 @@ fn sections(
     (top, list, bottom)
 }
 
-/// `LOSSES` and the path, then one loss per line; a loss that wraps continues under its text.
+/// `LOSSES` and the path, wrapped by cell, then one loss per line; a loss that wraps continues
+/// under its text.
 fn losses_lines(path: &str, losses: &[String], width: u16) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::from(vec![
-        Span::styled("LOSSES", warn()),
-        Span::raw(format!(" {path}")),
-    ])];
+    let heading = format!("LOSSES {path}");
+    let mut lines = cell_chunks(&heading, usize::from(width))
+        .into_iter()
+        .enumerate()
+        .map(|(index, chunk)| match chunk.strip_prefix("LOSSES") {
+            Some(rest) if index == 0 => Line::from(vec![
+                Span::styled("LOSSES", warn()),
+                Span::raw(rest.to_owned()),
+            ]),
+            _ => Line::raw(chunk),
+        })
+        .collect::<Vec<_>>();
     for loss in losses {
         let chunks = column_chunks(loss, usize::from(width).saturating_sub(4));
         lines.extend(chunks.into_iter().enumerate().map(|(index, chunk)| {
@@ -818,18 +871,29 @@ fn regions(
     (regions, top_area, list_area, None, bottom_area)
 }
 
-/// The rows of losses in view, and how far they scroll.
-fn measure(open: &Delete, home: &Path, area: Rect) -> (u16, u16) {
+/// The rows of losses in view, how far they scroll, and whether the ticks, at least one row of
+/// the losses and the Accept losing line are in view.
+fn measure(open: &Delete, home: &Path, area: Rect) -> (u16, u16, bool) {
     let (top, list, bottom) = sections(open, home, popup_body_width(area, WIDE_POPUP));
-    let (_, _, list_area, _, _) = regions(area, &top, &list, bottom.len());
+    let ([_, _, content, _], top_area, list_area, _, bottom_area) =
+        regions(area, &top, &list, bottom.len());
+    let top_rows = Paragraph::new(top)
+        .wrap(Wrap { trim: false })
+        .line_count(content.width);
+    let readable = usize::from(top_area.height) >= top_rows
+        && usize::from(bottom_area.height) == bottom.len()
+        && (list.is_empty() || list_area.height >= 1);
     let rows = Paragraph::new(list)
         .wrap(Wrap { trim: false })
         .line_count(list_area.width);
+    // A list without a row in view shows nothing, so paging there never counts a loss as seen.
     let limit = rows
-        .saturating_sub(usize::from(list_area.height.max(1)))
+        .saturating_sub(usize::from(list_area.height))
         .min(usize::from(u16::MAX)) as u16;
-    (list_area.height.max(1), limit)
+    (list_area.height, limit, readable)
 }
+
+const TOO_SMALL: &str = "Delete unavailable: enlarge the terminal to show the whole popup";
 
 pub(super) fn draw(
     frame: &mut ratatui::Frame<'_>,
@@ -878,6 +942,17 @@ pub(super) fn draw(
     }
     frame.render_widget(Paragraph::new(bottom), bottom_area);
     let mode = open.view().mode();
+    let cancel = first_key_hint(bindings, mode, Action::Cancel, "cancel");
+    if !measure(open, &session.home, area).2 {
+        frame.render_widget(
+            Paragraph::new(format!(
+                "Too small to choose here · enlarge the terminal · {cancel}"
+            ))
+            .style(warn()),
+            footer,
+        );
+        return;
+    }
     let tick = if open.naming() {
         "Space tick".to_owned()
     } else {
@@ -888,7 +963,7 @@ pub(super) fn draw(
             [
                 tick,
                 first_key_hint(bindings, mode, Action::Accept, "delete"),
-                first_key_hint(bindings, mode, Action::Cancel, "cancel"),
+                cancel,
             ]
             .into_iter()
             .filter(|hint| !hint.is_empty())

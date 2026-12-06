@@ -44,6 +44,7 @@ pub(super) enum Action {
     Retry,
     Archives,
     Worktrees,
+    Branches,
     Rename,
     Archive,
     Visibility,
@@ -94,6 +95,7 @@ impl Action {
             Self::Retry => "retry",
             Self::Archives => "archives",
             Self::Worktrees => "worktrees",
+            Self::Branches => "branches",
             Self::Rename => "rename",
             Self::Archive => "archive",
             Self::Visibility => "visibility",
@@ -142,6 +144,7 @@ impl Action {
                     | Self::Retry
                     | Self::Archives
                     | Self::Worktrees
+                    | Self::Branches
                     | Self::Rename
                     | Self::Archive
                     | Self::Visibility
@@ -222,9 +225,9 @@ impl Action {
                     | Self::PageUp
                     | Self::PageDown
                     | Self::Add
-                    | Self::Remove
+                    | Self::Delete
                     | Self::Copy
-                    | Self::Session
+                    | Self::Worktrees
                     | Self::PreviousTab
                     | Self::NextTab
                     | Self::Filter
@@ -303,6 +306,7 @@ impl Bindings {
                     (Retry, vec![]),
                     (Archives, vec![]),
                     (Worktrees, vec!["w"]),
+                    (Branches, vec!["b"]),
                     (Rename, vec![]),
                     (Archive, vec![]),
                     (Visibility, vec![]),
@@ -343,14 +347,14 @@ impl Bindings {
                 }
                 if mode == Mode::Worktrees {
                     defaults.extend([
-                        (Add, vec!["a"]),
-                        (Remove, vec!["r"]),
-                        (Copy, vec!["c"]),
-                        (Session, vec!["s"]),
+                        (Add, vec!["c"]),
+                        (Delete, vec!["d"]),
+                        (Copy, vec!["y"]),
+                        (Worktrees, vec!["w"]),
                         (PreviousTab, vec!["["]),
                         (NextTab, vec!["]"]),
                         (Filter, vec!["/"]),
-                        (Fetch, vec!["f"]),
+                        (Fetch, vec!["Ctrl+r"]),
                     ]);
                 }
                 if mode == Mode::Filter {

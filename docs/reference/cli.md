@@ -143,10 +143,10 @@ empty; they belong to the repository. A worktree whose directory is gone has no
 row, and the Worktrees popup still lists it as `prunable`. With sessions a
 worktree row shows its own `●`. On a worktree row Enter opens the worktree's
 session, `i` inspects the worktree, `g` starts lazygit in it, `y` yanks
-its path, remote or branch, and `d` opens the Delete popup with the worktree as
-its one place. Every other row action answers with one status line,
-`ACTION unavailable: REASON`: `w` with `Worktrees unavailable: a worktree row has
-no worktrees of its own`, Space with `Mark unavailable: a worktree row cannot be
+its path, remote or branch, `d` opens the Delete popup with the worktree as
+its one place, and `w` and `b` open the worktrees and branches of its
+repository. Every other row action answers with one status line,
+`ACTION unavailable: REASON`: Space with `Mark unavailable: a worktree row cannot be
 marked`, and the repository and GitHub actions with `a worktree belongs
 to the repository above`.
 
@@ -185,7 +185,7 @@ refresh; otherwise it returns `0`. Informational exclusions and deliberate
 cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
-mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `r` for its remote actions, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems,
+mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `r` for its remote actions, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees and branches of the selected repository, `b` for the same on its local branches, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems,
 Ctrl+p for the palette, and `?` for effective bindings. Esc clears every mark; with
 no mark it clears the search, and with neither it does nothing. Search ranks the rows by repository name and owner, and
 worktree rows by worktree name and branch, best
@@ -214,7 +214,7 @@ row shows the marked and hidden-marked counts, and the status line reports marks
 removed with a vanished entry. Wildcard pattern rows and worktree rows cannot be marked.
 Ctrl+p opens the palette, `Actions · <row>`: a text field over every action of
 the selected row and the inventory, each listed once. It lists Inspect
-repository, Yank …, Worktrees…, Open lazygit, Open session (with a `[session]`
+repository, Yank …, Worktrees & branches …, … on Local, Open lazygit, Open session (with a `[session]`
 section), Add …, Filter…, New repository on GitHub…, Refresh all, Problems…,
 Help / keybindings, Quit, Clone only, Clone + register,
 Remove only, Remove + unregister, Delete everywhere…, Yank path, Yank remote,
@@ -312,58 +312,70 @@ forms and confirmations, and the forms of New repository on
 GitHub… and Publish to GitHub, change nothing on GitHub until their choice is made; Esc closes them
 with `<Action> cancelled · nothing changed`. After a rename, GitHub redirects
 the old URL to the new name.
-`w` or Worktrees… opens the worktrees of the current row's checkout; marks are
-not used. On a worktree row it is refused, since the row has no worktrees of its
-own. The popup lists the primary checkout and every linked worktree Git
-knows, wherever it sits, with its path, branch and state: `primary`, `locked`
-and `prunable` with Git's reason, and `clean` or the counts of modified and
-untracked files. `a` opens Add worktree with three tabs, New, Local and Remote;
-`[` and `]` switch them, and the selected tab shows in brackets, `[Local]`. New
-asks for one name with the form of `NAME` in [`worktree add`](#worktree-add) and
-creates a new branch of that name at the primary checkout's HEAD, as the command
-does without `--branch`. A name whose local branch exists is refused with
-`branch NAME exists; pick it on Local`. Local lists the local branches and
-Remote the remote-tracking branches, the newest commit first, each with its
-commit and its age. Local shows where a branch is checked out, `primary` for the
-primary checkout; Remote shows the local branch of the same name and how far
-apart the two are, such as `feat/x · 2 behind` or `main · same commit`, and where
-that local branch is checked out, such as `feat/x · 2 behind · in core.worktrees/x`
-or `main · same commit · primary`. A remote's `HEAD` is left out. `/` types into
-a filter by branch name; while typing, Enter keeps the filter and Esc clears it.
-Outside the filter, Esc closes Add. Enter on a branch picks it as `--branch` does:
-a local branch is checked out as it is, and a remote-tracking branch gets a new
-local branch that tracks it. On Remote the pick names the remote-tracking branch,
-never a local branch of the same name. The worktree is named after the branch's last `/`
-segment. A branch that is checked out in another worktree is refused on the
-status line with `! BRANCH is checked out in PATH`. On Remote, `f` fetches each
-remote on its own while the list stays usable; the status line reads
-`Fetching NAME: origin, upstream… N s`, and afterwards `Fetched origin, upstream`, or
-`! fetch REMOTE failed: REASON` for each remote that failed, and the list is read
-again with the selection kept on its branch. A list that cannot be read again stays
-as it was, and the status line says so. Git shows no prompt on the terminal during
-that fetch. The fetch goes on when the popup closes; until it ends, `f` reports
-`! a fetch is already running` and its hint is hidden. The tab row shows
-`last fetch HH:MM`, or `never fetched`. A repository without remotes shows
-`No remote branches`, and `f` reports `! NAME has no remote to fetch`.
-`--new-branch`, `--start` and `--path` belong to the command only. Enter shows
-the planned path and branch; a picked branch also shows the worktree's `name`,
-with "Change name" to edit it and "Back to branches". Nothing is created before
-"Create worktree" is chosen there. `r` runs the guards of [`worktree remove`](#worktree-remove) on
-the selected worktree. A blocker is shown with its hint and no confirmation.
-Otherwise a summary of losses, path and kept branch asks with Cancel as the
-default; choosing removal accepts exactly the listed losses, and a worktree that
-changed since the summary is left alone. The choices stay at the bottom of the
-popup. In a terminal too small to show the losses, the full path, the kept
-branch and both choices, or the plan and its choices, the popup says so and the changing choice does nothing until
-the terminal is enlarged. The blocker view scrolls. Keys typed before a plan or summary is
-on screen do not answer it. `r` on the primary checkout reports that it is
-removed from the table. `c` copies the selected path. While Git runs, the
-inventory hands it the terminal as for a clone; Ctrl-C there exits `130`, and
-after a failure Enter returns to the popup. When Git fails a removal partway,
-`remaining:` lines name what is left: the directory, the worktree metadata, or
-nothing. A row without a checkout (missing,
-remote only, wildcard pattern, unreadable) reports `Worktrees unavailable: …`
-and opens nothing.
+`w` or Worktrees & branches … opens the worktrees and branches of the current
+row's checkout on the Worktrees tab; `b` or … on Local opens the same popup on
+the Local tab. Marks are not used. On a worktree row both open the popup of its
+repository, `w` with the cursor on that worktree. The popup has three tabs,
+Worktrees, Local and Remote; `[` and `]` switch them, and the selected tab shows
+in brackets, `[Worktrees]`. The title shows what the tab holds: `N worktrees`,
+`N local branches`, or on Remote the last fetch. On every tab `/` types into a
+filter, of the worktrees by path or branch and of the branches by name; while
+typing, Enter keeps the filter and Esc clears it. Outside the filter, Esc closes
+the popup. `y` copies the selected path or branch name.
+
+Worktrees lists the primary checkout and every linked worktree Git knows,
+wherever it sits, with its path, branch and state: `primary`, `locked` and
+`prunable` with Git's reason, and `clean` or the counts of modified and
+untracked files. `c` asks for one name with the form of `NAME` in
+[`worktree add`](#worktree-add) and creates a new branch of that name at the
+primary checkout's HEAD, as the command does without `--branch`. A name whose
+local branch exists is refused with `branch NAME exists; pick it on Local`. `d`
+runs the guards of [`worktree remove`](#worktree-remove) on the selected
+worktree. A blocker is shown with its hint and no confirmation, and the blocker
+view scrolls. Otherwise `d` opens the Delete popup with the worktree as its one
+place, as `d` on a worktree row does, and Esc there returns to the popup. `d` on the
+primary checkout reports that it is removed from the table.
+
+Local lists the local branches and Remote the remote-tracking branches, the
+newest commit first, each with its commit and its age. Local shows where a
+branch is checked out, `primary` for the primary checkout; Remote shows the
+local branch of the same name and how far apart the two are, such as
+`feat/x · 2 behind` or `main · same commit`, and where that local branch is
+checked out, such as `feat/x · 2 behind · in core.worktrees/x` or
+`main · same commit · primary`. A remote's `HEAD` is left out. `w` on a branch
+picks it as `--branch` does: a local branch is checked out as it is, and a
+remote-tracking branch gets a new local branch that tracks it. On Remote the
+pick names the remote-tracking branch, never a local branch of the same name.
+The worktree is named after the branch's last `/` segment. A branch that is
+checked out in another worktree is refused on the status line with
+`! BRANCH is checked out in PATH`. On Worktrees, `w` answers
+`Worktree from branch unavailable: pick a branch on Local or Remote`.
+
+Ctrl+r fetches each remote on its own while the list stays usable; the status
+line reads `Fetching NAME: origin, upstream… N s`, and afterwards
+`Fetched origin, upstream`, or `! fetch REMOTE failed: REASON` for each remote
+that failed, and the branches are read again with the selection kept on its
+branch. A list that cannot be read again stays as it was, and the status line
+says so. Git shows no prompt on the terminal during that fetch. The fetch goes
+on when the popup closes; until it ends, Ctrl+r reports
+`! a fetch is already running` and its hint is hidden. Remote shows
+`last fetch HH:MM`, or `never fetched`, in its title. A repository without
+remotes shows `No remote branches`, and Ctrl+r reports
+`! NAME has no remote to fetch`.
+
+`--new-branch`, `--start` and `--path` belong to the command only. A name or a
+picked branch shows the planned path and branch; a picked branch also shows the
+worktree's `name`, with "Change name" to edit it and "Back to branches". Nothing
+is created before "Create worktree" is chosen there. In a terminal too small to
+show the plan and its choices, the popup says so and "Create worktree" does
+nothing until the terminal is enlarged. Keys typed before a plan is on screen
+do not answer it. After a worktree is created the popup shows the Worktrees tab.
+While Git runs, the inventory hands it the terminal as for a clone; Ctrl-C there
+exits `130`, and after a failure Enter returns to the popup. When Git fails a
+removal partway, `remaining:` lines name what is left: the directory, the
+worktree metadata, or nothing. A row without a checkout (missing, remote only,
+wildcard pattern, unreadable) reports `Worktrees unavailable: …` and opens
+nothing.
 `g` or Open lazygit in the palette hands the terminal to `lazygit` in the current
 row's checkout. The program is `lazygit` from `PATH`; marks are not used. When
 lazygit exits, whatever its status, the inventory takes the terminal back and
@@ -461,7 +473,10 @@ local-state losses, or `BLOCKED`. A checkout found at the configured destination
 of another identity's declaration is removed at that found path, and the popup
 names the declaration, which stays. The popup, like the batch previews of the
 other actions and the Add preview, is answered only by keys typed once it is on
-screen: input typed before it is drawn is discarded. When the losses do not fit,
+screen: input typed before it is drawn is discarded. In a terminal too small to
+show the ticks, a row of the losses and the Accept losing line, the footer reads
+`Too small to choose here`, and Enter and Space on Accept losing answer `Delete
+unavailable: enlarge the terminal to show the whole popup`. When the losses do not fit,
 their last row reads `… N more lines` and names the key that pages on; a page is
 the visible list. With losses the popup adds `Accept losing …`, which names them;
 it covers exactly the listed losses at the listed paths. Until the list has been
@@ -483,8 +498,8 @@ GitHub delete removes only the checkout at the destination; Space on it repeats
 the reason, and Delete everywhere… opens the popup with the row's own first tick
 and the reason on the status line.
 Worktree runs the guards of [`worktree remove`](#worktree-remove) and removes
-the worktree as the Worktrees popup does; a worktree with losses needs Accept
-losing ticked, and a blocker reports `Delete unavailable: REASON`. `Close
+the worktree as that command does, its branch kept; a worktree with losses needs
+Accept losing ticked, and a blocker reports `Delete unavailable: REASON`. `Close
 session` closes the worktree's session after the removal, as `--close-session`
 does.
 Immediately before a checkout deletion the target is checked again: the
@@ -614,7 +629,7 @@ Non-TTY use exits `2`; fatal startup/configuration errors exit `1`.
 
 With a [`[session]` section](config.md#session) the inventory opens the session of a repository or a linked worktree. A `●` after the mark gutter shows that the row's own checkout has a live session: on a repository row its primary checkout, on a worktree row the worktree. Lager asks Rex for its sessions in the background when the inventory starts, on every refresh and after an open that failed. The `●` dots and the `Enter session` hint appear once Rex has answered.
 
-Enter or Open session in the palette opens the session of the selected row, with the status `Opening session LABEL…`. Without the section Enter says `Open session unavailable: no [session] section in the configuration`. On a worktree row it is the worktree's session, as `s` in the Worktrees popup opens it. The table keeps answering keys while Rex works. When the session is open, the inventory closes with the exit status of a normal quit and prints one line after the terminal is restored:
+Enter or Open session in the palette opens the session of the selected row, with the status `Opening session LABEL…`. Without the section Enter says `Open session unavailable: no [session] section in the configuration`. On a worktree row it is the worktree's session, as Enter in the Worktrees popup opens it. The table keeps answering keys while Rex works. When the session is open, the inventory closes with the exit status of a normal quit and prints one line after the terminal is restored:
 
 | Outcome | Line |
 | --- | --- |
@@ -637,9 +652,9 @@ An inventory that quits while a session opens restores the terminal, prints `lag
 
 #### Sessions in the Worktrees popup
 
-With a `[session]` section the Worktrees popup works with the session of each worktree. A `●` before the path marks a worktree with a live session, and the hint row adds `s session`. Both appear once Rex has answered, as in the table.
+With a `[session]` section the Worktrees popup works with the session of each worktree. A `●` before the path marks a worktree with a live session, and the hint row adds `Enter session`. Both appear once Rex has answered, as in the table.
 
-`s` opens the session of the selected worktree. Its status line, its exit lines and the cases that keep the inventory open are those of Enter in the table. A worktree whose directory is gone answers `Open session unavailable: no checkout at the destination`.
+Enter opens the session of the selected worktree. Its status line, its exit lines and the cases that keep the inventory open are those of Enter in the table. A worktree whose directory is gone answers `Open session unavailable: no checkout at the destination`. On Local and Remote, Enter opens the session of the worktree the selected branch is checked out in, and a branch without one answers `Open session unavailable: BRANCH has no worktree · w creates one`.
 
 The plan of a new worktree shows its session label in a `session` field and the line `[x] Open session`. After Git has created the worktree, lager opens its session with the status `Opening session LABEL…`. The inventory then closes and prints two lines:
 
@@ -658,9 +673,9 @@ When that open cannot run, the worktree stays created and the inventory stays op
 | Rex is missing or stopped | `Created worktree PATH on new branch BRANCH · Open session unavailable: REASON` | No |
 | A call fails on a running Rex, or the session record cannot be read or written | `! Created worktree PATH on new branch BRANCH · Open session failed: REASON` | Yes |
 
-For a worktree with a live session, the removal summary shows `session  LABEL · open` and the line `[x] Close session`, noted `ends its programs`. Once Git has removed the worktree, lager closes the session while Git still holds the terminal. Back in the popup, the status line reads `Removed worktree PATH · branch BRANCH kept · Closed session LABEL`. A worktree without a live session gets neither line.
+For a worktree with a live session, the Delete popup adds the tick `[ ] Close session` with the session's label. Ticked, lager closes the session once Git has removed the worktree, while Git still holds the terminal. Back in the popup, the status line reads `Removed worktree PATH · branch BRANCH kept · Closed session LABEL`. A worktree without a live session gets no such tick.
 
-`s` in the plan or the summary switches the line to `[ ] Open session` or `[ ] Close session` for this one worktree, and lager leaves the session alone. While Rex is missing or stopped, the plan shows no session line.
+`s` in the plan switches the line to `[ ] Open session` for this one worktree, and lager leaves the session alone. While Rex is missing or stopped, the plan shows no session line.
 
 When the close fails, the worktree stays removed:
 
@@ -669,7 +684,7 @@ When the close fails, the worktree stays removed:
 | Rex is missing or stopped | `Removed worktree PATH · branch BRANCH kept · Close session unavailable: REASON` | No |
 | A call fails on a running Rex, or the session record cannot be read or written | `! Removed worktree PATH · branch BRANCH kept · Close session failed: REASON` | Yes, listed as `Close session failed: REASON` |
 
-A blocked removal keeps the session open. Its blocker view shows `session  LABEL · open` beside the blockers. A removal refused after the summary, because the worktree changed or would lose more than listed, closes nothing either, and its status line ends in `· the session stays open` when the close was ticked.
+A blocked removal keeps the session open. Its blocker view shows `session  LABEL · open` beside the blockers. A removal refused after the Delete popup, because the worktree changed or would lose more than listed, closes nothing either, and its status line ends in `· the session stays open` when the close was ticked.
 
 Closing the session the inventory runs in ends the inventory too. Lager saves its record before it asks Rex to close the session, so the record stays correct.
 

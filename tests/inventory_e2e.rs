@@ -844,7 +844,9 @@ fn inventory_palette_lists_the_row_actions_with_their_keys_and_runs_the_chosen_o
                     "Actions · alpha",
                     "> █",
                     "pair: lazygit g",
-                    "pair: Worktrees… w",
+                    "Worktrees & branches …",
+                    "pair: … w",
+                    "pair: Local b",
                     "absent: Cancel active batch",
                     "↑/↓ select · Enter run · Esc close",
                 ],
@@ -4267,7 +4269,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
         "{screen}"
     );
     assert_eq!(
-        right[..23],
+        right[..24],
         [
             "This row",
             "Enter         open session",
@@ -4277,8 +4279,9 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "d             delete …",
             "y             yank …",
             "r             remote …",
-            "w             worktrees …",
             "g             lazygit",
+            "w             worktrees & branches …",
+            "b             … on Local",
             "",
             "Every popup",
             "j/k ↑/↓ Tab/Shift+Tab  move",
@@ -5598,7 +5601,8 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                     "▸ Inspect repository",
                     "pair: repository i",
                     "pair: … y",
-                    "Worktrees…",
+                    "Worktrees & branches …",
+                    "pair: Local b",
                     "pair: lazygit g",
                     "pair: … a",
                     "pair: Filter… f",
@@ -5613,7 +5617,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Actions ·"], entry(24)),
+            (vec!["NORMAL", "absent: Actions ·"], entry(25)),
             (
                 vec!["Batch / Unregister", "pair: SUCCEEDED alpha"],
                 b"\x1b".to_vec(),
@@ -5621,7 +5625,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             // Cloning needs the observed checkout: wait out the refresh that follows a batch.
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                entry(10),
+                entry(11),
             ),
             (
                 vec!["Batch / Clone only", "pair: NO-OP alpha"],
@@ -5629,7 +5633,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             ),
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                entry(11),
+                entry(12),
             ),
             (
                 vec![
@@ -5642,7 +5646,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             // Removal needs the observed checkout too.
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                entry(12),
+                entry(13),
             ),
             (
                 vec![
@@ -5658,7 +5662,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             ),
             (
                 vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
-                entry(13),
+                entry(14),
             ),
             (
                 vec!["[x] Checkout", "[x] Registration · explicit"],
@@ -5681,26 +5685,34 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: YANK"], entry(27)),
+            (vec!["NORMAL", "absent: YANK"], entry(28)),
             (
                 vec!["Open in browser unavailable: no URL opener found"],
                 entry(2),
             ),
-            (vec!["Worktrees / alpha", "WORKTREES"], b"\x1b".to_vec()),
+            (
+                vec!["Worktrees / alpha", "WORKTREES", "[Worktrees]"],
+                b"\x1b".to_vec(),
+            ),
             (vec!["NORMAL", "absent: Worktrees /"], entry(3)),
-            (vec!["lazygit not found on PATH"], entry(20)),
-            (vec!["Marked alpha", "1 marked · 0 hidden"], entry(23)),
-            (vec!["Cleared 1 mark", "absent: marked ·"], entry(4)),
+            (
+                vec!["Worktrees / alpha", "WORKTREES", "[Local]"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Worktrees /"], entry(4)),
+            (vec!["lazygit not found on PATH"], entry(21)),
+            (vec!["Marked alpha", "1 marked · 0 hidden"], entry(24)),
+            (vec!["Cleared 1 mark", "absent: marked ·"], entry(5)),
             (vec!["URL or reference"], b"\x1b".to_vec()),
             (
                 vec!["Add cancelled · nothing changed", "absent: Add /"],
-                entry(5),
+                entry(6),
             ),
             (
                 vec!["FILTER · 1 row", "absent: Actions ·"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Filter"], entry(18)),
+            (vec!["NORMAL", "absent: Filter"], entry(19)),
             // Without remote discovery the palette answers, as t r and Ctrl+r stand for it.
             (
                 vec!["Retry failed providers unavailable: remote is off"],
@@ -5708,9 +5720,9 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             ),
             (
                 vec!["Archived repositories included · applies when remote is on"],
-                entry(6),
+                entry(7),
             ),
-            (vec!["NORMAL", "absent: Actions ·"], entry(7)),
+            (vec!["NORMAL", "absent: Actions ·"], entry(8)),
             (
                 vec!["Problems unavailable: none", "Actions · alpha"],
                 b"\x0e\r".to_vec(),
@@ -5719,7 +5731,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 vec!["Keyboard / effective bindings", "Inventory"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Keyboard"], entry(9)),
+            (vec!["NORMAL", "absent: Keyboard"], entry(10)),
         ],
         26,
         80,
@@ -9525,25 +9537,20 @@ fn inventory_worktree_confirmation_at_80_by_24_fits_file_losses_and_a_hint() {
         support::lager(&home, &config).arg("tui"),
         &[
             (POPUP_READY.to_vec(), b"w".to_vec()),
-            (vec!["Worktrees / core", "Git state"], b"jr".to_vec()),
+            (vec!["Worktrees / core", "Git state"], b"jd".to_vec()),
             (
                 vec![
-                    "Remove worktree / hot",
+                    "Delete · hot",
                     "2 untracked files",
-                    "stopped git am (in the worktree: git am --continue or",
-                    "git am --abort)",
-                    "absent: default",
-                    "Accept these losses and remove this worktree",
+                    "stopped git am (in the worktree: git am --continue or git am",
+                    "    --abort)",
+                    "[ ] Accept losing",
                 ],
-                b"j\r".to_vec(),
+                b"j \r".to_vec(),
             ),
             // The removal inspects again with the popup's hint prefix and must match.
             (
-                vec![
-                    "Removed worktree",
-                    "Worktrees / core",
-                    "absent: Remove worktree /",
-                ],
+                vec!["Removed worktree", "Worktrees / core", "absent: Delete ·"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
@@ -9564,7 +9571,8 @@ fn inventory_paths_with_spaces_wrap_by_cell_and_keep_every_character() {
     fs::write(&config, format!("root = \"{root}\"\n")).unwrap();
     let core = home.join(root).join("org/core");
     tracked_repo(&core, "git@github.com:org/core.git");
-    linked_worktree(&core, "hot", &["-b", "hot"]);
+    let hot = linked_worktree(&core, "hot", &["-b", "hot"]);
+    fs::write(hot.join("notes"), "untracked\n").unwrap();
 
     // Each path continues mid-word on its next line, which a wrap at spaces never does.
     run_inventory_pty_actions(
@@ -9580,12 +9588,14 @@ fn inventory_paths_with_spaces_wrap_by_cell_and_keep_every_character() {
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL · 1 row", "absent: Inspect /"], b"w".to_vec()),
-            (vec!["Worktrees / core"], b"jr".to_vec()),
+            (vec!["Worktrees / core"], b"jd".to_vec()),
             (
                 vec![
-                    "Remove worktree / hot",
-                    "path               ~/Shared Repository Folder With A Rather Long Name Of  │",
-                    "│                     f Many Words/org/core.worktrees/hot ",
+                    "Delete · hot",
+                    "pair: Worktree core.worktrees/hot",
+                    // A wrap at spaces would carry `Words/org/…` to the next line whole.
+                    "│  LOSSES ~/Shared Repository Folder With A Rather Long Name Off Many Words  │",
+                    "│  /org/core.worktrees/hot ",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -12564,7 +12574,7 @@ fn git_stdout(directory: &std::path::Path, args: &[&str]) -> String {
 #[cfg(unix)]
 const POPUP_READY: [&str; 3] = ["NORMAL · 1 row", "absent: Scanning", "selected: core"];
 #[cfg(unix)]
-const POPUP_FOOTER: &str = "j/k select · a add · r remove · c copy · Esc close";
+const POPUP_FOOTER: &str = "c create · d delete · y yank · / filter · Ctrl+r fetch · Esc close";
 
 #[cfg(unix)]
 #[test]
@@ -12640,19 +12650,19 @@ fn inventory_worktree_popup_lists_every_working_tree_and_copies_the_selected_pat
                     POPUP_FOOTER,
                     "No active operation",
                 ],
-                b"r".to_vec(),
+                b"d".to_vec(),
             ),
             (
                 vec![
-                    "Remove unavailable: the primary checkout is removed from the table, not here",
+                    "Delete unavailable: the primary checkout is removed from the table, not here",
                     "Worktrees / core",
-                    "absent: Remove worktree",
+                    "absent: Delete ·",
                 ],
-                b"jc".to_vec(),
+                b"jy".to_vec(),
             ),
             (
                 vec!["Copied path of hotfix", "absent: removes it after"],
-                b"jc".to_vec(),
+                b"jy".to_vec(),
             ),
             (vec!["Copied path of odd\\tname"], b"\x1b".to_vec()),
             (
@@ -12698,11 +12708,11 @@ fn inventory_worktree_popup_lists_every_working_tree_and_copies_the_selected_pat
                     POPUP_FOOTER,
                     "No active operation",
                 ],
-                b"r".to_vec(),
+                b"d".to_vec(),
             ),
             (
                 vec![
-                    "Remove unavailable: the primary checkout is removed from the table, not here",
+                    "Delete unavailable: the primary checkout is removed from the table, not here",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -12727,12 +12737,13 @@ fn inventory_worktree_popup_lists_every_working_tree_and_copies_the_selected_pat
         .map(|line| line.split('│').nth(1).unwrap_or_default().trim())
         .collect::<Vec<_>>();
     assert!(body.contains(&POPUP_FOOTER), "{screen}");
-    // The column heading follows the title directly: no sentence above the list.
+    // The column heading follows the tab row directly: no sentence above the list.
     let title = body
         .iter()
         .position(|line| line.starts_with("Worktrees / core"))
         .unwrap();
-    assert!(body[title + 2].starts_with("path "), "{screen}");
+    assert!(body[title + 2].starts_with("[Worktrees]"), "{screen}");
+    assert!(body[title + 4].starts_with("path "), "{screen}");
     assert_eq!(lines[23], "", "{screen}");
     assert!(
         styled_screen(&list, 24, 80)[23]
@@ -12753,7 +12764,7 @@ fn inventory_worktree_popup_adds_a_worktree_through_input_and_plan() {
         support::lager(&home, &config).arg("tui"),
         &[
             (POPUP_READY.to_vec(), b"w".to_vec()),
-            (vec!["Worktrees / core", "primary · clean"], b"a".to_vec()),
+            (vec!["Worktrees / core", "primary · clean"], b"c".to_vec()),
             (
                 vec![
                     "INPUT · 1 row",
@@ -12832,21 +12843,24 @@ fn inventory_worktree_popup_adds_a_worktree_through_input_and_plan() {
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wa".to_vec()),
+            (POPUP_READY.to_vec(), b"wc".to_vec()),
             (vec!["Add worktree / core"], b"topic\r".to_vec()),
             (
                 vec![
                     "Rejected: branch topic exists; pick it on Local",
-                    "[New]",
                     "absent: / plan",
                 ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Add worktree cancelled · nothing changed", "[Worktrees]"],
                 b"]".to_vec(),
             ),
             (
-                vec!["[Local]", "2 branches", "primary", "topic"],
+                vec!["[Local]", "2 local branches", "primary", "topic"],
                 b"/top".to_vec(),
             ),
-            (vec!["/ top█", "absent: primary"], b"\r\r".to_vec()),
+            (vec!["/ top█", "absent: primary"], b"\rw".to_vec()),
             (
                 vec![
                     "Add worktree / plan",
@@ -12925,14 +12939,16 @@ fn inventory_worktree_popup_switches_tabs_and_refuses_a_checked_out_branch() {
     run_inventory_pty_actions(
         &mut command,
         &[
-            (POPUP_READY.to_vec(), b"wa".to_vec()),
+            (POPUP_READY.to_vec(), b"w".to_vec()),
             (
                 vec![
-                    "Add worktree / core",
-                    "[New]",
+                    "Worktrees / core",
+                    "[Worktrees]",
                     " Local ",
                     " Remote ",
-                    "[ ] tab · Enter preview · Esc back",
+                    "[ ] tabs",
+                    "2 worktrees",
+                    POPUP_FOOTER,
                 ],
                 b"]".to_vec(),
             ),
@@ -12940,14 +12956,14 @@ fn inventory_worktree_popup_switches_tabs_and_refuses_a_checked_out_branch() {
                 vec![
                     "WORKTREES · 1 row",
                     "[Local]",
-                    "absent: [New]",
-                    "3 branches",
+                    "absent: [Worktrees]",
+                    "3 local branches",
                     "pair: checked out",
                     "primary",
                     "core.worktrees/wildcards",
                     "spike/tabs",
-                    "/ Filter branches…",
-                    "[ ] tab · j/k select · / filter · Enter plan · Esc back",
+                    "absent: / Filter",
+                    "│  w worktree · y yank · / filter · Ctrl+r fetch  ",
                 ],
                 b"]".to_vec(),
             ),
@@ -12960,25 +12976,18 @@ fn inventory_worktree_popup_switches_tabs_and_refuses_a_checked_out_branch() {
                     // Where the local branch is checked out is text, not only a dimmed row.
                     "main · same commit · primary",
                     "fix/wildcards · same commit · in core.worktrees/wildcards",
-                    "[ ] tab · j/k select · / filter · f fetch · Enter plan · Esc back",
+                    "│  w worktree · y yank · / filter · Ctrl+r fetch  ",
                 ],
                 b"]".to_vec(),
             ),
-            (vec!["[New]", "absent: [Remote]"], b"[".to_vec()),
-            (vec!["[Remote]"], b"[/wild\r\r".to_vec()),
+            (vec!["[Worktrees]", "absent: [Remote]"], b"[".to_vec()),
+            (vec!["[Remote]"], b"[/wild\rw".to_vec()),
             (
                 vec![
                     "! fix/wildcards is checked out in core.worktrees/wildcards",
                     "[Local]",
                     "/ wild",
                     "absent: spike/tabs",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec![
-                    "Add worktree cancelled · nothing changed",
-                    "Worktrees / core",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -13004,20 +13013,27 @@ fn inventory_worktree_popup_tab_key_rebound_to_a_letter_stays_text_on_new() {
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wa".to_vec()),
+            (POPUP_READY.to_vec(), b"wc".to_vec()),
             (
-                vec!["[New]", "Enter preview · Esc back", "absent: tab ·"],
+                vec![
+                    "Add worktree / core",
+                    "Enter preview · Esc back",
+                    "absent: tab",
+                ],
                 b"n".to_vec(),
             ),
-            // `n` can be part of a NAME, so on New it is text.
-            (vec!["[New]", "n█"], b"[".to_vec()),
-            (vec!["[Remote]"], b"[".to_vec()),
-            (vec!["[Local]", "[ n tab · j/k select"], b"n".to_vec()),
-            (vec!["[Remote]", "absent: [Local]"], b"\x1b".to_vec()),
+            // `n` can be part of a NAME, so in the name field it is text.
+            (vec!["Add worktree / core", "n█"], b"\x1b".to_vec()),
             (
-                vec!["Add worktree cancelled · nothing changed"],
-                b"\x1b".to_vec(),
+                vec![
+                    "Add worktree cancelled · nothing changed",
+                    "[Worktrees]",
+                    "[ n tabs",
+                ],
+                b"n".to_vec(),
             ),
+            (vec!["[Local]"], b"n".to_vec()),
+            (vec!["[Remote]", "absent: [Local]"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
                 b"q".to_vec(),
@@ -13038,8 +13054,8 @@ fn inventory_worktree_name_field_edits_at_the_cursor() {
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wa".to_vec()),
-            (vec!["Add worktree / core", "[New]"], b"abcd".to_vec()),
+            (POPUP_READY.to_vec(), b"wc".to_vec()),
+            (vec!["Add worktree / core"], b"abcd".to_vec()),
             // Left, Left
             (vec!["abcd█"], b"\x1b[D\x1b[D".to_vec()),
             (vec!["abcd", "cursor: c", "absent: abcd█"], b"X".to_vec()),
@@ -13109,17 +13125,13 @@ fn inventory_branch_filter_edits_at_the_cursor() {
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wa]".to_vec()),
+            (POPUP_READY.to_vec(), b"w]".to_vec()),
             (vec!["[Local]", "topic"], b"/tpc\x1b[D\x1b[D".to_vec()),
             (vec!["cursor: p", "/ tpc"], b"o".to_vec()),
             (vec!["/ topc", "cursor: p"], b"\x1b[Ci".to_vec()),
             (vec!["/ topic", "cursor: c"], b"\x1b".to_vec()),
             (
-                vec!["Add worktree / core", "absent: / topic"],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["Add worktree cancelled · nothing changed"],
+                vec!["Worktrees / core", "[Local]", "absent: / topic"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -13178,10 +13190,10 @@ fn inventory_worktree_popup_creates_a_tracking_worktree_from_a_remote_branch() {
     let transcript = run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wa]]".to_vec()),
+            (POPUP_READY.to_vec(), b"w]]".to_vec()),
             (
                 vec!["[Remote]", "origin/feat/session-tabs", "origin/main"],
-                b"/session\r\r".to_vec(),
+                b"/session\rw".to_vec(),
             ),
             (
                 vec![
@@ -13199,7 +13211,7 @@ fn inventory_worktree_popup_creates_a_tracking_worktree_from_a_remote_branch() {
                 ],
                 b"jj\r".to_vec(),
             ),
-            (vec!["[Remote]", "/ session"], b"\r".to_vec()),
+            (vec!["[Remote]", "/ session"], b"w".to_vec()),
             (vec!["Add worktree / plan"], b"j\r".to_vec()),
             (
                 vec!["INPUT · 1 row", "session-tabs█"],
@@ -13280,7 +13292,7 @@ fn inventory_worktree_popup_fetches_each_remote_and_keeps_the_list_when_one_fail
     let transcript = run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wa]]".to_vec()),
+            (POPUP_READY.to_vec(), b"w]]".to_vec()),
             (
                 vec![
                     "[Remote]",
@@ -13288,7 +13300,7 @@ fn inventory_worktree_popup_fetches_each_remote_and_keeps_the_list_when_one_fail
                     "upstream/main",
                     "absent: upstream/feat/fetched",
                 ],
-                b"f".to_vec(),
+                b"\x12".to_vec(),
             ),
             (
                 vec![
@@ -13300,7 +13312,7 @@ fn inventory_worktree_popup_fetches_each_remote_and_keeps_the_list_when_one_fail
                     "absent: never fetched",
                     "[Remote]",
                 ],
-                b"\r".to_vec(),
+                b"w".to_vec(),
             ),
             // The fetched branch sorts first, and the selection stays on upstream/main.
             (
@@ -13310,10 +13322,6 @@ fn inventory_worktree_popup_fetches_each_remote_and_keeps_the_list_when_one_fail
                     "upstream/feat/fetched",
                     "absent: Add worktree / plan",
                 ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["Add worktree cancelled · nothing changed"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -13342,17 +13350,18 @@ fn inventory_worktree_popup_says_a_repository_without_remotes_has_nothing_to_fet
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wa]]".to_vec()),
+            // Ctrl+r fetches from every tab.
+            (POPUP_READY.to_vec(), b"w\x12".to_vec()),
+            (
+                vec!["! core has no remote to fetch", "[Worktrees]"],
+                b"]]".to_vec(),
+            ),
             (
                 vec!["[Remote]", "no remotes", "No remote branches"],
-                b"f".to_vec(),
+                b"\x12".to_vec(),
             ),
             (
                 vec!["! core has no remote to fetch", "No remote branches"],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["Add worktree cancelled · nothing changed"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -13376,15 +13385,15 @@ fn dirty_worktree(core: &std::path::Path) -> std::path::PathBuf {
 
 #[cfg(unix)]
 const LOSS_CONFIRMATION: [&str; 10] = [
-    "CONFIRM · 1 row",
+    "DELETE · 1 row",
     "absent: Close session",
-    "Remove worktree / draft",
-    "pair: path ~/repos/org/core.worktrees/draft",
-    "draft · kept",
-    "1 modified file, 1 untracked file",
-    "absent: default",
-    "Accept these losses and remove this worktree",
-    "j/k focus · Enter choose · Esc cancel",
+    "Delete · draft",
+    "worktree of core",
+    "[x] Worktree",
+    "pair: Worktree core.worktrees/draft",
+    "pair: LOSSES ~/repos/org/core.worktrees/draft",
+    "[ ] Accept losing 1 modified file, 1 untracked file",
+    "Space tick · Enter delete · Esc cancel",
     "absent: Worktrees / core",
 ];
 
@@ -13401,25 +13410,31 @@ fn inventory_worktree_popup_removes_a_worktree_with_losses_only_after_yes() {
             (POPUP_READY.to_vec(), b"w".to_vec()),
             (
                 vec!["pair: ~/repos/org/core.worktrees/draft draft"],
-                b"jr".to_vec(),
+                b"jd".to_vec(),
             ),
-            // Enter on the default keeps the worktree.
+            // Enter without the Accept losing tick keeps the worktree.
             (LOSS_CONFIRMATION.to_vec(), b"\r".to_vec()),
             (
-                vec![
-                    "Remove cancelled · nothing changed",
-                    "Worktrees / core",
-                    "absent: Remove worktree /",
-                ],
-                b"r".to_vec(),
+                vec!["! Delete: tick Accept losing … first", "Delete · draft"],
+                b"\x1b".to_vec(),
             ),
-            (LOSS_CONFIRMATION.to_vec(), b"j\r".to_vec()),
+            // Esc returns to the tab.
+            (
+                vec![
+                    "Delete cancelled · nothing changed",
+                    "Worktrees / core",
+                    "[Worktrees]",
+                    "absent: Delete ·",
+                ],
+                b"d".to_vec(),
+            ),
+            (LOSS_CONFIRMATION.to_vec(), b"j \r".to_vec()),
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/draft · branch draft kept",
                     "WORKTREES · 1 row",
                     "primary · clean",
-                    "absent: Remove worktree /",
+                    "absent: Delete ·",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -13431,7 +13446,7 @@ fn inventory_worktree_popup_removes_a_worktree_with_losses_only_after_yes() {
         32,
         132,
         |action| {
-            if action == 3 || action == 4 {
+            if (3..=5).contains(&action) {
                 assert_eq!(
                     fs::read_to_string(draft.join("notes")).unwrap(),
                     "untracked\n"
@@ -13469,8 +13484,8 @@ fn inventory_worktree_popup_shows_blockers_without_offering_a_confirmation() {
     let tree = checkout_tree(&home);
     let no_confirmation = [
         "absent: Cancel",
-        "absent: remove this worktree",
-        "absent: CONFIRM",
+        "absent: Delete ·",
+        "absent: DELETE",
         "absent: Nothing was removed",
     ];
 
@@ -13480,7 +13495,7 @@ fn inventory_worktree_popup_shows_blockers_without_offering_a_confirmation() {
             (POPUP_READY.to_vec(), b"w".to_vec()),
             (
                 vec!["locked: on loan", "absent: reports the blocker"],
-                b"jr".to_vec(),
+                b"jd".to_vec(),
             ),
             (
                 [
@@ -13499,7 +13514,7 @@ fn inventory_worktree_popup_shows_blockers_without_offering_a_confirmation() {
             ),
             (
                 vec!["Worktrees / core", "absent: Remove worktree /"],
-                b"jr".to_vec(),
+                b"jd".to_vec(),
             ),
             // Neither an answer nor a move to one does anything here.
             (
@@ -13566,8 +13581,8 @@ fn inventory_worktree_popup_is_unavailable_on_rows_without_a_checkout() {
             (
                 vec![
                     "Actions · ghost",
-                    "pair: Worktrees… no",
-                    "checkout at the destination",
+                    "Worktrees & branches …",
+                    "no checkout at the destination",
                     "absent: Worktrees /",
                 ],
                 b"\x1b".to_vec(),
@@ -13593,16 +13608,20 @@ fn inventory_worktree_popup_keys_typed_before_the_confirmation_is_drawn_never_an
         support::lager(&home, &config).arg("tui"),
         &[
             (POPUP_READY.to_vec(), b"wj".to_vec()),
-            // Open, move to the removing choice, choose: all in one burst.
+            // Open, move to Accept losing, tick it, delete: all in one burst.
             (
                 vec!["pair: ~/repos/org/core.worktrees/draft draft"],
-                b"rj\r".to_vec(),
+                b"dj \r".to_vec(),
             ),
-            // The cursor still sits on Cancel, and Enter there keeps the worktree.
+            // Accept losing stays unticked, so Enter keeps the worktree.
             (LOSS_CONFIRMATION.to_vec(), b"\r".to_vec()),
             (
-                vec!["Remove cancelled · nothing changed", "Worktrees / core"],
-                b"a".to_vec(),
+                vec!["! Delete: tick Accept losing … first", "Delete · draft"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Delete cancelled · nothing changed", "Worktrees / core"],
+                b"c".to_vec(),
             ),
             // The same holds for the plan of a new worktree.
             (vec!["Add worktree / core"], b"fix\r\r".to_vec()),
@@ -13652,22 +13671,22 @@ fn inventory_worktree_popup_aborts_when_the_worktree_changed_after_the_confirmat
     run_inventory_pty_actions_with_hook(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wjr".to_vec()),
+            (POPUP_READY.to_vec(), b"wjd".to_vec()),
             (
                 vec![
-                    "Remove worktree / hotfix",
-                    "pair: losses none",
-                    "absent: default",
-                    "pair: worktree cannot",
+                    "Delete · hotfix",
+                    "[x] Worktree",
+                    "absent: LOSSES",
+                    "absent: Accept losing",
                 ],
-                b"j\r".to_vec(),
+                b"\r".to_vec(),
             ),
             (
                 vec![
                     "the worktree changed after it was inspected; nothing removed",
                     "Worktrees / core",
                     "1 untracked",
-                    "absent: Remove worktree /",
+                    "absent: Delete ·",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -13700,17 +13719,14 @@ fn inventory_worktree_popup_says_nothing_was_removed_when_a_lock_lands_after_the
     run_inventory_pty_actions_with_hook(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wjr".to_vec()),
-            (
-                vec!["Remove worktree / hotfix", "pair: worktree cannot"],
-                b"j\r".to_vec(),
-            ),
+            (POPUP_READY.to_vec(), b"wjd".to_vec()),
+            (vec!["Delete · hotfix", "[x] Worktree"], b"\r".to_vec()),
             (
                 vec![
                     "the worktree changed after it was inspected; nothing removed",
                     "Worktrees / core",
                     "pair: hotfix locked:",
-                    "absent: Remove worktree /",
+                    "absent: Delete ·",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -13746,7 +13762,7 @@ fn inventory_worktree_popup_reports_a_failed_creation_and_returns_after_enter() 
     let transcript = run_inventory_pty_actions_with_hook(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wa".to_vec()),
+            (POPUP_READY.to_vec(), b"wc".to_vec()),
             (vec!["Add worktree / core"], b"fix\r".to_vec()),
             (vec!["Add worktree / plan"], b"\r".to_vec()),
             (
@@ -13803,7 +13819,7 @@ fn inventory_worktree_popup_ctrl_c_during_git_exits_130_with_the_terminal_restor
     let transcript = run_inventory_pty_with_exit(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wa".to_vec()),
+            (POPUP_READY.to_vec(), b"wc".to_vec()),
             (vec!["Add worktree / core"], b"fix\r".to_vec()),
             (vec!["Add worktree / plan"], b"\r".to_vec()),
             (vec!["hook-started"], b"\x03".to_vec()),
@@ -13829,7 +13845,7 @@ fn inventory_worktree_popup_keys_follow_the_configured_maps() {
     let temp = temp_dir();
     let (home, config, _) = worktree_fixture(
         temp.path(),
-        "\n[inventory.keys.normal]\nworktrees = [\"W\"]\n\n[inventory.keys.worktrees]\nadd = [\"n\"]\nremove = [\"x\"]\n",
+        "\n[inventory.keys.normal]\nworktrees = [\"W\"]\n\n[inventory.keys.worktrees]\nadd = [\"n\"]\ndelete = [\"x\"]\n",
     );
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
@@ -13841,7 +13857,7 @@ fn inventory_worktree_popup_keys_follow_the_configured_maps() {
                     "Keyboard / effective bindings",
                     "Inventory",
                     "pair: W worktrees",
-                    "worktrees … (config: worktrees = [\"W\"])",
+                    "worktrees & branches … (config: worktrees = [\"W\"])",
                     "absent: Worktrees /",
                 ],
                 b"\x1b".to_vec(),
@@ -13850,20 +13866,20 @@ fn inventory_worktree_popup_keys_follow_the_configured_maps() {
             (
                 vec![
                     "Worktrees / core",
-                    "j/k select · n add · x remove · c copy · Esc close",
+                    "n create · x delete · y yank · / filter · Ctrl+r fetch · Esc close",
                 ],
-                b"ar".to_vec(),
+                b"cjd".to_vec(),
             ),
             (
-                vec!["Worktrees / core", "absent: Add worktree", "absent: Remove"],
+                vec!["Worktrees / core", "absent: Add worktree", "absent: Delete"],
                 b"?".to_vec(),
             ),
             (
                 vec![
                     "Worktrees mode",
-                    "add a worktree… (config: add = [\"n\"])",
-                    "remove the selected worktree (config: remove = [\"x\"])",
-                    "pair: c copy",
+                    "Worktrees: create a worktree on a new branch (config: add = [\"n\"])",
+                    "Worktrees: delete the worktree … (config: delete = [\"x\"])",
+                    "pair: y yank",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -13919,8 +13935,19 @@ fn inventory_worktree_popup_keys_follow_the_configured_maps() {
             (
                 vec![
                     "Worktrees / core",
-                    "a/k select · r remove · c copy · Esc close",
+                    "│  d delete · y yank · / filter · Ctrl+r fetch · Esc close  ",
                 ],
+                b"?".to_vec(),
+            ),
+            (
+                vec![
+                    "Worktrees mode",
+                    "previous / next row (config: down = [\"a\"])",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Worktrees / core", "absent: Keyboard /"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
@@ -13935,8 +13962,12 @@ fn inventory_worktree_popup_keys_follow_the_configured_maps() {
             "inventory worktrees.cancel must remain reachable",
         ),
         (
-            "[inventory.keys.worktrees]\nadd = [\"x\"]\nremove = [\"x\"]",
-            "[inventory.keys.worktrees] binds x to add and to remove",
+            "[inventory.keys.worktrees]\nadd = [\"x\"]\ndelete = [\"x\"]",
+            "[inventory.keys.worktrees] binds x to add and to delete",
+        ),
+        (
+            "[inventory.keys.worktrees]\nsession = [\"x\"]",
+            "unknown inventory action `worktrees.session`",
         ),
         (
             "[inventory.keys.worktrees]\nmark = [\"x\"]",
@@ -13970,34 +14001,39 @@ fn inventory_worktree_popup_never_removes_while_losses_and_choices_are_off_scree
     run_inventory_pty_with_exit_observing(
         support::lager(&home, &config).arg("tui"),
         &[
-            (vec!["NORMAL · 1 row", "absent: Scanning"], b"wjr".to_vec()),
-            // 80×10: moving to the removing choice and choosing it does nothing.
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"wjd".to_vec()),
+            // 80×10: no loss is drawn, so paging counts none as seen, and neither Space on
+            // Accept losing nor Enter does anything.
             (
-                vec!["CONFIRM · 1 row", "Remove worktree / draft", TOO_SMALL],
-                b"j\r".to_vec(),
+                vec![
+                    "DELETE · 1 row",
+                    "Delete · draft",
+                    TOO_SMALL,
+                    "absent: LOSSES",
+                ],
+                b"j\x1b[6~\x1b[6~ \r".to_vec(),
             ),
             (
                 vec![
-                    "Remove unavailable: enlarge the terminal to show the whole summary",
-                    "Remove worktree / draft",
+                    "Delete unavailable: enlarge the terminal to show the whole popup",
+                    "Delete · draft",
                 ],
                 b"k".to_vec(),
             ),
-            // At 80×24 the same confirmation shows everything, the losses first.
+            // At 80×24 the same popup shows every loss, and Accept losing is still unticked.
             (
                 vec![
-                    "pair: losses 1",
-                    "1 modified file, 1 untracked file",
-                    "pair: path ~/repos/org/core.worktrees/draft",
-                    "absent: default",
-                    "pair: worktree cannot",
-                    "cannot be undone",
-                    "absent: Too small",
+                    "pair: LOSSES ~/repos/org/core.worktrees/draft",
+                    "1 modified file",
+                    "1 untracked file",
+                    "[ ] Accept losing",
+                    "Space tick · Enter delete · Esc cancel",
+                    "absent: more line",
                 ],
-                b"\r".to_vec(),
+                b"\x1b".to_vec(),
             ),
             (
-                vec!["Remove cancelled · nothing changed", "Worktrees / core"],
+                vec!["Delete cancelled · nothing changed", "Worktrees / core"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
@@ -14023,62 +14059,23 @@ fn inventory_worktree_popup_never_removes_while_losses_and_choices_are_off_scree
 fn inventory_worktree_popup_acts_at_80x12_only_once_the_choices_and_fields_fit() {
     let temp = temp_dir();
     let (home, config, core) = worktree_fixture(temp.path(), "");
-    let hotfix = linked_worktree(&core, "hotfix", &["-b", "hotfix"]);
     let planned = core.parent().unwrap().join("core.worktrees/fix");
 
     run_inventory_pty_with_exit_observing(
         support::lager(&home, &config).arg("tui"),
         &[
-            (vec!["NORMAL · 1 row", "absent: Scanning"], b"wjr".to_vec()),
-            // 80×12: the choices are pinned, the losses line is not in view.
-            (
-                vec![
-                    "Remove worktree / hotfix",
-                    "absent: default",
-                    "Remove this worktree",
-                    TOO_SMALL,
-                    "absent: losses",
-                ],
-                b"j\r".to_vec(),
-            ),
-            (
-                vec!["Remove unavailable: enlarge the terminal to show the whole summary"],
-                b"j".to_vec(),
-            ),
-            // 80×14: losses and path are in view, the kept branch is not; still inert.
-            (
-                vec![
-                    "pair: losses none",
-                    "pair: path ~/repos/org/core.worktrees/hotfix",
-                    "absent: hotfix · kept",
-                    TOO_SMALL,
-                    "absent: Remove unavailable",
-                ],
-                b"\r".to_vec(),
-            ),
-            (
-                vec!["Remove unavailable: enlarge the terminal to show the whole summary"],
-                b"j".to_vec(),
-            ),
-            // 80×15: path, branch, losses and both choices fit, and the focused choice removes.
-            (
-                vec![
-                    "pair: losses none",
-                    "pair: path ~/repos/org/core.worktrees/hotfix",
-                    "hotfix · kept",
-                    "absent: default",
-                    "absent: Too small",
-                ],
-                b"\r".to_vec(),
-            ),
-            (
-                vec![
-                    "Removed worktree ~/repos/org/core.worktrees/hotfix · branch hotfix kept",
-                    "primary · clean",
-                ],
-                b"a".to_vec(),
-            ),
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"wc".to_vec()),
             (vec!["Add worktree / core"], b"fix\r".to_vec()),
+            // 80×12: the plan is cut and its default does not create.
+            (
+                vec!["Add worktree / plan", "Create worktree", TOO_SMALL],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Add unavailable: enlarge the terminal to show the whole plan"],
+                b"k".to_vec(),
+            ),
+            // 80×15: the plan and its choices fit.
             (
                 vec![
                     "Add worktree / plan",
@@ -14086,15 +14083,6 @@ fn inventory_worktree_popup_acts_at_80x12_only_once_the_choices_and_fields_fit()
                     "absent: default",
                     "absent: Too small",
                 ],
-                b"k".to_vec(),
-            ),
-            // Shrunk again, the plan is cut and its default does not create.
-            (
-                vec!["Add worktree / plan", "Create worktree", TOO_SMALL],
-                b"\r".to_vec(),
-            ),
-            (
-                vec!["Add unavailable: enlarge the terminal to show the whole plan"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -14110,19 +14098,65 @@ fn inventory_worktree_popup_acts_at_80x12_only_once_the_choices_and_fields_fit()
         12,
         80,
         0,
-        |action, terminal, _| match action {
-            2 => resize_pty(terminal, 14, 80),
-            4 => {
-                assert!(hotfix.join("README").exists());
+        |action, terminal, _| {
+            if action == 3 {
                 resize_pty(terminal, 15, 80);
             }
-            8 => resize_pty(terminal, 12, 80),
-            _ => {}
+        },
+    );
+    assert!(!planned.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_worktree_delete_at_80x10_acts_only_once_the_popup_fits() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    let hotfix = linked_worktree(&core, "hotfix", &["-b", "hotfix"]);
+
+    run_inventory_pty_with_exit_observing(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"wjd".to_vec()),
+            // 80×10: a clean worktree has nothing to accept, and Enter still deletes nothing.
+            (
+                vec!["DELETE · 1 row", "Delete · hotfix", TOO_SMALL],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Delete unavailable: enlarge the terminal to show the whole popup"],
+                b"k".to_vec(),
+            ),
+            // 80×24: the tick is in view, and Enter deletes.
+            (
+                vec![
+                    "[x] Worktree",
+                    "Space tick · Enter delete · Esc cancel",
+                    "absent: Too small",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Removed worktree ~/repos/org/core.worktrees/hotfix · branch hotfix kept",
+                    "primary · clean",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
+        ],
+        10,
+        80,
+        0,
+        |action, terminal, _| {
+            if action == 2 {
+                assert!(hotfix.join("README").exists());
+                resize_pty(terminal, 24, 80);
+            }
         },
     );
     assert!(!hotfix.exists());
     assert_eq!(git_stdout(&core, &["branch", "--list", "hotfix"]), "hotfix");
-    assert!(!planned.exists());
 }
 
 #[cfg(unix)]
@@ -14138,8 +14172,8 @@ fn inventory_worktree_popup_reports_what_a_failed_removal_left() {
     let transcript = run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (POPUP_READY.to_vec(), b"wjr".to_vec()),
-            (LOSS_CONFIRMATION.to_vec(), b"j\r".to_vec()),
+            (POPUP_READY.to_vec(), b"wjd".to_vec()),
+            (LOSS_CONFIRMATION.to_vec(), b"j \r".to_vec()),
             (
                 vec!["lager: Enter returns to the inventory. Ctrl-C exits 130."],
                 b"\r".to_vec(),
@@ -14206,7 +14240,7 @@ fn inventory_worktree_popup_starts_on_the_primary_and_scrolls_every_blocker_into
         support::lager(&home, &config).arg("tui"),
         &[
             (POPUP_READY.to_vec(), b"w".to_vec()),
-            (vec!["Worktrees / core", "primary · clean"], b"kr".to_vec()),
+            (vec!["Worktrees / core", "primary · clean"], b"kd".to_vec()),
             (
                 vec![
                     "Remove worktree / blocked",
@@ -17811,7 +17845,7 @@ fn inventory_a_filter_kept_only_by_a_worktree_starts_the_cursor_on_that_worktree
                 b"\x04".to_vec(),
             ),
             // Only `hot` is dirty: clean core stays above it, and the cursor starts on `hot`,
-            // so `w` is refused there.
+            // so `w` opens the popup of core on `hot`.
             (
                 vec![
                     "NORMAL · 1 of 1 rows · 1 worktree",
@@ -17821,8 +17855,14 @@ fn inventory_a_filter_kept_only_by_a_worktree_starts_the_cursor_on_that_worktree
                 ],
                 b"w".to_vec(),
             ),
+            (vec!["Worktrees / core", "[Worktrees]"], b"d".to_vec()),
+            (vec!["Delete · hot", "[x] Worktree"], b"\x1b".to_vec()),
             (
-                vec!["Worktrees unavailable: a worktree row has no worktrees of its own"],
+                vec!["Delete cancelled · nothing changed", "Worktrees / core"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 of 1 rows", "absent: Worktrees /"],
                 b"q".to_vec(),
             ),
         ],
@@ -18122,8 +18162,10 @@ fn inventory_nests_linked_worktrees_below_their_repository_and_refuses_repositor
                 ],
                 b"jw".to_vec(),
             ),
+            // `w` opens the popup of the repository above.
+            (vec!["Worktrees / core", "[Worktrees]"], b"\x1b".to_vec()),
             (
-                vec!["Worktrees unavailable: a worktree row has no worktrees of its own"],
+                vec!["NORMAL · 1 row · 2 worktrees", "absent: Worktrees /"],
                 b" ".to_vec(),
             ),
             (
@@ -18158,21 +18200,22 @@ fn inventory_nests_linked_worktrees_below_their_repository_and_refuses_repositor
             ),
             (vec!["absent: Primary path"], b"/fixcold\r".to_vec()),
             // Only the worktree matches: its repository stays above it, and the cursor goes to
-            // the worktree, so `w` is refused there.
+            // the worktree, so `w` opens on it.
             (
                 vec![
                     "NORMAL · 1 row · 1 worktree",
                     "/ fixcold",
                     "└ cold",
                     "absent: core.worktrees/hot",
-                    "absent: Worktrees unavailable",
                 ],
-                b"w".to_vec(),
+                b"wd".to_vec(),
             ),
+            (vec!["Delete · cold", "worktree of core"], b"\x1b".to_vec()),
             (
-                vec!["Worktrees unavailable: a worktree row has no worktrees of its own"],
-                b"q".to_vec(),
+                vec!["Delete cancelled · nothing changed", "Worktrees / core"],
+                b"\x1b".to_vec(),
             ),
+            (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
         ],
         32,
         132,
@@ -18197,6 +18240,125 @@ fn inventory_nests_linked_worktrees_below_their_repository_and_refuses_repositor
         column(&repository, "core") + 2,
         column(&worktree, "cold"),
         "the worktree name sits after the tree glyph:\n{repository}\n{worktree}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_w_and_b_on_a_worktree_row_open_the_popup_of_its_repository() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), "");
+    let tools = temp.path().join("tools");
+    let copied = temp.path().join("copied");
+    desktop_stubs(
+        &tools,
+        &["pbcopy", "wl-copy", "xclip", "xsel", "clip"],
+        &format!("exec cat > {}", shell_word(&copied)),
+    );
+    warm_clipboard_stub(&tools);
+
+    let mut values = Vec::new();
+    run_inventory_pty_actions_with_hook(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"twq".to_vec()),
+            (
+                vec!["NORMAL · 1 row · 2 worktrees", "├ cold", "└ hot"],
+                b"jw".to_vec(),
+            ),
+            // `w` opens on the worktree of the row, so `y` yanks its path.
+            (
+                vec![
+                    "Worktrees / core",
+                    "[Worktrees]",
+                    "3 worktrees",
+                    "primary · clean",
+                    "absent: Worktrees unavailable",
+                ],
+                b"y".to_vec(),
+            ),
+            // `w` on the Worktrees tab says where it works.
+            (vec!["Copied path of cold"], b"w".to_vec()),
+            (
+                vec![
+                    "Worktree from branch unavailable: pick a branch on Local or Remote",
+                    "[Worktrees]",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row · 2 worktrees", "absent: Worktrees /"],
+                b"b".to_vec(),
+            ),
+            // `b` opens the same repository on Local.
+            (
+                vec![
+                    "Worktrees / core",
+                    "[Local]",
+                    "3 local branches",
+                    "fixcold",
+                    "core.worktrees/cold",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 3 {
+                values.push(fs::read(&copied).unwrap());
+            }
+        },
+    );
+    assert_eq!(
+        values,
+        [
+            fs::canonicalize(core.parent().unwrap().join("core.worktrees/cold"))
+                .unwrap()
+                .as_os_str()
+                .as_encoded_bytes()
+                .to_vec()
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_b_opens_the_worktree_popup_on_local() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "topic"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (
+                vec![
+                    "WORKTREES · 1 row",
+                    "Worktrees / core",
+                    "[Local]",
+                    " Worktrees ",
+                    " Remote ",
+                    "[ ] tabs",
+                    "2 local branches",
+                    "topic",
+                    "│  w worktree · y yank · / filter · Ctrl+r fetch  ",
+                ],
+                b"[".to_vec(),
+            ),
+            (
+                vec!["[Worktrees]", "1 worktree", "primary · clean"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
     );
 }
 
@@ -18801,9 +18963,9 @@ fn inventory_worktree_popup_opens_the_session_of_a_worktree_it_creates() {
             (
                 vec![
                     "Worktrees / core",
-                    "j/k select · s session · a add · r remove · c copy · Esc close",
+                    "Enter session · c create · d delete · y yank · / filter · Ctrl+r fetch · Esc close",
                 ],
-                b"a".to_vec(),
+                b"c".to_vec(),
             ),
             (vec!["Add worktree / core"], b"skip\r".to_vec()),
             (
@@ -18820,7 +18982,7 @@ fn inventory_worktree_popup_opens_the_session_of_a_worktree_it_creates() {
                 vec![
                     "Confirmation mode",
                     "pair: s plan:",
-                    "plan: open the session after · removal: close it after",
+                    "plan: open the session after",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -18834,7 +18996,7 @@ fn inventory_worktree_popup_opens_the_session_of_a_worktree_it_creates() {
                     "Created worktree ~/repos/org/core.worktrees/skip on new branch skip",
                     "WORKTREES · 1 row",
                 ],
-                b"a".to_vec(),
+                b"c".to_vec(),
             ),
             (vec!["Add worktree / core"], b"fix\r".to_vec()),
             (
@@ -18873,7 +19035,7 @@ fn inventory_worktree_popup_opens_the_session_of_a_worktree_it_creates() {
     assert_eq!(rex_calls(&state, "do - --json"), 1);
     assert_eq!(rex_calls(&state, "client.perform"), 1);
 
-    // The next run marks the new worktree, and `s` there switches to its session.
+    // The next run marks the new worktree, and Enter there switches to its session.
     let (mut command, _) = session_tui(temp.path(), &home, &config);
     let transcript = run_inventory_pty_with_exit(
         &mut command,
@@ -18892,14 +19054,14 @@ fn inventory_worktree_popup_opens_the_session_of_a_worktree_it_creates() {
             (
                 vec![
                     "Worktrees mode",
-                    "pair: s open",
-                    "open the session of the selected worktree",
+                    "pair: Enter open",
+                    "open the session of the worktree or of the branch's worktree",
                 ],
                 b"\x1b".to_vec(),
             ),
             (
                 vec!["Worktrees / core", "absent: Keyboard /"],
-                b"js".to_vec(),
+                b"j\r".to_vec(),
             ),
         ],
         32,
@@ -18915,6 +19077,53 @@ fn inventory_worktree_popup_opens_the_session_of_a_worktree_it_creates() {
     );
     assert_eq!(rex_calls(&state, "do - --json"), 1);
     assert_eq!(rex_calls(&state, "client.perform"), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_worktree_popup_enter_on_a_branch_opens_the_session_of_its_worktree() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), SESSION_SECTION);
+    linked_worktree(&core, "draft", &["-b", "draft"]);
+    run_git(&core, &["branch", "lone"]);
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+
+    let transcript = run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                [&POPUP_READY[..], &["pair: Enter session"]].concat(),
+                b"b".to_vec(),
+            ),
+            (
+                vec!["[Local]", "3 local branches", "Enter session"],
+                b"/lone\r".to_vec(),
+            ),
+            // A branch without a worktree says so and opens nothing.
+            (vec!["/ lone", "branch  commit"], b"\r".to_vec()),
+            (
+                vec![
+                    "Open session unavailable: lone has no worktree · w creates one",
+                    "[Local]",
+                ],
+                b"/\x1b".to_vec(),
+            ),
+            (vec!["absent: / lone", "[Local]"], b"/draft\r".to_vec()),
+            (vec!["/ draft", "absent: lone  "], b"\r".to_vec()),
+            (vec!["Opening session core · Draft…"], Vec::new()),
+        ],
+        32,
+        132,
+        0,
+        |_| {},
+    );
+    assert!(
+        after_restore(&transcript)
+            .trim_end()
+            .ends_with("Opened session core · Draft"),
+        "{transcript:?}"
+    );
+    assert_eq!(rex_calls(&state, "do - --json"), 1);
 }
 
 #[cfg(unix)]
@@ -18939,34 +19148,28 @@ fn inventory_worktree_popup_closes_a_session_only_when_ticked_and_after_the_remo
                     "pair: ● ~/repos/org/core.worktrees/draft",
                     "pair: ● ~/repos/org/core.worktrees/spare",
                 ],
-                b"jr".to_vec(),
+                b"jd".to_vec(),
             ),
             (
                 vec![
-                    "Remove worktree / draft",
-                    "core · Draft · open",
-                    "[x] Close session",
-                    "ends its programs",
-                    "j/k focus · s session · Enter choose · Esc cancel",
+                    "Delete · draft",
+                    "[x] Worktree",
+                    "[ ] Close session",
+                    "Space tick · Enter delete · Esc cancel",
                 ],
-                b"s".to_vec(),
+                b"\r".to_vec(),
             ),
-            (vec!["[ ] Close session", "absent: [x]"], b"j\r".to_vec()),
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/draft · branch draft kept",
                     "WORKTREES · 1 row",
                     "absent: Closed session",
                 ],
-                b"r".to_vec(),
+                b"d".to_vec(),
             ),
             (
-                vec![
-                    "Remove worktree / spare",
-                    "core · Spare · open",
-                    "[x] Close session",
-                ],
-                b"j\r".to_vec(),
+                vec!["Delete · spare", "[ ] Close session"],
+                b"j \r".to_vec(),
             ),
             (
                 vec![
@@ -18981,7 +19184,7 @@ fn inventory_worktree_popup_closes_a_session_only_when_ticked_and_after_the_remo
         132,
         0,
         |action| {
-            if action == 4 {
+            if action == 3 {
                 assert!(!draft.exists());
                 assert_eq!(rex_calls(&state, "session.destroy"), 0);
             }
@@ -19091,11 +19294,11 @@ fn inventory_worktree_popup_sees_a_session_created_after_the_inventory_started()
             ),
             (
                 vec!["pair: ● ~/repos/org/core.worktrees/draft"],
-                b"jr".to_vec(),
+                b"jd".to_vec(),
             ),
             (
-                vec!["Remove worktree / draft", "[x] Close session"],
-                b"j\r".to_vec(),
+                vec!["Delete · draft", "[ ] Close session"],
+                b"j \r".to_vec(),
             ),
             (
                 vec![
@@ -19138,7 +19341,7 @@ fn inventory_worktree_popup_keeps_the_session_of_a_blocked_worktree_open() {
             ),
             (
                 vec!["pair: ● ~/repos/org/core.worktrees/locked"],
-                b"jr".to_vec(),
+                b"jd".to_vec(),
             ),
             (
                 vec![
@@ -19152,20 +19355,20 @@ fn inventory_worktree_popup_keeps_the_session_of_a_blocked_worktree_open() {
             ),
             (
                 vec!["Worktrees / core", "absent: Remove worktree /"],
-                b"jr".to_vec(),
+                b"jd".to_vec(),
             ),
-            // A worktree without a session offers no session line.
+            // A worktree without a session offers no session tick.
             (
                 vec![
-                    "Remove worktree / plain",
+                    "Delete · plain",
+                    "[x] Worktree",
                     "absent: Close session",
-                    "absent: · open",
-                    "j/k focus · Enter choose · Esc cancel",
+                    "Space tick · Enter delete · Esc cancel",
                 ],
                 b"\x1b".to_vec(),
             ),
             (
-                vec!["Remove cancelled · nothing changed", "Worktrees / core"],
+                vec!["Delete cancelled · nothing changed", "Worktrees / core"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
@@ -19193,11 +19396,11 @@ fn inventory_worktree_popup_keeps_the_session_when_the_removal_is_refused_after_
         &[
             (
                 [&POPUP_READY[..], &["pair: Enter session"]].concat(),
-                b"wjr".to_vec(),
+                b"wjd".to_vec(),
             ),
             (
-                vec!["Remove worktree / hotfix", "[x] Close session"],
-                b"j\r".to_vec(),
+                vec!["Delete · hotfix", "[ ] Close session"],
+                b"j \r".to_vec(),
             ),
             (
                 vec![
@@ -19240,11 +19443,11 @@ fn inventory_worktree_popup_keeps_the_removal_when_the_close_fails() {
         &[
             (
                 [&POPUP_READY[..], &["pair: Enter session"]].concat(),
-                b"wjr".to_vec(),
+                b"wjd".to_vec(),
             ),
             (
-                vec!["Remove worktree / draft", "[x] Close session"],
-                b"j\r".to_vec(),
+                vec!["Delete · draft", "[ ] Close session"],
+                b"j \r".to_vec(),
             ),
             (
                 vec![
@@ -19290,11 +19493,11 @@ fn inventory_worktree_popup_removes_the_worktree_while_rex_is_unavailable_at_the
         &[
             (
                 [&POPUP_READY[..], &["pair: Enter session"]].concat(),
-                b"wjr".to_vec(),
+                b"wjd".to_vec(),
             ),
             (
-                vec!["Remove worktree / draft", "[x] Close session"],
-                b"j\r".to_vec(),
+                vec!["Delete · draft", "[ ] Close session"],
+                b"j \r".to_vec(),
             ),
             (
                 vec![
@@ -19328,8 +19531,7 @@ fn inventory_worktree_popup_s_moves_focus_in_the_confirmation_once_the_session_k
             "{SESSION_SECTION}\n[inventory.keys.confirmation]\ndown = [\"s\"]\nsession = []\n"
         ),
     );
-    let draft = linked_worktree(&core, "draft", &["-b", "draft"]);
-    create_sessions(temp.path(), &home, &config, &[&draft]);
+    let planned = core.parent().unwrap().join("core.worktrees/fix");
     let (mut command, state) = session_tui(temp.path(), &home, &config);
 
     run_inventory_pty_with_exit(
@@ -19337,21 +19539,25 @@ fn inventory_worktree_popup_s_moves_focus_in_the_confirmation_once_the_session_k
         &[
             (
                 [&POPUP_READY[..], &["pair: Enter session"]].concat(),
-                b"wjr".to_vec(),
+                b"wc".to_vec(),
             ),
+            (vec!["Add worktree / core"], b"fix\r".to_vec()),
             (
                 vec![
-                    "Remove worktree / draft",
-                    "[x] Close session",
+                    "Add worktree / plan",
+                    "[x] Open session",
                     "absent: s session",
                 ],
-                // `s` moves to the removing choice; the tick stays.
-                b"s\r".to_vec(),
+                // `s` moves to Back; the tick stays.
+                b"s".to_vec(),
+            ),
+            (vec!["[x] Open session"], b"\r".to_vec()),
+            (
+                vec!["Add worktree / core", "absent: / plan"],
+                b"\x1b".to_vec(),
             ),
             (
-                vec![
-                    "Removed worktree ~/repos/org/core.worktrees/draft · branch draft kept · Closed session core · Draft",
-                ],
+                vec!["Add worktree cancelled · nothing changed"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
@@ -19361,7 +19567,8 @@ fn inventory_worktree_popup_s_moves_focus_in_the_confirmation_once_the_session_k
         0,
         |_| {},
     );
-    assert_eq!(rex_calls(&state, "session.destroy"), 1);
+    assert!(!planned.exists());
+    assert_eq!(rex_calls(&state, "do - --json"), 0);
 }
 
 #[cfg(unix)]
@@ -19377,9 +19584,9 @@ fn inventory_worktree_popup_add_starts_no_second_open() {
         &[
             (
                 [&POPUP_READY[..], &["pair: Enter session"]].concat(),
-                b"ws".to_vec(),
+                b"w\r".to_vec(),
             ),
-            (vec!["Opening session core…"], b"a".to_vec()),
+            (vec!["Opening session core…"], b"c".to_vec()),
             (vec!["Add worktree / core"], b"fix\r".to_vec()),
             (
                 vec!["Add worktree / plan", "[x] Open session"],

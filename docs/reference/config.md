@@ -230,7 +230,7 @@ page_down = ["x", "PageDown"]
 ```
 
 Normal actions are `up`, `down`, `refresh` (default `Ctrl+r`), `search`, `clear` (default Esc), `clear_search`, `inspect` (default `i`),
-`palette` (default `Ctrl+p`), `mark`, `add`, `delete` (default `d`), `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `toggle_registration` (default `R`), `copy` (default `y`), `remote` (default `r`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `delete` opens the Delete popup of the marks or the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `toggle_registration` unregisters the current row when it is registered and registers it otherwise; with marks, it toggles every marked row by its own registration in one batch. `copy` opens the Yank popup of the current row. `remote` opens the Remote popup of the current row. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `clone`, `clone_register`,
+`palette` (default `Ctrl+p`), `mark`, `add`, `delete` (default `d`), `worktrees` (default `w`), `branches` (default `b`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `toggle_registration` (default `R`), `copy` (default `y`), `remote` (default `r`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `delete` opens the Delete popup of the marks or the current row. `worktrees` opens the Worktrees popup of the current row's repository on its Worktrees tab, and `branches` on its Local tab. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `toggle_registration` unregisters the current row when it is registered and registers it otherwise; with marks, it toggles every marked row by its own registration in one batch. `copy` opens the Yank popup of the current row. `remote` opens the Remote popup of the current row. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `clone`, `clone_register`,
 `remove`, `remove_unregister`, `open`, `retry`, `archives`, `rename`,
 `archive`, `visibility`, `delete_remote` and `create_remote` have no default
 key. Bound to a key, each runs its palette line on the marked rows or the
@@ -272,19 +272,20 @@ accept deletes what is ticked and cancel closes it. While GitHub is ticked the
 popup takes the typed name with the input settings, and Space, the arrow keys,
 Tab, Shift+Tab, PageUp and PageDown keep their popup jobs.
 
-Worktrees drives the list of the Worktrees popup: navigation, paging, `add`
-(default `a`), `remove` (default `r`), `copy` (default `c`), `session` (default
-`s`), accept and cancel, which both close it, help and quit, with the popup
-defaults for those. `session` opens the session of the selected worktree and
-needs a [`[session]` section](#session). The Local and Remote tabs of Add
-worktree use the worktrees settings too: navigation and paging move the
-selection, `previous_tab` (default `[`) and `next_tab` (default `]`) switch the
-tab, `filter` (default `/`) types into the branch filter, `fetch` (default `f`)
-fetches on Remote, accept plans the selected branch and cancel closes Add. The
-tab keys also switch away from the New tab unless they can be part of a `NAME`.
-Its name form and its filter use the input settings, its plan and its removal
-summary use the confirmation settings, and its blocker view scrolls with the
-inspection navigation keys and closes with the inspection accept and cancel keys.
+Worktrees drives the Worktrees popup on all three tabs: navigation and paging
+move the selection, `previous_tab` (default `[`) and `next_tab` (default `]`)
+switch the tab, `filter` (default `/`) types into the filter, `copy` (default
+`y`) copies the selected path or branch, `fetch` (default `Ctrl+r`) fetches
+every remote, accept opens the session of the selected worktree or of the
+branch's worktree and needs a [`[session]` section](#session), and cancel
+closes the popup, with help and quit and the popup defaults for those. On the
+Worktrees tab `add` (default `c`) creates a worktree on a new branch and
+`delete` (default `d`) deletes the selected worktree; on Local and Remote
+`worktrees` (default `w`) creates a worktree from the selected branch. Its name
+form and its filter use the input settings, its plan uses the confirmation
+settings, a worktree's delete uses the popup settings, and its blocker view
+scrolls with the inspection navigation keys and closes with the inspection
+accept and cancel keys.
 
 Filter drives the Filter popup: navigation, paging, `toggle` (default Space),
 which ticks or clears the value under the cursor, `clear_filter` (default `c`),
@@ -301,7 +302,7 @@ defaults. Its letters remain text. Confirmation settings drive the batch preview
 up and down move the cursor between Cancel and the action, page up and down
 scroll the target list, accept chooses, cancel closes it, plus help and quit.
 With a `[session]` section, `session` (default `s`) ticks or
-clears the session line of a worktree's plan or removal summary.
+clears the session line of a worktree's plan.
 Input settings drive the Add reference form: accept previews the reference,
 cancel closes the form, plus help and quit, with Enter, Esc, F1 and Ctrl-Q as
 defaults; its letters remain text. The Add preview uses the confirmation

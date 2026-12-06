@@ -102,14 +102,16 @@ Lager closes the session only once Git has removed the worktree, and prints `Clo
 
 ## From the inventory
 
-In `lager tui`, select a repository and press `w`. The popup lists the same working trees as `worktree list`:
+In `lager tui`, select a repository and press `w` for its worktrees and branches, or `b` to start on its local branches. On a worktree row both keys open the popup of its repository. The popup has three tabs, which `[` and `]` switch:
 
-- `a` opens three tabs, which `[` and `]` switch. New asks for a name and creates a new branch of that name; a name whose branch exists is refused. Local and Remote list the branches with the newest commit first, `/` filters them, and Enter picks one, unless another worktree has it checked out. On Remote, `f` fetches every remote. Each way shows the planned path and branch before anything is created.
-- `r` inspects the selected worktree and shows blockers, or the losses with Cancel as the default.
-- `c` copies the selected path.
+- Worktrees lists the same working trees as `worktree list`. `c` asks for a name and creates a new branch of that name; a name whose branch exists is refused. `d` inspects the selected worktree and shows blockers, or opens the Delete popup, where you tick Accept losing for its losses.
+- Local and Remote list the branches with the newest commit first. `w` creates a worktree from the selected branch, unless another worktree has it checked out.
+- On every tab `/` filters the list, `y` copies the selected path or branch, and Ctrl+r fetches every remote.
 
-With a [`[session]` section](sessions.md#set-up-the-section), a `●` marks each worktree that has a session, and `s` opens the selected one. The plan opens the new worktree's session after Git created it, and the removal summary closes the worktree's session after Git removed it. Each shows as a ticked line, and `s` clears the tick for that worktree.
+Creating a worktree shows the planned path and branch before anything is created.
+
+With a [`[session]` section](sessions.md#set-up-the-section), a `●` marks each worktree that has a session, and Enter opens the selected one; on Local and Remote, Enter opens the session of the worktree the branch is checked out in. The plan opens the new worktree's session after Git created it, shown as a ticked line that `s` clears. The Delete popup offers Close session as a tick for a worktree with a session.
 
 The primary checkout is removed from the table with `d`, not from the popup. `--new-branch`, `--start` and `--path` are available on the command only.
 
-Press `t` then `w` to show each linked worktree as a row below its repository, and again to hide them. Select one and press Enter to open its session, `i` to inspect it, or `d` to remove it, with its session when you tick Close session; adding worktrees stays in the popup. `lager status --worktrees` lists them the same way.
+Press `t` then `w` to show each linked worktree as a row below its repository, and again to hide them. Select one and press Enter to open its session, `i` to inspect it, `d` to remove it, with its session when you tick Close session, or `w` and `b` for the popup of its repository. `lager status --worktrees` lists them the same way.

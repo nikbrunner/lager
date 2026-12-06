@@ -1,13 +1,15 @@
-//! The Worktrees popup of one inventory row: the list, Add through a new name or a picked
-//! branch and its plan, and Remove through its blockers or a confirmation. Every rule comes
-//! from the worktree service.
+//! The Worktrees & branches popup of one repository: the Worktrees, Local and Remote tabs, a
+//! new worktree through a name or a picked branch and its plan, and the blockers of a removal;
+//! the removal itself is confirmed in the Delete popup. Every rule comes from the worktree
+//! service.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -28,8 +30,7 @@ use crate::application::worktrees::{
     RemovalInspection, RemoveError, Repository, WorktreeRecord, short_id,
 };
 use crate::cli::worktree::{
-    age, branch_label, created_line, distance, kept_label, removal_losses, seconds_now,
-    upstream_clause,
+    age, branch_label, created_line, distance, kept_label, seconds_now, upstream_clause,
 };
 use crate::domain::config::WorktreeTemplate;
 use crate::infrastructure::config::load_worktrees;
@@ -44,7 +45,7 @@ const GIT: NativeGit = NativeGit;
 const FILES: Filesystem = Filesystem;
 
 pub(super) struct Popup {
-    /// The short name of the row the popup was opened on.
+    /// The short name of the repository the popup was opened on.
     name: String,
     /// Git reports real paths, so `~` stands for the real HOME here.
     home: PathBuf,
@@ -53,48 +54,65 @@ pub(super) struct Popup {
     /// of its session record.
     rows: Vec<(WorktreeRecord, String, PathBuf)>,
     faults: Vec<String>,
+    /// The cursor among the shown worktrees.
     cursor: usize,
     stage: Stage,
-    /// The tabs of Add, from `a` until the popup returns to its list.
-    picker: Option<Picker>,
+    tab: Tab,
+    filter: TextInput,
+    /// Typed keys go to the filter.
+    filtering: bool,
+    /// The cursor among the shown branches of Local or Remote.
+    branch_cursor: usize,
+    /// The branches, read once a branch tab is first shown or fetched.
+    branches: Option<BranchState>,
     /// The last fetch of this repository left a remote unfetched.
     fetch_failed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    New,
+pub(super) enum Tab {
+    Worktrees,
     Local,
     Remote,
 }
 
 const TABS: [(Tab, &str); 3] = [
-    (Tab::New, "New"),
+    (Tab::Worktrees, "Worktrees"),
     (Tab::Local, "Local"),
     (Tab::Remote, "Remote"),
 ];
 
-/// What the tabs of Add show and what was typed into them.
-struct Picker {
-    tab: Tab,
-    /// The name field of the New tab.
-    text: TextInput,
-    rejected: Option<String>,
-    filter: TextInput,
-    /// Typed keys go to the filter.
-    filtering: bool,
-    /// The cursor among the shown rows of the Local or Remote tab.
-    cursor: usize,
-    branches: BranchState,
-}
+impl Popup {
+    /// The indices of the worktrees the filter keeps, by path or branch.
+    fn listed(&self) -> Vec<usize> {
+        let filter = self.filter.to_lowercase();
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, (record, ..))| {
+                self.shown(&record.path).to_lowercase().contains(&filter)
+                    || record
+                        .branch
+                        .as_deref()
+                        .is_some_and(|branch| branch.to_lowercase().contains(&filter))
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
 
-impl Picker {
-    fn rows(&self) -> Vec<&Branch> {
-        let Ok(listing) = &self.branches.listing else {
+    fn selected(&self) -> Option<&(WorktreeRecord, String, PathBuf)> {
+        self.listed()
+            .get(self.cursor)
+            .map(|index| &self.rows[*index])
+    }
+
+    /// The branches of the Local or Remote tab the filter keeps.
+    fn branch_rows(&self) -> Vec<&Branch> {
+        let Some(Ok(listing)) = self.branches.as_ref().map(|branches| &branches.listing) else {
             return Vec::new();
         };
         let rows = match self.tab {
-            Tab::New => return Vec::new(),
+            Tab::Worktrees => return Vec::new(),
             Tab::Local => &listing.local,
             Tab::Remote => &listing.remote,
         };
@@ -104,34 +122,52 @@ impl Picker {
             .collect()
     }
 
+    fn load_branches(&mut self) {
+        if self.branches.is_none() {
+            self.branches = Some(worktrees::branch_state(&GIT, &self.repository));
+        }
+    }
+
     /// Takes the branches read after a fetch. A part that could not be read keeps what the
     /// tabs showed and comes back as a problem. The cursor stays on the branch it was on.
     fn take(&mut self, branches: BranchState) -> Vec<String> {
         let selected = self
-            .rows()
-            .get(self.cursor)
+            .branch_rows()
+            .get(self.branch_cursor)
             .map(|branch| branch.name.clone());
+        let Some(current) = self.branches.as_mut() else {
+            self.branches = Some(branches);
+            return Vec::new();
+        };
         let mut problems = Vec::new();
         match branches.listing {
-            Ok(listing) => self.branches.listing = Ok(listing),
+            Ok(listing) => current.listing = Ok(listing),
             Err(reason) => problems.push(format!(
                 "the branches were not read again: {}",
                 escape(reason)
             )),
         }
         match branches.remotes {
-            Ok(remotes) => self.branches.remotes = Ok(remotes),
+            Ok(remotes) => current.remotes = Ok(remotes),
             Err(reason) => problems.push(format!(
                 "the remotes were not read again: {}",
                 escape(reason)
             )),
         }
-        self.branches.last_fetch = branches.last_fetch;
-        let rows = self.rows();
-        self.cursor = selected
+        current.last_fetch = branches.last_fetch;
+        let rows = self.branch_rows();
+        self.branch_cursor = selected
             .and_then(|name| rows.iter().position(|branch| branch.name == name))
-            .unwrap_or(self.cursor.min(rows.len().saturating_sub(1)));
+            .unwrap_or(self.branch_cursor.min(rows.len().saturating_sub(1)));
         problems
+    }
+
+    fn show(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.branch_cursor = 0;
+        if tab != Tab::Worktrees {
+            self.load_branches();
+        }
     }
 
     fn switch(&mut self, action: Action) {
@@ -144,13 +180,13 @@ impl Picker {
         } else {
             (index + TABS.len() - 1) % TABS.len()
         };
-        self.tab = TABS[next].0;
-        self.cursor = 0;
+        self.show(TABS[next].0);
     }
 
     /// The local branch a pick checks out, and the worktree that has it.
     fn checked_out<'a>(&'a self, branch: &'a Branch) -> Option<(&'a str, &'a Path)> {
-        let path = self.branches.listing.as_ref().ok()?.checked_out(branch)?;
+        let listing = self.branches.as_ref()?.listing.as_ref().ok()?;
+        let path = listing.checked_out(branch)?;
         let name = branch
             .local
             .as_ref()
@@ -183,8 +219,11 @@ struct Picked {
 
 enum Stage {
     List,
-    /// The tabs of Add; `picker` holds what they show.
-    Add,
+    /// The name of a worktree on a new branch.
+    Name {
+        text: TextInput,
+        rejected: Option<String>,
+    },
     /// The name of a worktree on a picked branch.
     Rename {
         picked: Picked,
@@ -193,7 +232,7 @@ enum Stage {
     },
     Plan {
         plan: AddPlan,
-        /// The branch picked on Local or Remote; `None` for the New tab.
+        /// The branch picked on Local or Remote; `None` for a new branch.
         picked: Option<Picked>,
         /// The focused choice, an index into `plan_choices`.
         choice: usize,
@@ -207,17 +246,11 @@ enum Stage {
         /// The label of the worktree's live session.
         session: Option<String>,
     },
-    Confirm {
-        inspection: RemovalInspection,
-        /// The cursor is on the removing choice instead of Cancel.
-        remove: bool,
-        /// The label of the worktree's live session, and whether it closes after the removal.
-        close: Option<(String, bool)>,
-    },
 }
 
 /// A confirmed native Git operation; it runs with the terminal handed to Git. Each carries
-/// the session choice of its sheet.
+/// the session choice of its sheet: open after an add, or the live session's label and
+/// whether it closes after a removal.
 pub(super) enum Native {
     Add(AddPlan, bool),
     Remove(RemovalInspection, Option<(String, bool)>),
@@ -242,20 +275,20 @@ fn reason(label: &str, reason: &Option<String>) -> String {
 impl Popup {
     pub(super) fn view(&self) -> View {
         match self.stage {
+            Stage::List if self.filtering => View::WorktreeInput,
             Stage::List => View::Worktrees,
-            Stage::Add => match &self.picker {
-                Some(picker) if picker.tab == Tab::New || picker.filtering => View::WorktreeInput,
-                _ => View::Worktrees,
-            },
-            Stage::Rename { .. } => View::WorktreeInput,
+            Stage::Name { .. } | Stage::Rename { .. } => View::WorktreeInput,
             Stage::Plan { .. } => View::WorktreePlan,
             Stage::Blocked { .. } => View::WorktreeBlocked,
-            Stage::Confirm { .. } => View::WorktreeConfirm,
         }
     }
 
-    /// Reads Git's list and every working tree's local changes once; frames draw this snapshot.
+    /// Reads Git's list and every working tree's local changes once, and the branches once
+    /// they were read; frames draw this snapshot.
     fn reload(&mut self) {
+        if self.branches.is_some() {
+            self.branches = Some(worktrees::branch_state(&GIT, &self.repository));
+        }
         let listing = worktrees::list(&GIT, &FILES, &self.repository);
         self.faults = listing
             .errors
@@ -324,7 +357,10 @@ impl Popup {
                 (record, state, key)
             })
             .collect();
-        self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
+        self.cursor = self.cursor.min(self.listed().len().saturating_sub(1));
+        self.branch_cursor = self
+            .branch_cursor
+            .min(self.branch_rows().len().saturating_sub(1));
     }
 
     fn shown(&self, path: &Path) -> String {
@@ -358,12 +394,14 @@ fn session_label(popup: &Popup, path: &Path) -> String {
     crate::cli::session::label(primary, path)
 }
 
-/// Opens the popup on `row`, or reports why the row has no worktrees to show.
+/// Opens the popup of the row's repository on `tab`, or reports why the row has none. A
+/// worktree row opens the popup of its repository with the cursor on that worktree.
 pub(super) fn open(
     session: &mut InventorySession,
     selection: &mut Selection,
     row: Option<&model::InventoryRow>,
     name: String,
+    tab: Tab,
 ) {
     let Some(row) = row else {
         return;
@@ -373,12 +411,15 @@ pub(super) fn open(
     } else if session.github.running() {
         Err("a GitHub action is running".to_owned())
     } else {
-        model::worktree_checkout(row)
+        model::working_tree(row)
             .map_err(str::to_owned)
-            .and_then(|path| worktrees::resolve_repository(&GIT, &FILES, path, true))
+            .and_then(|path| {
+                worktrees::resolve_repository(&GIT, &FILES, path, true)
+                    .map(|repository| (repository, path))
+            })
     };
     match opened {
-        Ok(repository) => {
+        Ok((repository, path)) => {
             let mut popup = Popup {
                 name,
                 home: std::fs::canonicalize(&session.home).unwrap_or(session.home.clone()),
@@ -387,16 +428,28 @@ pub(super) fn open(
                 faults: Vec::new(),
                 cursor: 0,
                 stage: Stage::List,
-                picker: None,
+                tab: Tab::Worktrees,
+                filter: TextInput::default(),
+                filtering: false,
+                branch_cursor: 0,
+                branches: None,
                 fetch_failed: false,
             };
             popup.reload();
-            // Rows sort by path; the cursor starts on the primary wherever it sorts.
+            // Rows sort by path; the cursor starts on the row's worktree, or on the primary
+            // wherever it sorts.
+            let worktree = row
+                .worktree_of()
+                .map(|_| std::fs::canonicalize(path).unwrap_or(path.to_owned()));
             popup.cursor = popup
                 .rows
                 .iter()
-                .position(|(record, ..)| record.is_primary)
+                .position(|(record, ..)| match &worktree {
+                    Some(path) => record.path == *path,
+                    None => record.is_primary,
+                })
                 .unwrap_or(0);
+            popup.show(tab);
             selection.worktrees = Some(popup);
             // A session made outside this inventory gets its mark and its close line.
             session.list_sessions();
@@ -441,7 +494,7 @@ fn plan(
     })
 }
 
-/// The plan of the New tab: always a new branch named after the worktree.
+/// The plan of a new name: always a new branch named after the worktree.
 fn plan_new(popup: &Popup, session: &InventorySession, name: &str) -> Result<AddPlan, String> {
     plan(
         popup,
@@ -510,27 +563,17 @@ fn plan_choices(picked: bool) -> &'static [PlanChoice] {
     }
 }
 
-/// The tab action a key typed into the New tab stands for. A key that can be part of a NAME
-/// stays text.
-fn typed_tab_key(bindings: &Bindings, key: KeyEvent) -> Option<Action> {
-    let text = matches!(key.code, KeyCode::Char(character)
-        if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
-            && (character.is_ascii_alphanumeric() || "._-".contains(character)));
-    bindings
-        .action(Mode::Worktrees, key)
-        .filter(|action| !text && matches!(action, Action::PreviousTab | Action::NextTab))
-}
-
 /// Starts a fetch of every remote, or says why none starts.
-fn start_fetch(session: &mut InventorySession, popup: &Popup, running: &mut Option<Fetch>) {
-    let Some(picker) = &popup.picker else {
-        return;
-    };
+fn start_fetch(session: &mut InventorySession, popup: &mut Popup, running: &mut Option<Fetch>) {
     if running.is_some() {
         session.message = Some("! a fetch is already running".to_owned());
         return;
     }
-    let remotes = match &picker.branches.remotes {
+    popup.load_branches();
+    let Some(branches) = &popup.branches else {
+        return;
+    };
+    let remotes = match &branches.remotes {
         Err(reason) => {
             session.message = Some(format!("! the remotes are unknown · {}", escape(reason)));
             return;
@@ -594,8 +637,8 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
         .filter(|popup| popup.repository == fetch.repository)
     {
         popup.fetch_failed = !problems.is_empty();
-        if let (Some(picker), Some(branches)) = (popup.picker.as_mut(), branches) {
-            problems.extend(picker.take(branches));
+        if let Some(branches) = branches {
+            problems.extend(popup.take(branches));
         }
     }
     session.message = Some(if problems.is_empty() {
@@ -605,101 +648,183 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
     });
 }
 
-/// Applies one key to the tabs of Add.
-fn add_key(
+/// Opens the session of the working tree at `path`, or says why it does not open.
+fn open_session(session: &mut InventorySession, popup: &Popup, path: &Path) {
+    let refused = match &session.hosted {
+        _ if session.session_layout.is_none() => {
+            Some("no [session] section in the configuration".to_owned())
+        }
+        Some(Err(reason)) => Some(reason.clone()),
+        _ if session.opening.is_some() => Some("a session is opening".to_owned()),
+        _ if !path.is_dir() => Some("no checkout at the destination".to_owned()),
+        _ => None,
+    };
+    match refused {
+        Some(reason) => session.message = Some(format!("Open session unavailable: {reason}")),
+        None => {
+            let label = session_label(popup, path);
+            let checkout = (crate::cli::session::key(path), label.clone());
+            session.open_checkout(label, None, move || Ok(checkout));
+        }
+    }
+}
+
+/// Applies one key to the tabs. Returns the native operation it released.
+fn list_key(
     session: &mut InventorySession,
-    popup: &mut Popup,
-    fresh: &mut bool,
-    running: &mut Option<Fetch>,
+    selection: &mut Selection,
     action: Option<Action>,
     key: KeyEvent,
-) -> Stage {
-    let Some(picker) = popup.picker.as_mut() else {
-        return Stage::List;
-    };
-    let cancelled = || Some("Add worktree cancelled · nothing changed".to_owned());
-    if picker.tab == Tab::New {
+) -> Option<Native> {
+    let popup = selection.worktrees.as_mut()?;
+    if popup.filtering {
         match action {
-            Some(Action::Accept) => {
-                let text = picker.text.clone();
-                match plan_new(popup, session, &text) {
-                    Ok(plan) => return plan_stage(session, fresh, plan, None),
-                    Err(reason) => {
-                        if let Some(picker) = popup.picker.as_mut() {
-                            picker.rejected = Some(reason);
-                        }
-                    }
-                }
-            }
+            Some(Action::Accept) => popup.filtering = false,
             Some(Action::Cancel) => {
-                session.message = cancelled();
-                popup.picker = None;
-                return Stage::List;
-            }
-            None => match typed_tab_key(&session.bindings, key) {
-                Some(tab) => picker.switch(tab),
-                None => {
-                    picker.text.edit(key);
-                    picker.rejected = None;
-                }
-            },
-            _ => {}
-        }
-        return Stage::Add;
-    }
-    if picker.filtering {
-        match action {
-            Some(Action::Accept) => picker.filtering = false,
-            Some(Action::Cancel) => {
-                picker.filtering = false;
-                picker.filter.clear();
-                picker.cursor = 0;
+                popup.filtering = false;
+                popup.filter.clear();
+                popup.cursor = 0;
+                popup.branch_cursor = 0;
             }
             None => {
-                picker.filter.edit(key);
-                picker.cursor = 0;
+                popup.filter.edit(key);
+                popup.cursor = 0;
+                popup.branch_cursor = 0;
             }
             _ => {}
         }
-        return Stage::Add;
+        return None;
     }
-    let last = picker.rows().len().saturating_sub(1);
-    match action {
-        Some(Action::Up) => picker.cursor = picker.cursor.saturating_sub(1),
-        Some(Action::Down) => picker.cursor = (picker.cursor + 1).min(last),
-        Some(Action::PageUp) => picker.cursor = picker.cursor.saturating_sub(10),
-        Some(Action::PageDown) => picker.cursor = (picker.cursor + 10).min(last),
-        Some(tab @ (Action::PreviousTab | Action::NextTab)) => picker.switch(tab),
-        Some(Action::Filter) => picker.filtering = true,
-        Some(Action::Fetch) if picker.tab == Tab::Remote => start_fetch(session, popup, running),
-        Some(Action::Cancel) => {
-            session.message = cancelled();
-            popup.picker = None;
-            return Stage::List;
+    let branches = popup.tab != Tab::Worktrees;
+    let (cursor, last) = if branches {
+        (popup.branch_cursor, popup.branch_rows().len())
+    } else {
+        (popup.cursor, popup.listed().len())
+    };
+    let last = last.saturating_sub(1);
+    let moved = match action? {
+        Action::Up => Some(cursor.saturating_sub(1)),
+        Action::Down => Some((cursor + 1).min(last)),
+        Action::PageUp => Some(cursor.saturating_sub(10)),
+        Action::PageDown => Some((cursor + 10).min(last)),
+        _ => None,
+    };
+    match (moved, branches) {
+        (Some(moved), true) => popup.branch_cursor = moved,
+        (Some(moved), false) => popup.cursor = moved,
+        _ => {}
+    }
+    match action? {
+        tab @ (Action::PreviousTab | Action::NextTab) => popup.switch(tab),
+        Action::Filter => popup.filtering = true,
+        Action::Fetch => start_fetch(session, popup, &mut selection.worktree_fetch),
+        Action::Cancel => selection.worktrees = None,
+        Action::Accept if branches => {
+            let rows = popup.branch_rows();
+            let branch = rows.get(popup.branch_cursor)?;
+            match popup.checked_out(branch) {
+                Some((_, path)) => {
+                    let path = path.to_owned();
+                    open_session(session, popup, &path);
+                }
+                None => {
+                    let create = first_key_hint(
+                        &session.bindings,
+                        Mode::Worktrees,
+                        Action::Worktrees,
+                        "creates one",
+                    );
+                    session.message = Some(format!(
+                        "Open session unavailable: {} has no worktree{}",
+                        escape(&branch.name),
+                        if create.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · {create}")
+                        }
+                    ));
+                }
+            }
         }
-        Some(Action::Accept) => {
-            let popup = &*popup;
-            let Some(picker) = &popup.picker else {
-                return Stage::List;
+        Action::Accept => {
+            if let Some((record, ..)) = popup.selected() {
+                let path = record.path.clone();
+                open_session(session, popup, &path);
+            }
+        }
+        Action::Copy if branches => {
+            if let Some(branch) = popup.branch_rows().get(popup.branch_cursor) {
+                session.message = Some(match NativeDesktop.copy(OsStr::new(&branch.name)) {
+                    Ok(()) => format!("Copied branch {}", escape(&branch.name)),
+                    Err(reason) => format!("Copy unavailable: {}", escape(reason)),
+                });
+            }
+        }
+        Action::Copy => {
+            if let Some((record, ..)) = popup.selected() {
+                session.message = Some(match NativeDesktop.copy(record.path.as_os_str()) {
+                    Ok(()) => format!("Copied path of {}", dir_name(&record.path)),
+                    Err(reason) => format!("Copy unavailable: {}", escape(reason)),
+                });
+            }
+        }
+        Action::Add if !branches => {
+            popup.stage = Stage::Name {
+                text: TextInput::default(),
+                rejected: None,
             };
-            let rows = picker.rows();
-            let Some(row) = rows.get(picker.cursor) else {
-                return Stage::Add;
-            };
-            if let Some((branch, path)) = picker.checked_out(row) {
+        }
+        Action::Delete if !branches => {
+            let (record, ..) = popup.selected()?;
+            if record.is_primary {
+                session.message = Some(
+                    "Delete unavailable: the primary checkout is removed from the table, not here"
+                        .to_owned(),
+                );
+                return None;
+            }
+            // Every guard runs here; nothing is deleted before the Delete popup is answered.
+            let inspection = worktrees::inspect_removal(
+                &GIT,
+                &FILES,
+                &record.path,
+                Some(&popup.repository.primary),
+                Some("in the worktree: git"),
+            );
+            if inspection.blockers.is_empty() {
+                let title = dir_name(&record.path);
+                super::delete::open_worktree(session, selection, title, inspection);
+            } else {
+                popup.stage = Stage::Blocked {
+                    session: session
+                        .hosted
+                        .as_ref()
+                        .and_then(|hosted| hosted.as_ref().ok())
+                        .and_then(|hosted| hosted.get(&inspection.path))
+                        .cloned(),
+                    path: inspection.path,
+                    blockers: inspection.blockers,
+                    scroll: 0,
+                };
+            }
+        }
+        Action::Worktrees if branches => {
+            let rows = popup.branch_rows();
+            let row = rows.get(popup.branch_cursor)?;
+            if let Some((branch, path)) = popup.checked_out(row) {
                 session.message = Some(format!(
                     "! {} is checked out in {}",
                     escape(branch),
                     popup.beside(path)
                 ));
-                return Stage::Add;
+                return None;
             }
             let picked = Picked {
                 branch: row.name.clone(),
-                remote: picker.tab == Tab::Remote,
+                remote: popup.tab == Tab::Remote,
             };
-            return match plan_picked(popup, session, &picked, None) {
-                Ok(plan) => plan_stage(session, fresh, plan, Some(picked)),
+            let stage = match plan_picked(popup, session, &picked, None) {
+                Ok(plan) => plan_stage(session, &mut selection.preview_fresh, plan, Some(picked)),
                 // A name the branch gives that cannot be used leads to the name field.
                 Err(reason) => Stage::Rename {
                     text: worktrees::name_of_branch(&picked.branch).to_owned().into(),
@@ -707,10 +832,16 @@ fn add_key(
                     rejected: Some(reason),
                 },
             };
+            popup.stage = stage;
+        }
+        Action::Worktrees => {
+            session.message = Some(
+                "Worktree from branch unavailable: pick a branch on Local or Remote".to_owned(),
+            );
         }
         _ => {}
     }
-    Stage::Add
+    None
 }
 
 /// Applies one key to the open popup. Returns the native operation a confirmation released.
@@ -746,107 +877,25 @@ pub(super) fn key(
     };
     let stage = std::mem::replace(&mut popup.stage, Stage::List);
     popup.stage = match (stage, action) {
-        (Stage::List, Some(Action::Cancel | Action::Accept)) => {
-            selection.worktrees = None;
-            return None;
-        }
-        (Stage::List, Some(action)) => {
-            let last = popup.rows.len().saturating_sub(1);
-            let hosted = session
-                .hosted
-                .as_ref()
-                .and_then(|hosted| hosted.as_ref().ok());
-            match (action, popup.rows.get(popup.cursor)) {
-                (Action::Up, _) => popup.cursor = popup.cursor.saturating_sub(1),
-                (Action::Down, _) => popup.cursor = (popup.cursor + 1).min(last),
-                (Action::PageUp, _) => popup.cursor = popup.cursor.saturating_sub(10),
-                (Action::PageDown, _) => popup.cursor = (popup.cursor + 10).min(last),
-                (Action::Add, _) => {
-                    popup.picker = Some(Picker {
-                        tab: Tab::New,
-                        text: TextInput::default(),
-                        rejected: None,
-                        filter: TextInput::default(),
-                        filtering: false,
-                        cursor: 0,
-                        branches: worktrees::branch_state(&GIT, &popup.repository),
-                    });
-                    popup.stage = Stage::Add;
-                    return None;
-                }
-                (Action::Copy, Some((record, ..))) => {
-                    session.message = Some(match NativeDesktop.copy(record.path.as_os_str()) {
-                        Ok(()) => format!("Copied path of {}", dir_name(&record.path)),
-                        Err(reason) => format!("Copy unavailable: {}", escape(reason)),
-                    });
-                }
-                (Action::Session, Some((record, _, key))) if session.session_layout.is_some() => {
-                    let refused = match &session.hosted {
-                        Some(Err(reason)) => Some(reason.clone()),
-                        _ if session.opening.is_some() => Some("a session is opening".to_owned()),
-                        _ if !record.path.is_dir() => {
-                            Some("no checkout at the destination".to_owned())
-                        }
-                        _ => None,
-                    };
-                    match refused {
-                        Some(reason) => {
-                            session.message = Some(format!("Open session unavailable: {reason}"));
-                        }
-                        None => {
-                            let label = session_label(popup, &record.path);
-                            let checkout = (key.clone(), label.clone());
-                            session.open_checkout(label, None, move || Ok(checkout));
-                        }
-                    }
-                }
-                (Action::Remove, Some((record, ..))) if record.is_primary => {
-                    session.message = Some(
-                        "Remove unavailable: the primary checkout is removed from the table, not here"
-                            .to_owned(),
-                    );
-                }
-                (Action::Remove, Some((record, ..))) => {
-                    // Every guard runs here; nothing is deleted before the confirmation.
-                    let inspection = worktrees::inspect_removal(
-                        &GIT,
-                        &FILES,
-                        &record.path,
-                        Some(&popup.repository.primary),
-                        Some("in the worktree: git"),
-                    );
-                    let live = hosted
-                        .and_then(|hosted| hosted.get(&inspection.path))
-                        .cloned();
-                    popup.stage = if inspection.blockers.is_empty() {
-                        selection.preview_fresh = true;
-                        Stage::Confirm {
-                            inspection,
-                            remove: false,
-                            close: live.map(|label| (label, true)),
-                        }
-                    } else {
-                        Stage::Blocked {
-                            path: inspection.path,
-                            blockers: inspection.blockers,
-                            scroll: 0,
-                            session: live,
-                        }
-                    };
-                    return None;
-                }
-                _ => {}
-            }
+        (Stage::List, action) => return list_key(session, selection, action, key),
+        (Stage::Name { text, .. }, Some(Action::Accept)) => match plan_new(popup, session, &text) {
+            Ok(plan) => plan_stage(session, &mut selection.preview_fresh, plan, None),
+            Err(reason) => Stage::Name {
+                text,
+                rejected: Some(reason),
+            },
+        },
+        (Stage::Name { .. }, Some(Action::Cancel)) => {
+            session.message = cancelled("Add worktree");
             Stage::List
         }
-        (Stage::Add, action) => add_key(
-            session,
-            popup,
-            &mut selection.preview_fresh,
-            &mut selection.worktree_fetch,
-            action,
-            key,
-        ),
+        (Stage::Name { mut text, .. }, None) => {
+            text.edit(key);
+            Stage::Name {
+                text,
+                rejected: None,
+            }
+        }
         (Stage::Rename { picked, text, .. }, Some(Action::Accept)) => {
             match plan_picked(popup, session, &picked, Some(&text)) {
                 Ok(plan) => plan_stage(session, &mut selection.preview_fresh, plan, Some(picked)),
@@ -857,7 +906,7 @@ pub(super) fn key(
                 },
             }
         }
-        (Stage::Rename { .. }, Some(Action::Cancel)) => Stage::Add,
+        (Stage::Rename { .. }, Some(Action::Cancel)) => Stage::List,
         (
             Stage::Rename {
                 picked, mut text, ..
@@ -939,9 +988,22 @@ pub(super) fn key(
                 text: plan.name.into(),
                 rejected: None,
             },
-            (PlanChoice::Rename | PlanChoice::Back, _) => Stage::Add,
+            (PlanChoice::Rename | PlanChoice::Back, None) => Stage::Name {
+                text: plan.name.into(),
+                rejected: None,
+            },
+            (PlanChoice::Back, Some(_)) => Stage::List,
         },
-        (Stage::Plan { .. }, Some(Action::Cancel)) => Stage::Add,
+        (
+            Stage::Plan {
+                plan, picked: None, ..
+            },
+            Some(Action::Cancel),
+        ) => Stage::Name {
+            text: plan.name.into(),
+            rejected: None,
+        },
+        (Stage::Plan { .. }, Some(Action::Cancel)) => Stage::List,
         (Stage::Blocked { .. }, Some(Action::Accept | Action::Cancel)) => Stage::List,
         (
             Stage::Blocked {
@@ -963,53 +1025,6 @@ pub(super) fn key(
             }
             .min(scroll_limit),
         },
-        (stage @ Stage::Confirm { remove: true, .. }, Some(Action::Accept)) if !readable => {
-            session.message = Some(
-                "Remove unavailable: enlarge the terminal to show the whole summary".to_owned(),
-            );
-            stage
-        }
-        (
-            Stage::Confirm {
-                inspection, close, ..
-            },
-            Some(action @ (Action::Up | Action::Down)),
-        ) => Stage::Confirm {
-            inspection,
-            remove: action == Action::Down,
-            close,
-        },
-        (
-            Stage::Confirm {
-                inspection,
-                remove,
-                close: Some((label, tick)),
-            },
-            Some(Action::Session),
-        ) => Stage::Confirm {
-            inspection,
-            remove,
-            close: Some((label, !tick)),
-        },
-        (
-            Stage::Confirm {
-                inspection,
-                remove: true,
-                close,
-            },
-            Some(Action::Accept),
-        ) => {
-            popup.stage = Stage::Confirm {
-                inspection: inspection.clone(),
-                remove: true,
-                close: close.clone(),
-            };
-            return Some(Native::Remove(inspection, close));
-        }
-        (Stage::Confirm { .. }, Some(Action::Accept | Action::Cancel)) => {
-            session.message = cancelled("Remove");
-            Stage::List
-        }
         (stage, _) => stage,
     };
     None
@@ -1028,7 +1043,10 @@ pub(super) fn run(
     let mut popup = selection.worktrees.as_mut();
     if let Some(popup) = popup.as_deref_mut() {
         popup.stage = Stage::List;
-        popup.picker = None;
+        if matches!(native, Native::Add(..)) {
+            popup.tab = Tab::Worktrees;
+            popup.filter.clear();
+        }
     } else if matches!(native, Native::Add(..)) {
         return None;
     }
@@ -1232,10 +1250,11 @@ fn list_lines(
     width: usize,
 ) -> Vec<Line<'static>> {
     let slot = if hosted.is_some() { 2 } else { 0 };
-    let cells = popup
-        .rows
+    let listed = popup.listed();
+    let cells = listed
         .iter()
-        .map(|(record, state, _)| {
+        .map(|index| {
+            let (record, state, _) = &popup.rows[*index];
             [
                 popup.shown(&record.path),
                 escape(branch_label(
@@ -1272,7 +1291,7 @@ fn list_lines(
         dim(),
     )];
     lines.extend(cells.into_iter().enumerate().map(|(index, cells)| {
-        let (record, state, key) = &popup.rows[index];
+        let (record, state, key) = &popup.rows[listed[index]];
         let mark = match hosted {
             Some(hosted) if hosted.contains_key(key) => "● ",
             Some(_) => "  ",
@@ -1302,46 +1321,163 @@ fn list_lines(
     lines
 }
 
-fn list_footer(bindings: &Bindings, sessions: bool) -> String {
+/// The hints of the shown tab; the fetch hint hides while a fetch runs.
+fn list_footer(bindings: &Bindings, popup: &Popup, sessions: bool, fetching: bool) -> String {
     let hint = |action, label| first_key_hint(bindings, Mode::Worktrees, action, label);
-    [
-        format!("{} select", rows_hint(bindings, Mode::Worktrees)),
-        if sessions {
-            hint(Action::Session, "session")
-        } else {
-            String::new()
-        },
-        hint(Action::Add, "add"),
-        hint(Action::Remove, "remove"),
-        hint(Action::Copy, "copy"),
-        hint(Action::Cancel, "close"),
-    ]
-    .into_iter()
-    .filter(|hint| !hint.is_empty())
-    .collect::<Vec<_>>()
-    .join(" · ")
+    let input = |action, label| first_key_hint(bindings, Mode::Input, action, label);
+    let session = if sessions {
+        hint(Action::Accept, "session")
+    } else {
+        String::new()
+    };
+    let fetch = if fetching {
+        String::new()
+    } else {
+        hint(Action::Fetch, "fetch")
+    };
+    let hints = if popup.filtering {
+        vec![
+            input(Action::Accept, "keep filter"),
+            input(Action::Cancel, "clear"),
+        ]
+    } else if popup.tab == Tab::Worktrees {
+        vec![
+            session,
+            hint(Action::Add, "create"),
+            hint(Action::Delete, "delete"),
+            hint(Action::Copy, "yank"),
+            hint(Action::Filter, "filter"),
+            fetch,
+            hint(Action::Cancel, "close"),
+        ]
+    } else {
+        vec![
+            session,
+            hint(Action::Worktrees, "worktree"),
+            hint(Action::Copy, "yank"),
+            hint(Action::Filter, "filter"),
+            fetch,
+        ]
+    };
+    hints
+        .into_iter()
+        .filter(|hint| !hint.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
+/// What the shown tab knows, on the right of the title: its count, or the last fetch.
+fn tab_info(popup: &Popup, fetching: bool) -> String {
+    let count = |count: usize, noun: &str, plural: &str| {
+        format!("{count} {}", if count == 1 { noun } else { plural })
+    };
+    let Some(branches) = popup
+        .branches
+        .as_ref()
+        .filter(|_| popup.tab != Tab::Worktrees)
+    else {
+        return count(popup.rows.len(), "worktree", "worktrees");
+    };
+    match (popup.tab, &branches.listing, &branches.remotes) {
+        (Tab::Local, Ok(listing), _) => {
+            count(listing.local.len(), "local branch", "local branches")
+        }
+        (Tab::Remote, _, Err(_)) => "remotes unknown".to_owned(),
+        (Tab::Remote, _, Ok(remotes)) if remotes.is_empty() => "no remotes".to_owned(),
+        (Tab::Remote, ..) => {
+            let mut info = match branches.last_fetch {
+                Some(at) => format!("last fetch {}", clock(at).get(..5).unwrap_or_default()),
+                None => "never fetched".to_owned(),
+            };
+            if fetching {
+                info.push_str(" · fetching…");
+            } else if popup.fetch_failed {
+                info.push_str(" · fetch failed");
+            }
+            info
+        }
+        _ => String::new(),
+    }
+}
+
+/// The tabs: the tab row, the filter while it is used, and the list of the shown tab.
 fn draw_list(
     frame: &mut ratatui::Frame<'_>,
     popup: &Popup,
     bindings: &Bindings,
     hosted: Option<&BTreeMap<PathBuf, String>>,
+    fetch: Option<&Fetch>,
     area: Rect,
 ) {
-    let mut intro = popup
-        .faults
-        .iter()
-        .map(|fault| Line::styled(format!("! the list is incomplete · {fault}"), warn()))
-        .collect::<Vec<_>>();
-    if !intro.is_empty() {
+    let width = usize::from(popup_body_width(area, WIDE_POPUP));
+    let here = fetch.is_some_and(|fetch| fetch.repository == popup.repository);
+    let mut intro = vec![tab_line(bindings, popup, width), Line::default()];
+    if popup.tab == Tab::Worktrees && !popup.faults.is_empty() {
+        intro.extend(
+            popup
+                .faults
+                .iter()
+                .map(|fault| Line::styled(format!("! the list is incomplete · {fault}"), warn())),
+        );
         intro.push(Line::default());
     }
-    let list = list_lines(
-        popup,
-        hosted,
-        usize::from(popup_body_width(area, WIDE_POPUP)),
-    );
+    match (popup.filtering, popup.filter.is_empty()) {
+        (true, _) => {
+            let mut spans = vec![Span::raw("/ ")];
+            spans.extend(popup.filter.spans(cursor()));
+            intro.push(Line::from(spans).style(focus()));
+        }
+        (false, false) => intro.push(Line::raw(format!("/ {}", escape(popup.filter.as_str())))),
+        (false, true) => {}
+    }
+    let (empty, selected) = if popup.tab == Tab::Worktrees {
+        (
+            popup
+                .listed()
+                .is_empty()
+                .then(|| "No worktree matches the filter".to_owned()),
+            popup.cursor,
+        )
+    } else {
+        let branches = popup.branches.as_ref();
+        let empty = match branches.map(|branches| (&branches.listing, &branches.remotes)) {
+            None => Some(String::new()),
+            Some((Err(reason), _)) => {
+                Some(format!("! the branches are unknown · {}", escape(reason)))
+            }
+            Some((_, Err(reason))) if popup.tab == Tab::Remote => {
+                Some(format!("! the remotes are unknown · {}", escape(reason)))
+            }
+            Some((Ok(listing), _)) => {
+                let all = if popup.tab == Tab::Local {
+                    &listing.local
+                } else {
+                    &listing.remote
+                };
+                if all.is_empty() {
+                    Some(
+                        if popup.tab == Tab::Local {
+                            "No local branches"
+                        } else {
+                            "No remote branches"
+                        }
+                        .to_owned(),
+                    )
+                } else if popup.branch_rows().is_empty() {
+                    Some("No branch matches the filter".to_owned())
+                } else {
+                    None
+                }
+            }
+        };
+        (empty, popup.branch_cursor)
+    };
+    let mut list = Vec::new();
+    match empty {
+        Some(line) => intro.push(Line::raw(line)),
+        None if popup.tab == Tab::Worktrees => list = list_lines(popup, hosted, width),
+        None => list = branch_lines(popup, width),
+    }
     let sizing = [intro.clone(), list.clone()].concat();
     let [frame_area, title, content, footer] = popup_regions(
         area,
@@ -1351,24 +1487,35 @@ fn draw_list(
     let intro = Paragraph::new(intro).wrap(Wrap { trim: false });
     let [intro_area, list_area] = Layout::vertical([
         Constraint::Length(intro.line_count(content.width) as u16),
-        Constraint::Min(2),
+        Constraint::Min(0),
     ])
     .areas(content);
     // The heading stays; the rows scroll so the cursor row is the last one in view at most.
-    let room = usize::from(list_area.height.saturating_sub(1)).max(1);
-    let skipped = (popup.cursor + 1).saturating_sub(room);
-    let mut rows = list;
-    rows.drain(1..1 + skipped.min(rows.len() - 1));
+    if !list.is_empty() {
+        let room = usize::from(list_area.height.saturating_sub(1)).max(1);
+        let skipped = (selected + 1).saturating_sub(room);
+        list.drain(1..1 + skipped.min(list.len() - 1));
+    }
     frame.render_widget(Clear, frame_area);
     frame.render_widget(Block::bordered().border_style(focus()), frame_area);
     frame.render_widget(
-        bar(&format!("Worktrees / {}", popup.name), "lager", title.width),
+        bar(
+            &format!("Worktrees / {}", popup.name),
+            &tab_info(popup, here),
+            title.width,
+        ),
         title,
     );
     frame.render_widget(intro, intro_area);
-    frame.render_widget(Paragraph::new(rows), list_area);
+    frame.render_widget(Paragraph::new(list), list_area);
     frame.render_widget(
-        Paragraph::new(list_footer(bindings, hosted.is_some())).style(dim()),
+        Paragraph::new(list_footer(
+            bindings,
+            popup,
+            hosted.is_some(),
+            fetch.is_some(),
+        ))
+        .style(dim()),
         footer,
     );
 }
@@ -1384,9 +1531,8 @@ pub(super) fn draw(
     area: Rect,
 ) {
     let (cap, title, lines, footer) = match &popup.stage {
-        Stage::List => return draw_list(frame, popup, bindings, hosted, area),
-        Stage::Add => return draw_add(frame, popup, bindings, fetch, area),
-        Stage::Rename { text, rejected, .. } => (
+        Stage::List => return draw_list(frame, popup, bindings, hosted, fetch, area),
+        Stage::Name { text, rejected } | Stage::Rename { text, rejected, .. } => (
             WIDE_POPUP,
             format!("Add worktree / {}", popup.name),
             name_lines(text, rejected.as_deref()),
@@ -1423,7 +1569,7 @@ pub(super) fn draw(
                 ),
             );
         }
-        Stage::Plan { .. } | Stage::Confirm { .. } => {
+        Stage::Plan { .. } => {
             let Some(sheet) = sheet(popup, bindings, area) else {
                 return;
             };
@@ -1477,67 +1623,40 @@ fn name_lines(text: &TextInput, rejected: Option<&str>) -> Vec<Line<'static>> {
     lines
 }
 
-/// The keys of the two tab actions as one hint, such as `[ ] tab`.
-fn tab_hint(bindings: &Bindings) -> String {
-    let keys = [Action::PreviousTab, Action::NextTab]
-        .into_iter()
-        .filter_map(|action| bindings.keys(Mode::Worktrees, action).first().copied())
-        .collect::<Vec<_>>();
-    if keys.is_empty() {
-        String::new()
-    } else {
-        format!("{} tab", keys.join(" "))
-    }
-}
-
-/// The tab row: every tab with the selected one in brackets, and what the tab knows on the right.
-fn tab_line(popup: &Popup, picker: &Picker, fetching: bool, width: usize) -> Line<'static> {
+/// The tab row: every tab with the selected one in brackets, and the tab keys on the right.
+fn tab_line(bindings: &Bindings, popup: &Popup, width: usize) -> Line<'static> {
     let mut spans = Vec::new();
     for (index, (tab, label)) in TABS.iter().enumerate() {
         if index > 0 {
             spans.push(Span::raw("  "));
         }
-        spans.push(if *tab == picker.tab {
+        spans.push(if *tab == popup.tab {
             Span::styled(format!("[{label}]"), focus().add_modifier(Modifier::BOLD))
         } else {
             Span::styled(format!(" {label} "), dim())
         });
     }
-    let branches = &picker.branches;
-    let info = match (&picker.tab, &branches.listing, &branches.remotes) {
-        (Tab::New, ..) => String::new(),
-        (Tab::Local, Ok(listing), _) => {
-            let count = listing.local.len();
-            format!("{count} branch{}", if count == 1 { "" } else { "es" })
-        }
-        (Tab::Local, Err(_), _) => String::new(),
-        (Tab::Remote, _, Err(_)) => "remotes unknown".to_owned(),
-        (Tab::Remote, _, Ok(remotes)) if remotes.is_empty() => "no remotes".to_owned(),
-        (Tab::Remote, ..) => {
-            let mut info = match branches.last_fetch {
-                Some(at) => format!("last fetch {}", clock(at).get(..5).unwrap_or_default()),
-                None => "never fetched".to_owned(),
-            };
-            if fetching {
-                info.push_str(" · fetching…");
-            } else if popup.fetch_failed {
-                info.push_str(" · fetch failed");
-            }
-            info
-        }
+    let keys = [Action::PreviousTab, Action::NextTab]
+        .into_iter()
+        .filter_map(|action| bindings.keys(Mode::Worktrees, action).first().copied())
+        .collect::<Vec<_>>();
+    let hint = if keys.is_empty() {
+        String::new()
+    } else {
+        format!("{} tabs", keys.join(" "))
     };
     let used = spans.iter().map(Span::width).sum::<usize>();
-    let gap = width.saturating_sub(used + Line::raw(info.as_str()).width());
+    let gap = width.saturating_sub(used + Line::raw(hint.as_str()).width());
     spans.push(Span::raw(" ".repeat(gap.max(2))));
-    spans.push(Span::styled(info, dim()));
+    spans.push(Span::styled(hint, dim()));
     Line::from(spans)
 }
 
 /// The column heading and one line per shown branch, cut to `width`, the cursor row reversed.
-fn branch_lines(popup: &Popup, picker: &Picker, width: usize) -> Vec<Line<'static>> {
-    let rows = picker.rows();
+fn branch_lines(popup: &Popup, width: usize) -> Vec<Line<'static>> {
+    let rows = popup.branch_rows();
     let now = seconds_now();
-    let last_heading = if picker.tab == Tab::Local {
+    let last_heading = if popup.tab == Tab::Local {
         "checked out"
     } else {
         "local"
@@ -1549,7 +1668,7 @@ fn branch_lines(popup: &Popup, picker: &Picker, width: usize) -> Vec<Line<'stati
                 (Some(local), _) => {
                     let mut text =
                         format!("{} · {}", escape(&local.name), distance(local.ahead_behind));
-                    match picker.checked_out(branch) {
+                    match popup.checked_out(branch) {
                         Some((_, path)) if *path == popup.repository.primary => {
                             text.push_str(" · primary");
                         }
@@ -1597,9 +1716,9 @@ fn branch_lines(popup: &Popup, picker: &Picker, width: usize) -> Vec<Line<'stati
         dim(),
     )];
     lines.extend(cells.into_iter().enumerate().map(|(index, cells)| {
-        let style = if index == picker.cursor {
+        let style = if index == popup.branch_cursor {
             Style::default().add_modifier(Modifier::REVERSED)
-        } else if picker.checked_out(rows[index]).is_some() {
+        } else if popup.checked_out(rows[index]).is_some() {
             dim()
         } else {
             Style::default()
@@ -1607,151 +1726,6 @@ fn branch_lines(popup: &Popup, picker: &Picker, width: usize) -> Vec<Line<'stati
         Line::styled(row(cells), style)
     }));
     lines
-}
-
-fn add_footer(bindings: &Bindings, picker: &Picker, fetching: bool) -> String {
-    let worktrees = |action, label| first_key_hint(bindings, Mode::Worktrees, action, label);
-    let input = |action, label| first_key_hint(bindings, Mode::Input, action, label);
-    let typed_tabs = [Action::PreviousTab, Action::NextTab].iter().all(|action| {
-        bindings
-            .keys(Mode::Worktrees, *action)
-            .first()
-            .is_none_or(|key| {
-                !(key.chars().count() == 1
-                    && key
-                        .chars()
-                        .all(|key| key.is_ascii_alphanumeric() || "._-".contains(key)))
-            })
-    });
-    let hints = if picker.tab == Tab::New {
-        vec![
-            if typed_tabs {
-                tab_hint(bindings)
-            } else {
-                String::new()
-            },
-            input(Action::Accept, "preview"),
-            input(Action::Cancel, "back"),
-        ]
-    } else if picker.filtering {
-        vec![
-            input(Action::Accept, "keep filter"),
-            input(Action::Cancel, "clear"),
-        ]
-    } else {
-        vec![
-            tab_hint(bindings),
-            format!("{} select", rows_hint(bindings, Mode::Worktrees)),
-            worktrees(Action::Filter, "filter"),
-            if picker.tab == Tab::Remote && !fetching {
-                worktrees(Action::Fetch, "fetch")
-            } else {
-                String::new()
-            },
-            worktrees(Action::Accept, "plan"),
-            worktrees(Action::Cancel, "back"),
-        ]
-    };
-    hints
-        .into_iter()
-        .filter(|hint| !hint.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
-/// The tabs of Add: the name field on New, the branch list with its filter on Local and Remote.
-fn draw_add(
-    frame: &mut ratatui::Frame<'_>,
-    popup: &Popup,
-    bindings: &Bindings,
-    fetch: Option<&Fetch>,
-    area: Rect,
-) {
-    let Some(picker) = &popup.picker else {
-        return;
-    };
-    let width = usize::from(popup_body_width(area, WIDE_POPUP));
-    let here = fetch.is_some_and(|fetch| fetch.repository == popup.repository);
-    let mut intro = vec![tab_line(popup, picker, here, width), Line::default()];
-    let mut list = Vec::new();
-    if picker.tab == Tab::New {
-        intro.extend(name_lines(&picker.text, picker.rejected.as_deref()));
-    } else {
-        intro.push(match (picker.filtering, picker.filter.is_empty()) {
-            (true, _) => {
-                let mut spans = vec![Span::raw("/ ")];
-                spans.extend(picker.filter.spans(cursor()));
-                Line::from(spans).style(focus())
-            }
-            (false, true) => Line::styled("/ Filter branches…", dim()),
-            (false, false) => Line::raw(format!("/ {}", escape(picker.filter.as_str()))),
-        });
-        let empty = match (&picker.branches.listing, &picker.branches.remotes) {
-            (Err(reason), _) => Some(format!("! the branches are unknown · {}", escape(reason))),
-            (_, Err(reason)) if picker.tab == Tab::Remote => {
-                Some(format!("! the remotes are unknown · {}", escape(reason)))
-            }
-            (Ok(listing), _) => {
-                let all = if picker.tab == Tab::Local {
-                    &listing.local
-                } else {
-                    &listing.remote
-                };
-                if all.is_empty() {
-                    Some(
-                        if picker.tab == Tab::Local {
-                            "No local branches"
-                        } else {
-                            "No remote branches"
-                        }
-                        .to_owned(),
-                    )
-                } else if picker.rows().is_empty() {
-                    Some("No branch matches the filter".to_owned())
-                } else {
-                    None
-                }
-            }
-        };
-        match empty {
-            Some(line) => intro.push(Line::raw(line)),
-            None => list = branch_lines(popup, picker, width),
-        }
-    }
-    let sizing = [intro.clone(), list.clone()].concat();
-    let [frame_area, title, content, footer] = popup_regions(
-        area,
-        WIDE_POPUP,
-        &Paragraph::new(sizing).wrap(Wrap { trim: false }),
-    );
-    let intro = Paragraph::new(intro).wrap(Wrap { trim: false });
-    let [intro_area, list_area] = Layout::vertical([
-        Constraint::Length(intro.line_count(content.width) as u16),
-        Constraint::Min(0),
-    ])
-    .areas(content);
-    // The heading stays; the rows scroll so the cursor row is the last one in view at most.
-    if !list.is_empty() {
-        let room = usize::from(list_area.height.saturating_sub(1)).max(1);
-        let skipped = (picker.cursor + 1).saturating_sub(room);
-        list.drain(1..1 + skipped.min(list.len() - 1));
-    }
-    frame.render_widget(Clear, frame_area);
-    frame.render_widget(Block::bordered().border_style(focus()), frame_area);
-    frame.render_widget(
-        bar(
-            &format!("Add worktree / {}", popup.name),
-            "lager",
-            title.width,
-        ),
-        title,
-    );
-    frame.render_widget(intro, intro_area);
-    frame.render_widget(Paragraph::new(list), list_area);
-    frame.render_widget(
-        Paragraph::new(add_footer(bindings, picker, fetch.is_some())).style(dim()),
-        footer,
-    );
 }
 
 fn blocked_body(
@@ -1779,8 +1753,8 @@ fn blocked_body(
     Paragraph::new(lines).wrap(Wrap { trim: false })
 }
 
-/// A plan or a removal summary: the lines its changing choice needs on screen, the lines that
-/// give way first, and the choices pinned below them.
+/// A worktree's plan: the lines its changing choice needs on screen, the lines that give way
+/// first, and the choices pinned below them.
 struct Sheet {
     title: String,
     required: Vec<Line<'static>>,
@@ -1898,72 +1872,6 @@ fn sheet(popup: &Popup, bindings: &Bindings, area: Rect) -> Option<Sheet> {
                     session_hint(open.is_some()),
                     hint(Action::Accept, "choose"),
                     hint(Action::Cancel, "back")
-                ),
-            })
-        }
-        Stage::Confirm {
-            inspection,
-            remove,
-            close,
-        } => {
-            let lossy = inspection.lossy();
-            // The losses, the exact path in full and the kept branch all have to be in view.
-            let mut required = Vec::new();
-            for (index, loss) in removal_losses(inspection).iter().enumerate() {
-                required.extend(field_lines(
-                    if index == 0 { "losses" } else { "" },
-                    loss,
-                    if lossy { warn() } else { focus() },
-                    width,
-                ));
-            }
-            required.extend(exact_field_lines(
-                "path",
-                &popup.shown(&inspection.path),
-                Style::default(),
-                width,
-            ));
-            required.extend(exact_field_lines(
-                "branch",
-                &escape(kept_label(inspection)),
-                Style::default(),
-                width,
-            ));
-            let mut choices = Vec::new();
-            if let Some((label, ticked)) = close {
-                required.extend(open_session_line(label, width));
-                choices.push(choice_line(
-                    &tick("Close session", *ticked),
-                    "ends its programs",
-                    true,
-                    false,
-                    usize::from(width),
-                ));
-            }
-            choices.extend([
-                choice_line("Cancel", "", true, !remove, usize::from(width)),
-                choice_line(
-                    if lossy {
-                        "Accept these losses and remove this worktree"
-                    } else {
-                        "Remove this worktree"
-                    },
-                    "cannot be undone",
-                    true,
-                    *remove,
-                    usize::from(width),
-                ),
-            ]);
-            Some(Sheet {
-                title: format!("Remove worktree / {}", dir_name(&inspection.path)),
-                required,
-                optional: vec![Line::default()],
-                choices,
-                footer: format!(
-                    "{rows} focus{} · {} · {}",
-                    session_hint(close.is_some()),
-                    hint(Action::Accept, "choose"),
-                    hint(Action::Cancel, "cancel")
                 ),
             })
         }

@@ -1600,7 +1600,6 @@ impl TerminalSession {
                 View::Preview
                     | View::AddPreview
                     | View::WorktreePlan
-                    | View::WorktreeConfirm
                     | View::Delete
                     | View::DeleteName
                     | View::RemoteVisibilityConfirm
@@ -1703,6 +1702,32 @@ impl TerminalSession {
                             // popup.
                             Some(Action::Quit) if session.running() => {}
                             Some(Action::Quit) => return quit(session),
+                            // The Delete popup of a worktree replaces the Worktrees popup until
+                            // it closes.
+                            action
+                                if selection.delete.is_some()
+                                    && view != View::Help
+                                    && action != Some(Action::Help) =>
+                            {
+                                let area = above_status(self.drawn, self.below_help);
+                                if let Some(native) = delete::key(
+                                    session,
+                                    &mut selection,
+                                    &report,
+                                    &visible_rows,
+                                    action,
+                                    key,
+                                    area,
+                                ) && let Some(code) = worktrees::run(
+                                    self,
+                                    session,
+                                    &mut selection,
+                                    native,
+                                    interrupted,
+                                ) {
+                                    return code;
+                                }
+                            }
                             action
                                 if selection.worktrees.is_some()
                                     && view != View::Help
@@ -1729,30 +1754,6 @@ impl TerminalSession {
                             {
                                 github::key(session, &mut selection, action, key);
                             }
-                            action
-                                if selection.delete.is_some()
-                                    && view != View::Help
-                                    && action != Some(Action::Help) =>
-                            {
-                                let area = above_status(self.drawn, self.below_help);
-                                if let Some(native) = delete::key(
-                                    session,
-                                    &mut selection,
-                                    &report,
-                                    &visible_rows,
-                                    action,
-                                    key,
-                                    area,
-                                ) && let Some(code) = worktrees::run(
-                                    self,
-                                    session,
-                                    &mut selection,
-                                    native,
-                                    interrupted,
-                                ) {
-                                    return code;
-                                }
-                            }
                             Some(Action::Delete) if view == View::Normal => {
                                 let row = selection.selected_row(&visible_rows);
                                 delete::open(
@@ -1764,12 +1765,19 @@ impl TerminalSession {
                                     None,
                                 );
                             }
-                            Some(Action::Worktrees) if view == View::Normal => {
+                            Some(action @ (Action::Worktrees | Action::Branches))
+                                if view == View::Normal =>
+                            {
                                 let row = selection.selected_row(&visible_rows);
                                 let name = row
-                                    .map(|row| short_names(&report.rows)[&row.key].clone())
+                                    .map(|row| repository_name(&report.rows, row))
                                     .unwrap_or_default();
-                                worktrees::open(session, &mut selection, row, name);
+                                let tab = if action == Action::Worktrees {
+                                    worktrees::Tab::Worktrees
+                                } else {
+                                    worktrees::Tab::Local
+                                };
+                                worktrees::open(session, &mut selection, row, name, tab);
                             }
                             Some(Action::Add) if view == View::Normal => {
                                 let row = selection.selected_row(&visible_rows);
@@ -3004,8 +3012,7 @@ impl TerminalSession {
                     View::Worktrees
                     | View::WorktreeInput
                     | View::WorktreePlan
-                    | View::WorktreeBlocked
-                    | View::WorktreeConfirm => {
+                    | View::WorktreeBlocked => {
                         if let Some(popup) = &shown.worktrees {
                             worktrees::draw(
                                 frame,
@@ -3074,7 +3081,6 @@ enum View {
     WorktreeInput,
     WorktreePlan,
     WorktreeBlocked,
-    WorktreeConfirm,
     RemoteCreateInput,
     RemoteRenameInput,
     RemoteVisibilityConfirm,
@@ -3094,10 +3100,7 @@ impl View {
             Self::Remote => "REMOTE",
             Self::Filter => "FILTER",
             Self::Problems => "PROBLEMS",
-            Self::Preview
-            | Self::WorktreePlan
-            | Self::WorktreeConfirm
-            | Self::RemoteVisibilityConfirm => "CONFIRM",
+            Self::Preview | Self::WorktreePlan | Self::RemoteVisibilityConfirm => "CONFIRM",
             Self::Delete | Self::DeleteName => "DELETE",
             Self::AddInput | Self::AddPreview => "ADD",
             Self::Worktrees | Self::WorktreeBlocked => "WORKTREES",
@@ -3120,7 +3123,6 @@ impl View {
             Self::Preview
             | Self::AddPreview
             | Self::WorktreePlan
-            | Self::WorktreeConfirm
             | Self::RemoteVisibilityConfirm => Mode::Confirmation,
             // The GitHub delete takes a typed name, so letters must stay text.
             Self::AddInput
@@ -3890,8 +3892,9 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 entry(single(Delete), "delete …", &[Delete]),
                 entry(single(Copy), "yank …", &[Copy]),
                 entry(single(Remote), "remote …", &[Remote]),
-                entry(single(Worktrees), "worktrees …", &[Worktrees]),
                 entry(single(Lazygit), "lazygit", &[Lazygit]),
+                entry(single(Worktrees), "worktrees & branches …", &[Worktrees]),
+                entry(single(Branches), "… on Local", &[Branches]),
             ]);
             row_entries.extend(
                 DIRECT_ACTIONS.map(|action| entry(single(action), direct_label(action), &[action])),
@@ -3988,40 +3991,45 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
             entries
         }
         Mode::Worktrees => vec![
-            entry(pair(Down, Up), "previous / next worktree", &[Down, Up]),
+            entry(pair(Down, Up), "previous / next row", &[Down, Up]),
             entry(
                 pair(PageUp, PageDown),
                 "page up / down",
                 &[PageUp, PageDown],
             ),
-            entry(single(Add), "add a worktree…", &[Add]),
-            entry(single(Remove), "remove the selected worktree", &[Remove]),
-            entry(single(Copy), "copy path", &[Copy]),
             entry(
                 paired_keys(&keys(PreviousTab), &keys(NextTab)),
-                "add: previous / next tab",
+                "previous / next tab",
                 &[PreviousTab, NextTab],
-            ),
-            entry(
-                [single(Filter), single(Fetch)]
-                    .into_iter()
-                    .filter(|keys| !keys.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · "),
-                "add: filter the branches · fetch every remote on Remote",
-                &[Filter, Fetch],
             ),
         ]
         .into_iter()
         .chain(sessions.then(|| {
             entry(
-                single(Session),
-                "open the session of the selected worktree",
-                &[Session],
+                single(Accept),
+                "open the session of the worktree or of the branch's worktree",
+                &[Accept],
             )
         }))
         .chain([
-            entry(single(Accept), "close", &[Accept]),
+            entry(
+                single(Add),
+                "Worktrees: create a worktree on a new branch",
+                &[Add],
+            ),
+            entry(
+                single(Delete),
+                "Worktrees: delete the worktree …",
+                &[Delete],
+            ),
+            entry(
+                single(Worktrees),
+                "Local, Remote: create a worktree from the branch",
+                &[Worktrees],
+            ),
+            entry(single(Copy), "yank the path or the branch", &[Copy]),
+            entry(single(Filter), "filter the rows", &[Filter]),
+            entry(single(Fetch), "fetch every remote", &[Fetch]),
             entry(single(Cancel), "close", &[Cancel]),
             entry(help_quit(), "help / quit", &[Help, Quit]),
         ])
@@ -4194,8 +4202,8 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
     Paragraph::new(lines).wrap(Wrap { trim: false })
 }
 
-/// What the session key does in a worktree's plan or removal summary.
-const SESSION_TICK: &str = "plan: open the session after · removal: close it after";
+/// What the session key does in a worktree's plan.
+const SESSION_TICK: &str = "plan: open the session after";
 
 /// Normal-mode actions without a default key; each runs as its palette or Remote popup line.
 const DIRECT_ACTIONS: [Action; 12] = [
@@ -4229,6 +4237,17 @@ fn direct_label(action: Action) -> &'static str {
         Action::CreateRemote => "New repository on GitHub",
         other => other.name(),
     }
+}
+
+/// The short name of the repository whose worktrees `row` opens: the row's own, or the
+/// repository's above a worktree row.
+fn repository_name(rows: &[model::InventoryRow], row: &model::InventoryRow) -> String {
+    let repository = row.worktree_of().and_then(|primary| {
+        rows.iter().find(|candidate| {
+            candidate.worktree_of().is_none() && candidate.observed_path.as_deref() == Some(primary)
+        })
+    });
+    short_names(rows)[&repository.unwrap_or(row).key].clone()
 }
 
 fn identity(row: &model::InventoryRow) -> Option<&str> {
@@ -4673,6 +4692,7 @@ enum Entry {
     Problems,
     Add,
     Worktrees,
+    Branches,
     Lazygit,
     Filter,
     OpenSession,
@@ -4726,6 +4746,7 @@ fn entry_action(entry: Entry) -> Option<Action> {
         Entry::Inspect => Action::Inspect,
         Entry::Yank => Action::Copy,
         Entry::Worktrees => Action::Worktrees,
+        Entry::Branches => Action::Branches,
         Entry::Lazygit => Action::Lazygit,
         Entry::OpenSession => Action::Session,
         Entry::Add => Action::Add,
@@ -4762,17 +4783,15 @@ fn available(
     let scanning = |action| {
         action == BatchAction::RemoveUnregister && (!session.complete || session.scan.incomplete)
     };
+    let worktrees = || match row.map(model::working_tree) {
+        Some(Err(reason)) => Some(reason.to_owned()),
+        _ => no_row(),
+    };
     let mut list = vec![
         item(Entry::Inspect, "Inspect repository", no_row()),
         item(Entry::Yank, "Yank …", no_row()),
-        item(
-            Entry::Worktrees,
-            "Worktrees…",
-            match row.map(model::worktree_checkout) {
-                Some(Err(reason)) => Some(reason.to_owned()),
-                _ => no_row(),
-            },
-        ),
+        item(Entry::Worktrees, "Worktrees & branches …", worktrees()),
+        item(Entry::Branches, "… on Local", worktrees()),
         item(
             Entry::Lazygit,
             "Open lazygit",
@@ -5033,6 +5052,9 @@ fn run_entry(
     let name = row
         .map(|row| short_names(&report.rows)[&row.key].clone())
         .unwrap_or_default();
+    let repository = row
+        .map(|row| repository_name(&report.rows, row))
+        .unwrap_or_default();
     let entry = found.entry;
     session.message = match (entry, row) {
         (Entry::Help, _) => {
@@ -5064,7 +5086,17 @@ fn run_entry(
             return None;
         }
         (Entry::Worktrees, row) => {
-            worktrees::open(session, selection, row, name);
+            worktrees::open(
+                session,
+                selection,
+                row,
+                repository,
+                worktrees::Tab::Worktrees,
+            );
+            return None;
+        }
+        (Entry::Branches, row) => {
+            worktrees::open(session, selection, row, repository, worktrees::Tab::Local);
             return None;
         }
         (Entry::Lazygit, Some(row)) => match model::working_tree(row) {
@@ -6606,12 +6638,12 @@ impl Selection {
     fn view(&self) -> View {
         if self.help {
             View::Help
+        } else if let Some(open) = &self.delete {
+            open.view()
         } else if let Some(popup) = &self.worktrees {
             popup.view()
         } else if let Some(dialog) = &self.github {
             dialog.view()
-        } else if let Some(open) = &self.delete {
-            open.view()
         } else if self.filtering {
             View::Filter
         } else if self.palette.is_some() {
