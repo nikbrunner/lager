@@ -35,11 +35,13 @@ Declining a warning or confirmation leaves the checkout and declaration unchange
 
 ## Remove from the inventory
 
-In `lager tui`, `r` removes the current row's checkout and keeps its registration; the menu's Repository actions… also offers Remove + unregister. Both act on the marked rows when any are marked, and both run the guards above on each exact found path.
+In `lager tui`, `d` opens the Delete popup. It lists every place the repository exists, and you tick with Space what goes: the Checkout, the Registration, the repository on GitHub, or a worktree. The row decides the first tick, so a cloned row starts with Checkout ticked and its registration kept. With marks the popup acts on every marked row and offers Checkout and Registration. Checkout runs the guards above on each exact found path.
 
-The confirmation lists every target before anything is deleted: clean targets, targets with named local-state losses, and blocked targets with the guard that forbids them. Cancel is the default. Targets with losses are removed only after you tick the acknowledgment row, which covers the listed losses at the listed paths and nothing else. It never unblocks a guard.
+The popup lists the losses and blockers before anything is deleted: named local-state losses, and blocked targets with the guard that forbids them; with marks it lists every target, clean ones included. Esc changes nothing. Targets with losses are removed only after you tick Accept losing, which covers the listed losses at the listed paths and nothing else, and which you can tick only once every loss has been on screen. It never unblocks a guard.
 
-Keys typed before the confirmation is on screen are discarded, so it cannot be answered unseen.
+Ticking GitHub ticks Checkout and Registration too. The popup then asks you to type the repository's name and refuses while the checkout would lose work; `lager remove --remote --force` is the way to accept those losses. A checkout found away from its configured destination keeps GitHub disabled, since the GitHub delete removes only the checkout at the destination.
+
+Keys typed before the popup is on screen are discarded, so it cannot be answered unseen.
 
 Each target is checked again immediately before deletion. A changed origin, a path that moved or vanished, another checkout put at the same path, a changed registration, or a loss that was not on the list blocks that target as stale and leaves it and its registration alone; the other targets go on. Remove + unregister needs a complete scan and unregisters an identity only after every selected checkout of it is gone, and a declared repository whose destination is missing is unregistered only if that destination is still absent.
 

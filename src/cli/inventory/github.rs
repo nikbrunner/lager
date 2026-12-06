@@ -1,6 +1,6 @@
-//! The GitHub group of the row menu and its dialogs: rename, archive, visibility, delete and
-//! create. Every rule and check comes from the remote service the CLI verbs use; a dialog only
-//! stands in for the CLI's prompt.
+//! The GitHub group of the row menu and its dialogs: rename, archive, visibility and create,
+//! and the GitHub delete the Delete popup confirms. Every rule and check comes from the remote
+//! service the CLI verbs use; a dialog only stands in for the CLI's prompt.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use super::text::TextInput;
 use super::{
     Available, Entry, InventorySession, Menu, POPUP, Selection, View, WIDE_POPUP, choice_line,
     cursor, dim, exact_field_lines, field_lines, first_key_hint, focus, home_relative, model,
-    popup_body_width, refresh, start_batch, tint, warn,
+    popup_body_width, refresh, start_batch, tint,
 };
 use crate::application::batch::{self, AddChoice, Batch, BatchAction, Eligibility};
 use crate::application::ports::{Interaction, InteractionError, RemovalFilesystem, Visibility};
@@ -87,15 +87,6 @@ pub(super) enum Dialog {
         text: TextInput,
         rejected: Option<String>,
     },
-    Delete {
-        reference: RepositoryRef,
-        /// The checkout and its losses, or why it cannot be removed.
-        checkout: Option<(PathBuf, Result<Vec<String>, String>)>,
-        registration: model::RegistrationState,
-        text: TextInput,
-        /// The cursor is on "Delete everywhere" instead of Cancel.
-        delete: bool,
-    },
     Visibility {
         reference: RepositoryRef,
         target: Visibility,
@@ -108,7 +99,6 @@ impl Dialog {
         match self {
             Self::Create { .. } => View::RemoteCreateInput,
             Self::Rename { .. } => View::RemoteRenameInput,
-            Self::Delete { .. } => View::RemoteDeleteConfirm,
             Self::Visibility { .. } => View::RemoteVisibilityConfirm,
         }
     }
@@ -192,7 +182,10 @@ fn blocked(
         })
 }
 
-fn visibility_of(session: &InventorySession, reference: &RepositoryRef) -> Option<Visibility> {
+pub(super) fn visibility_of(
+    session: &InventorySession,
+    reference: &RepositoryRef,
+) -> Option<Visibility> {
     session
         .github
         .known
@@ -382,38 +375,41 @@ pub(super) fn activate(
                 rejected: None,
             });
         }
-        Act::Delete => {
-            // The same guards the service runs; it runs them again before GitHub is touched.
-            let checkout = match warehouse::destination(&session.config, &reference, &session.home)
-            {
-                Err(error) => Some((PathBuf::new(), Err(error))),
-                Ok(path) => match Filesystem.metadata_exists(&path) {
-                    Ok(false) => None,
-                    Ok(true) => {
-                        let inspected = warehouse::inspect_exact_removal(
-                            &NativeGit,
-                            &Filesystem,
-                            &session.root,
-                            &path,
-                            &reference.clone_url,
-                        )
-                        .map(|checkout| checkout.losses);
-                        Some((path, inspected))
-                    }
-                    Err(error) => Some((path, Err(error.to_string()))),
-                },
-            };
-            selection.preview_fresh = true;
-            selection.github = Some(Dialog::Delete {
-                reference,
-                checkout,
-                registration: row.registration.clone(),
-                text: TextInput::default(),
-                delete: false,
-            });
-        }
-        Act::Create => {}
+        // The Delete popup takes the delete entry.
+        Act::Delete | Act::Create => {}
     }
+}
+
+/// The checkout at the configured destination of `reference` and its losses, or why it cannot
+/// be checked; `None` without one. The same guards the service runs; it runs them again before
+/// GitHub is touched.
+pub(super) fn checkout(
+    session: &InventorySession,
+    reference: &RepositoryRef,
+) -> Option<(PathBuf, Result<Vec<String>, String>)> {
+    match warehouse::destination(&session.config, reference, &session.home) {
+        Err(error) => Some((PathBuf::new(), Err(error))),
+        Ok(path) => match Filesystem.metadata_exists(&path) {
+            Ok(false) => None,
+            Ok(true) => {
+                let inspected = warehouse::inspect_exact_removal(
+                    &NativeGit,
+                    &Filesystem,
+                    &session.root,
+                    &path,
+                    &reference.clone_url,
+                )
+                .map(|checkout| checkout.losses);
+                Some((path, inspected))
+            }
+            Err(error) => Some((path, Err(error.to_string()))),
+        },
+    }
+}
+
+/// Deletes `reference` on GitHub, then its checkout and declaration, never forced.
+pub(super) fn delete(session: &mut InventorySession, reference: RepositoryRef) {
+    start(session, reference, Op::Delete, None);
 }
 
 fn verb(op: &Op) -> &'static str {
@@ -744,36 +740,6 @@ pub(super) fn key(
             }
             _ => {}
         },
-        Dialog::Delete {
-            reference,
-            checkout,
-            text,
-            delete,
-            ..
-        } => match action {
-            Some(Action::Cancel) => {
-                selection.github = None;
-                session.message = cancelled("Delete everywhere");
-            }
-            // Enter on Cancel moves on to the delete choice once it is enabled.
-            Some(Action::Accept) if !*delete && deletable(reference, checkout, text) => {
-                *delete = true;
-            }
-            Some(Action::Accept) if !*delete => {
-                selection.github = None;
-                session.message = cancelled("Delete everywhere");
-            }
-            Some(Action::Accept) => {
-                if deletable(reference, checkout, text) {
-                    let reference = reference.clone();
-                    selection.github = None;
-                    start(session, reference, Op::Delete, None);
-                }
-            }
-            None if forward || backward => *delete = !*delete,
-            None => text.edit(key),
-            _ => {}
-        },
         Dialog::Visibility {
             reference,
             target,
@@ -803,19 +769,7 @@ fn visibility_label(target: Visibility) -> &'static str {
     }
 }
 
-/// The typed name matches exactly and nothing local would be lost.
-fn deletable(
-    reference: &RepositoryRef,
-    checkout: &Option<(PathBuf, Result<Vec<String>, String>)>,
-    text: &str,
-) -> bool {
-    text == reference.path
-        && checkout
-            .as_ref()
-            .is_none_or(|(_, losses)| losses.as_ref().is_ok_and(Vec::is_empty))
-}
-
-fn text_line(text: &TextInput, focused: bool, placeholder: &str) -> Line<'static> {
+pub(super) fn text_line(text: &TextInput, focused: bool, placeholder: &str) -> Line<'static> {
     if focused {
         Line::from(text.spans(cursor())).style(focus())
     } else if text.is_empty() {
@@ -985,109 +939,6 @@ pub(super) fn draw(
                     "{} · {}",
                     hint(Mode::Input, Action::Accept, "choose"),
                     hint(Mode::Input, Action::Cancel, "back")
-                ),
-            )
-        }
-        Dialog::Delete {
-            reference,
-            checkout,
-            registration,
-            text,
-            delete,
-        } => {
-            let width = popup_body_width(area, WIDE_POPUP);
-            let mut lines = field_lines(
-                "GITHUB",
-                &escape(format!(
-                    "{} deleted permanently, with issues, PRs and releases",
-                    reference.identity()
-                )),
-                warn(),
-                width,
-            );
-            match checkout {
-                None => lines.extend(field_lines(
-                    "CHECKOUT",
-                    "none · nothing local to remove",
-                    Style::default(),
-                    width,
-                )),
-                Some((path, Ok(losses))) if losses.is_empty() => {
-                    lines.extend(exact_field_lines(
-                        "CHECKOUT",
-                        &shown(path, home),
-                        Style::default(),
-                        width,
-                    ));
-                    lines.extend(field_lines(
-                        "",
-                        "nothing local would be lost",
-                        focus(),
-                        width,
-                    ));
-                }
-                Some((path, Ok(losses))) => {
-                    lines.extend(exact_field_lines(
-                        "CHECKOUT",
-                        &shown(path, home),
-                        Style::default(),
-                        width,
-                    ));
-                    for loss in losses {
-                        lines.extend(field_lines("", &escape(loss), warn(), width));
-                    }
-                }
-                Some((_, Err(error))) => {
-                    lines.extend(field_lines("CHECKOUT", &escape(error), warn(), width))
-                }
-            }
-            lines.extend(field_lines(
-                "CONFIG",
-                &match registration {
-                    model::RegistrationState::Explicit => format!(
-                        "declaration removed from {}",
-                        shown(&session.config_path, home)
-                    ),
-                    model::RegistrationState::Wildcard { pattern } => {
-                        format!("excluded from {}", escape(pattern))
-                    }
-                    _ => "not declared · unchanged".to_owned(),
-                },
-                Style::default(),
-                width,
-            ));
-            let ready = deletable(reference, checkout, text);
-            let reason = if text.as_str() != reference.path {
-                "name does not match yet".to_owned()
-            } else if matches!(checkout, Some((_, Err(_)))) {
-                "checkout could not be checked · see CHECKOUT".to_owned()
-            } else if !ready {
-                "local work would be lost · lager remove --remote --force".to_owned()
-            } else {
-                "cannot be undone".to_owned()
-            };
-            lines.extend([
-                Line::default(),
-                Line::raw(format!("Type {} to confirm", escape(&reference.path))),
-                text_line(text, true, ""),
-                Line::default(),
-                choice_line("Cancel", "", true, !delete, usize::from(width)),
-                choice_line(
-                    "Delete everywhere",
-                    &reason,
-                    ready,
-                    *delete,
-                    usize::from(width),
-                ),
-            ]);
-            (
-                WIDE_POPUP,
-                format!("Delete everywhere / {}", escape(&reference.path)),
-                lines,
-                format!(
-                    "Tab focus · {} · {}",
-                    hint(Mode::Input, Action::Accept, "choose"),
-                    hint(Mode::Input, Action::Cancel, "cancel")
                 ),
             )
         }

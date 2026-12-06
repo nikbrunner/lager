@@ -47,7 +47,6 @@ pub(super) enum Action {
     Remote,
     Retry,
     Archives,
-    Acknowledge,
     Worktrees,
     Rename,
     Archive,
@@ -69,6 +68,7 @@ pub(super) enum Action {
     Problems,
     ToggleDisplay,
     ToggleRegistration,
+    Delete,
 }
 
 impl Action {
@@ -100,7 +100,6 @@ impl Action {
             Self::Remote => "remote",
             Self::Retry => "retry",
             Self::Archives => "archives",
-            Self::Acknowledge => "acknowledge",
             Self::Worktrees => "worktrees",
             Self::Rename => "rename",
             Self::Archive => "archive",
@@ -122,6 +121,7 @@ impl Action {
             Self::Problems => "problems",
             Self::ToggleDisplay => "toggle_display",
             Self::ToggleRegistration => "toggle_registration",
+            Self::Delete => "delete",
         }
     }
 
@@ -167,6 +167,7 @@ impl Action {
                     | Self::Problems
                     | Self::ToggleDisplay
                     | Self::ToggleRegistration
+                    | Self::Delete
             ),
             Mode::Filter => matches!(
                 self,
@@ -225,7 +226,6 @@ impl Action {
                     | Self::Cancel
                     | Self::Help
                     | Self::Quit
-                    | Self::Acknowledge
                     | Self::Session
             ),
             Mode::Inspection => matches!(
@@ -320,7 +320,7 @@ impl Bindings {
                     (Inspect, vec!["i"]),
                     (Menu, vec!["m"]),
                     (Add, vec!["a"]),
-                    (Remove, vec!["r"]),
+                    (Remove, vec![]),
                     (Mark, vec!["Space"]),
                     (Register, vec![]),
                     (Unregister, vec![]),
@@ -347,6 +347,7 @@ impl Bindings {
                     (Problems, vec!["p"]),
                     (ToggleDisplay, vec!["t"]),
                     (ToggleRegistration, vec!["R"]),
+                    (Delete, vec!["d"]),
                 ]);
             } else {
                 defaults.extend([
@@ -368,7 +369,7 @@ impl Bindings {
                     defaults.push((Copy, vec!["y"]));
                 }
                 if mode == Mode::Confirmation {
-                    defaults.extend([(Acknowledge, vec!["Space"]), (Session, vec!["s"])]);
+                    defaults.push((Session, vec!["s"]));
                 }
                 if mode == Mode::Worktrees {
                     defaults.extend([

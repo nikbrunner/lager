@@ -229,11 +229,13 @@ page_down = ["x", "PageDown"]
 ```
 
 Normal actions are `up`, `down`, `refresh` (default `Ctrl+r`), `search`, `clear` (default Esc), `clear_search`, `inspect` (default `i`),
-`menu`, `palette` (default `Ctrl+p`), `mark`, `add`, `remove`, `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `toggle_registration` (default `R`), `copy` (default `y`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `toggle_registration` unregisters the current row when it is registered and registers it otherwise; with marks, it toggles every marked row by its own registration in one batch. `copy` opens the Yank popup of the current row. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `register`, `unregister`,
-`clone`, `clone_register`, `remove_unregister`, `open`, `remote`, `retry`
+`menu`, `palette` (default `Ctrl+p`), `mark`, `add`, `delete` (default `d`), `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `toggle_registration` (default `R`), `copy` (default `y`), `help` and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `delete` opens the Delete popup of the marks or the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `toggle_registration` unregisters the current row when it is registered and registers it otherwise; with marks, it toggles every marked row by its own registration in one batch. `copy` opens the Yank popup of the current row. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `register`, `unregister`,
+`clone`, `clone_register`, `remove`, `remove_unregister`, `open`, `remote`, `retry`
 and `archives` have no default key. Bound to a key, each runs its menu entry on
 the marked rows or the current row, with the same previews, eligibility and
-outcomes; a disabled entry reports its reason instead. `remote` opens the Remote discovery menu; `retry` fetches the failed
+outcomes; a disabled entry reports its reason instead. `remove` and
+`remove_unregister` open the Delete popup with Checkout, or Checkout and
+Registration, ticked. `remote` opens the Remote discovery menu; `retry` fetches the failed
 providers again and `archives` switches the archive preference. Menu uses navigation, paging, accept, cancel, help,
 quit, Search, Inspect, Refresh and Clear search. It inherits those last four
 normal shortcuts unless a menu override or a menu-local binding takes precedence.
@@ -256,6 +258,12 @@ Popup drives the Yank popup too: navigation selects a line, accept
 (Enter) copies it, cancel (Esc/q) closes the popup, and help and quit work as
 above. Its letters are fixed: `p` copies the path, `r` the first remote, `i` the
 identity and `b` the branch.
+
+Popup drives the Delete popup as well: navigation moves between its lines,
+paging scrolls the losses, `toggle` ticks or clears the line under the cursor,
+accept deletes what is ticked and cancel closes it. While GitHub is ticked the
+popup takes the typed name with the input settings, and Space, the arrow keys,
+Tab, Shift+Tab, PageUp and PageDown keep their popup jobs.
 
 Worktrees drives the list of the Worktrees popup: navigation, paging, `add`
 (default `a`), `remove` (default `r`), `copy` (default `c`), `session` (default
@@ -285,9 +293,7 @@ Search uses accept, cancel, help and quit, with Enter, Esc, F1 and Ctrl-Q as
 defaults. Its letters remain text. Confirmation settings drive the batch preview:
 up and down move the cursor between Cancel and the action, page up and down
 scroll the target list, accept chooses, cancel closes it, plus help and quit.
-The removal confirmation adds `acknowledge` (default Space), which ticks the
-loss acknowledgment, and the quit prompt of a running batch uses up, down,
-accept and cancel. With a `[session]` section, `session` (default `s`) ticks or
+The quit prompt of a running batch uses up, down, accept and cancel. With a `[session]` section, `session` (default `s`) ticks or
 clears the session line of a worktree's plan or removal summary.
 Input settings drive the Add reference form: accept previews the reference,
 cancel closes the form, plus help and quit, with Enter, Esc, F1 and Ctrl-Q as

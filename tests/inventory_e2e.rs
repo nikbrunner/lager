@@ -241,7 +241,7 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
             &["  j/k rows  / search  i inspect  m menu  Ctrl+p palette  ? help  q quit"]
         } else {
             &[
-                "  j/k rows  / search  Space mark  i inspect  y yank  r remove  m menu  Ctrl+p palette  ? help  q quit",
+                "  j/k rows  / search  Space mark  i inspect  y yank  d delete  m menu  Ctrl+p palette  ? help  q quit",
             ]
         };
         let status = rows - 1 - footer.len();
@@ -4181,7 +4181,8 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
                 vec![
                     "Keyboard / effective bindings",
                     "close when done",
-                    "pair: unbound Register,",
+                    "pair: unbound Remove",
+                    "only, Register,",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -4268,7 +4269,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "Space         mark",
             "i             inspect",
             "R             register / unregister",
-            "r             remove, keep registration",
+            "d             delete …",
             "y             yank …",
             "w             worktrees …",
             "g             lazygit",
@@ -4378,15 +4379,15 @@ fn inventory_inspect_shows_no_actions_and_typed_action_keys_change_nothing() {
                     "absent: no-op",
                     "absent: removes the found path",
                 ],
-                b"ar \x1b".to_vec(),
+                b"ad \x1b".to_vec(),
             ),
             (vec!["NORMAL", "selected: alpha"], b"q".to_vec()),
         ],
         24,
         80,
     );
-    // Typed inside Inspect, `r` is no action: no removal confirmation ever opened.
-    assert!(!transcript.contains("Remove checkouts /"));
+    // Typed inside Inspect, `d` is no action: the Delete popup never opened.
+    assert!(!transcript.contains("Delete · alpha"));
     assert_eq!(fs::read_to_string(&config).unwrap(), settings);
     assert_eq!(fs::read(repository.join(".git/HEAD")).unwrap(), head);
     assert_eq!(
@@ -4594,9 +4595,9 @@ fn inventory_during_a_scan_inspect_and_the_menu_keep_an_unobserved_destination_u
                 vec!["All actions", "absent: Repository actions /"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL ·", "absent: All actions"], b"r".to_vec()),
+            (vec!["NORMAL ·", "absent: All actions"], b"d".to_vec()),
             (
-                vec!["Remove only unavailable: checkout state is unknown until it is observed"],
+                vec!["Delete unavailable: checkout state is unknown until it is observed"],
                 b"q".to_vec(),
             ),
         ],
@@ -5666,27 +5667,26 @@ fn inventory_menu_reaches_every_entry_through_its_groups_and_submenus() {
             ),
             (
                 vec![
-                    "Remove checkouts / keep registration",
-                    "LOSS ACKNOWLEDGMENT REQUIRED alpha",
+                    "Delete · alpha",
+                    "[x] Checkout",
+                    "[ ] Registration · explicit",
                     "no upstream",
+                    "[ ] Accept losing",
                     // At 80 columns the exit routes stay in the popup.
-                    "Space acknowledge · Enter choose · Esc cancel",
+                    "Space tick · Enter delete · Esc cancel",
                 ],
                 b"\x1b".to_vec(),
             ),
             (
-                vec![
-                    "Remove only cancelled · nothing changed",
-                    "absent: Remove checkouts /",
-                ],
+                vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
                 repository(5),
             ),
-            (vec!["Remove checkouts / unregister"], b"\x1b".to_vec()),
             (
-                vec![
-                    "Remove + unregister cancelled · nothing changed",
-                    "absent: Remove checkouts /",
-                ],
+                vec!["[x] Checkout", "[x] Registration · explicit"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
                 b"m\r\x1b".to_vec(),
             ),
             (
@@ -6472,11 +6472,12 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
     let root = home.join("repos");
     let config = temp.path().join("config.toml");
     let original = "root = \"repos\"\n\
-        [inventory.keys.normal]\nremove = [\"x\"]\nmenu = [\"M\"]\n\
+        [inventory.keys.normal]\ndelete = [\"x\"]\nmenu = [\"M\"]\n\
         [inventory.keys.menu]\ncancel = [\"b\"]\n\
         [inventory.keys.search]\naccept = [\"Ctrl+a\"]\n\
         [inventory.keys.input]\naccept = [\"Ctrl+p\"]\n\
         [inventory.keys.confirmation]\ncancel = [\"n\"]\n\
+        [inventory.keys.popup]\ncancel = [\"n\"]\n\
         [inventory.keys.inspection]\ncancel = [\"h\"]\n";
     fs::write(&config, original).unwrap();
     init_repo(&root.join("org/beta"), "git@github.com:org/beta.git", true);
@@ -6485,23 +6486,23 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            // Normal: r and m are dead, so ? opens Help on the normal map.
+            // Normal: d and m are dead, so ? opens Help on the normal map.
             (
                 vec![
                     "NORMAL · 1 row",
                     "absent: Scanning",
-                    "pair: x remove",
+                    "pair: x delete",
                     "pair: M menu",
                 ],
-                b"kkrm?".to_vec(),
+                b"kkdm?".to_vec(),
             ),
             (
                 vec![
                     "Keyboard / effective bindings",
                     "Inventory",
-                    "remove, keep registration (config: remove = [\"x\"])",
+                    "delete … (config: delete = [\"x\"])",
                     "all actions (config: menu = [\"M\"])",
-                    "pair: x remove,",
+                    "pair: x delete",
                     "pair: M all",
                     "pair: Ctrl+p palette",
                     "Batch progress",
@@ -6512,27 +6513,14 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
                 b"q?".to_vec(),
             ),
             (vec!["NORMAL", "absent: Keyboard /"], b"x".to_vec()),
-            // Confirmation: q is dead, so ? opens Help on the confirmation map.
+            // Popup: q is dead, so ? opens Help on the popup map.
+            (vec!["Delete · beta", "pair: n cancel"], b"q?".to_vec()),
             (
-                vec!["Remove checkouts / keep registration", "pair: n cancel"],
-                b"q?".to_vec(),
-            ),
-            (
-                vec![
-                    "Confirmation mode",
-                    "cancel (config: cancel = [\"n\"])",
-                    "pair: n cancel",
-                ],
+                vec!["Popup mode", "(config: cancel = [\"n\"])"],
                 b"h".to_vec(),
             ),
-            (
-                vec!["Remove checkouts / keep registration", "absent: Keyboard /"],
-                b"n".to_vec(),
-            ),
-            (
-                vec!["Remove only cancelled · nothing changed"],
-                b"M".to_vec(),
-            ),
+            (vec!["Delete · beta", "absent: Keyboard /"], b"n".to_vec()),
+            (vec!["Delete cancelled · nothing changed"], b"M".to_vec()),
             // Menu: q is dead, so ? opens Help on the menu map.
             (vec!["All actions", "pair: b back"], b"q?".to_vec()),
             (
@@ -6548,7 +6536,7 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
             // Inspection: q is dead, so y opens Yank over Inspect and closing it returns there.
             (vec!["NORMAL", "absent: All actions"], b"i".to_vec()),
             (vec!["Inspect / beta", "pair: h close"], b"qy".to_vec()),
-            (vec!["YANK", "pair: p Path"], b"\x1b".to_vec()),
+            (vec!["YANK", "pair: n close"], b"n".to_vec()),
             (vec!["Inspect / beta", "absent: YANK"], b"h".to_vec()),
             // Search: Enter is dead, so a is typed into the query.
             (vec!["NORMAL", "absent: Inspect /"], b"/bet".to_vec()),
@@ -6613,7 +6601,7 @@ fn inventory_moved_defaults_free_their_keys_and_confirmation_quit_can_sit_on_q()
         "root = \"repos\"\n\
          [inventory.keys.inspection]\nup = [\"c\"]\ncopy = []\n\
          [inventory.keys.confirmation]\ndown = [\"Ctrl+q\"]\naccept = [\"Space\"]\n\
-         acknowledge = []\nquit = [\"q\"]\ncancel = [\"Esc\"]\n",
+         quit = [\"q\"]\ncancel = [\"Esc\"]\n",
     )
     .unwrap();
     for name in ["alpha", "beta"] {
@@ -6634,13 +6622,12 @@ fn inventory_moved_defaults_free_their_keys_and_confirmation_quit_can_sit_on_q()
                     "Inspect mode",
                     "absent: Copy value /",
                     "No key in inspection mode: copy.",
-                    "No key in confirmation mode: acknowledge.",
                 ],
                 b"\x1b".to_vec(),
             ),
             (vec!["Inspect /", "absent: Keyboard /"], b"\x1b".to_vec()),
-            (vec!["NORMAL", "absent: Inspect /"], b"r".to_vec()),
-            (vec!["Remove checkouts / keep registration"], b"?".to_vec()),
+            (vec!["NORMAL", "absent: Inspect /"], b" R".to_vec()),
+            (vec!["Toggle registration / preview"], b"?".to_vec()),
             (
                 vec![
                     "Confirmation mode",
@@ -6650,31 +6637,29 @@ fn inventory_moved_defaults_free_their_keys_and_confirmation_quit_can_sit_on_q()
                 ],
                 b"\x1b".to_vec(),
             ),
-            // Ctrl-Q moves focus from Cancel to Remove and Space accepts it.
+            // Ctrl-Q moves focus from Cancel to the toggle and Space accepts it.
             (
-                vec!["Remove checkouts / keep registration", "absent: Keyboard /"],
+                vec!["Toggle registration / preview", "absent: Keyboard /"],
                 vec![17, b' '],
             ),
             (
                 vec![
-                    "Remove only: 1 succeeded",
-                    "RESULTS · 1 row",
+                    "Toggle registration: 1 succeeded",
+                    "RESULTS · 2 rows",
                     "absent: Scanning",
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL · 1 row", "absent: Batch /"], b"r".to_vec()),
+            (vec!["NORMAL · 2 rows", "absent: Batch /"], b"R".to_vec()),
             // q quits from a confirmation.
-            (vec!["Remove checkouts / keep registration"], b"q".to_vec()),
+            (vec!["Toggle registration / preview"], b"q".to_vec()),
         ],
         32,
         132,
     );
-    let left = ["alpha", "beta"]
-        .into_iter()
-        .filter(|name| root.join("org").join(name).exists())
-        .count();
-    assert_eq!(left, 1);
+    let config = fs::read_to_string(&config).unwrap();
+    assert!(config.contains("org/alpha"), "{config}");
+    assert!(!config.contains("org/beta"), "{config}");
 }
 
 /// Configured key lists show which keys go which way, and an emptied default action is named
@@ -6722,7 +6707,7 @@ fn inventory_help_shows_configured_directions_and_emptied_actions() {
             (
                 vec![
                     "focus return or cancel (config: down = [\"c\", \"j\"])",
-                    "pair: unbound Register,",
+                    "pair: unbound Remove",
                     "No key in normal mode: mark.",
                     "absent: No default key",
                 ],
@@ -6805,8 +6790,8 @@ fn inventory_confirmation_help_takes_q_once_cancel_gives_it_up() {
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (vec!["NORMAL · 1 row", "absent: Scanning"], b"kkr".to_vec()),
-            (vec!["Remove checkouts / keep registration"], b"q".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"kk R".to_vec()),
+            (vec!["Toggle registration / preview"], b"q".to_vec()),
             (
                 vec![
                     "Confirmation mode",
@@ -6817,11 +6802,11 @@ fn inventory_confirmation_help_takes_q_once_cancel_gives_it_up() {
                 b"\x1b".to_vec(),
             ),
             (
-                vec!["Remove checkouts / keep registration", "absent: Keyboard /"],
+                vec!["Toggle registration / preview", "absent: Keyboard /"],
                 b"\x1b".to_vec(),
             ),
             (
-                vec!["Remove only cancelled · nothing changed"],
+                vec!["Toggle registration cancelled · nothing changed"],
                 b"q".to_vec(),
             ),
         ],
@@ -6854,7 +6839,7 @@ fn inventory_help_scrolls_to_every_group_and_the_keyless_actions_at_80_columns()
             (
                 vec![
                     "This row",
-                    "pair: unbound Register,",
+                    "pair: unbound Remove",
                     "Register, Unregister",
                     "Scan complete · 0 repositories",
                 ],
@@ -6895,7 +6880,7 @@ fn inventory_invalid_binding_refresh_keeps_the_previous_map_and_is_a_session_pro
     let home = temp.path().join("home");
     let root = home.join("repos");
     let config = temp.path().join("config.toml");
-    let valid = "root = \"repos\"\n[inventory.keys.normal]\nremove = [\"x\"]\n";
+    let valid = "root = \"repos\"\n[inventory.keys.normal]\ndelete = [\"x\"]\n";
     fs::write(&config, "root = \"repos\"\n").unwrap();
     init_repo(&root.join("org/beta"), "git@github.com:org/beta.git", true);
 
@@ -6903,32 +6888,29 @@ fn inventory_invalid_binding_refresh_keeps_the_previous_map_and_is_a_session_pro
         support::lager(&home, &config).arg("tui"),
         &[
             (
-                vec!["NORMAL · 1 row", "absent: Scanning", "pair: r remove"],
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: d delete"],
                 vec![0x12],
             ),
-            // The valid map is installed whole: x removes and r is dead.
+            // The valid map is installed whole: x deletes and d is dead.
             (
-                vec!["NORMAL · 1 row", "absent: Scanning", "pair: x remove"],
-                b"kkr?".to_vec(),
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: x delete"],
+                b"kkd?".to_vec(),
             ),
             (
-                vec!["Inventory", "(config: remove = [\"x\"])"],
+                vec!["Inventory", "(config: delete = [\"x\"])"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL", "absent: Keyboard /"], vec![0x12]),
             (
                 vec![
-                    "! Config refresh failed: [inventory.keys.normal] binds x to remove and to clone · previous bindings stay active",
+                    "! Config refresh failed: [inventory.keys.normal] binds x to clone and to delete · previous bindings stay active",
                     "NORMAL · 1 row · 1 problem",
-                    "pair: x remove",
+                    "pair: x delete",
                 ],
                 b"x".to_vec(),
             ),
-            (
-                vec!["Remove checkouts / keep registration"],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["Remove only cancelled"], b"m".to_vec()),
+            (vec!["Delete · beta"], b"\x1b".to_vec()),
+            (vec!["Delete cancelled"], b"m".to_vec()),
             (
                 vec!["All actions", "pair: 1 problem"],
                 b"jjjjjjjjjjj\r".to_vec(),
@@ -6936,7 +6918,7 @@ fn inventory_invalid_binding_refresh_keeps_the_previous_map_and_is_a_session_pro
             (
                 vec![
                     "Problems /",
-                    "refresh         [inventory.keys.normal] binds x to remove and to clone",
+                    "refresh         [inventory.keys.normal] binds x to clone and to delete",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -9183,7 +9165,7 @@ fn inventory_removal_confirmation_lists_clean_loss_and_blocked_targets_and_cance
     let kept = |message: &'static str| {
         vec![
             "NORMAL · 1 row",
-            "absent: Remove checkouts /",
+            "absent: Delete ·",
             message,
             "4 marked · 3 hidden",
             "selected: draft",
@@ -9200,13 +9182,16 @@ fn inventory_removal_confirmation_lists_clean_loss_and_blocked_targets_and_cance
                 b"kk j j j /org/draft\r".to_vec(),
             ),
             (
-                vec!["NORMAL · 1 row", "4 marked · 3 hidden", "pair: r remove"],
-                b"r".to_vec(),
+                vec!["NORMAL · 1 row", "4 marked · 3 hidden", "pair: d delete"],
+                b"d".to_vec(),
             ),
             (
                 vec![
-                    "CONFIRM",
-                    "Remove checkouts / keep registration",
+                    "DELETE",
+                    "Delete · 4 marked",
+                    "[x] Checkout",
+                    "[ ] Registration",
+                    "absent: GitHub",
                     "absent: exact target",
                     "absent: ensure can recreate",
                     "ELIGIBLE alpha (hidden)",
@@ -9219,39 +9204,22 @@ fn inventory_removal_confirmation_lists_clean_loss_and_blocked_targets_and_cance
                     "  - untracked files",
                     "BLOCKED local (hidden)",
                     "~/repos/scratch/local · no identity · no supported origin observed",
-                    "[ ] Also remove draft and accept its listed losses",
-                    "absent: losses  Space",
-                    "absent: default",
-                    "Remove 1 checkout",
-                    "pair: checkout cannot",
-                    "cannot be undone · 3 hidden",
+                    "[ ] Accept losing the listed losses of draft",
                     "No active operation",
-                    "Space acknowledge",
-                    "pair: Esc cancel",
+                    "Space tick · Enter delete · Esc cancel",
                 ],
                 b"\x1b".to_vec(),
             ),
+            (kept("Delete cancelled · nothing changed"), b"d".to_vec()),
             (
-                kept("Remove only cancelled · nothing changed"),
-                b"r".to_vec(),
+                vec!["[ ] Accept losing the listed losses of draft"],
+                b"jj ".to_vec(),
             ),
             (
-                vec!["[ ] Also remove draft and accept its listed losses"],
-                b" ".to_vec(),
+                vec!["[x] Accept losing the listed losses of draft"],
+                b"\x1b".to_vec(),
             ),
-            (
-                vec![
-                    "[x] Also remove draft and accept its listed losses",
-                    "Remove 2 checkouts",
-                    "pair: checkouts cannot",
-                    "absent: alpha, draft",
-                ],
-                b"\r".to_vec(),
-            ),
-            (
-                kept("Remove only cancelled · nothing changed"),
-                b"q".to_vec(),
-            ),
+            (kept("Delete cancelled · nothing changed"), b"q".to_vec()),
         ],
         32,
         132,
@@ -9280,27 +9248,165 @@ fn inventory_removal_names_state_it_cannot_prove_safe_as_a_loss() {
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            (vec!["NORMAL · 1 row", "absent: Scanning"], b"r".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"d".to_vec()),
             (
                 vec![
-                    "CONFIRM",
-                    "LOSS ACKNOWLEDGMENT REQUIRED planted",
+                    "Delete · planted",
+                    "pair: LOSSES ~/repos/org/planted",
                     "commits not on any remote: branch feature",
                     "unknown entries in .git: toolstate",
-                    "[ ] Also remove planted and accept its listed losses",
-                    "Remove 0 checkouts",
+                    "[ ] Accept losing",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["! Delete: tick Accept losing … first", "Delete · planted"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(checkout_tree(&root), tree);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_refuses_a_checkout_with_losses_until_accept_losing_is_ticked() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    let draft = root.join("org/draft");
+    tracked_repo(&draft, "git@github.com:org/draft.git");
+    fs::write(draft.join("README"), "modified\n").unwrap();
+    fs::write(draft.join("notes"), "untracked\n").unwrap();
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"d".to_vec()),
+            (
+                vec![
+                    "Delete · draft",
+                    "[x] Checkout",
+                    "absent: Registration",
+                    "absent: GitHub",
+                    "pair: LOSSES ~/repos/org/draft",
+                    "  - unstaged changes",
+                    "  - untracked files",
+                    "[ ] Accept losing unstaged changes, untracked files",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "! Delete: tick Accept losing … first",
+                    "Delete · draft",
+                    "[ ] Accept losing",
+                ],
+                b"j ".to_vec(),
+            ),
+            (
+                vec!["[x] Accept losing unstaged changes, untracked files"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Batch / Remove only", "pair: SUCCEEDED draft"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(!draft.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_with_marks_deletes_every_marked_checkout_and_shows_no_github_line() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/alpha\"\n\n\
+         [[repositories]]\nurl = \"github.com/org/beta\"\n",
+    );
+    let alpha = fixture.checkout("alpha");
+    let beta = fixture.checkout("beta");
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL · 2 rows", "absent: Scanning"], b" j ".to_vec()),
+            (vec!["2 marked · 0 hidden"], b"d".to_vec()),
+            (
+                vec![
+                    "Delete · 2 marked",
+                    "[x] Checkout",
+                    "[ ] Registration",
+                    "absent: GitHub",
+                    "ELIGIBLE alpha",
+                    "ELIGIBLE beta",
+                ],
+                b"j ".to_vec(),
+            ),
+            (vec!["[x] Registration"], b"\r".to_vec()),
+            (
+                vec![
+                    "Batch / Remove + unregister",
+                    "Remove + unregister: 2 succeeded",
                 ],
                 b"\x1b".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(!alpha.exists());
+    assert!(!beta.exists());
+    let config = fixture.config_text();
+    assert!(!config.contains("org/alpha") && !config.contains("org/beta"));
+    assert!(fixture.actions().is_empty(), "{:?}", fixture.calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_shows_in_help_footer_and_palette_and_refuses_a_row_without_a_place() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    init_repo_without_origin(&root.join("scratch/local"));
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
             (
-                vec!["Remove only cancelled · nothing changed"],
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: d delete"],
+                b"?".to_vec(),
+            ),
+            (
+                vec!["This row", "pair: d delete", "delete …"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: This row"], vec![0x10]),
+            (vec!["Actions"], b"delete".to_vec()),
+            (
+                vec!["Delete …", "no supported origin observed"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: Actions"], b"d".to_vec()),
+            (
+                vec!["Delete unavailable: no supported origin observed"],
                 b"q".to_vec(),
             ),
         ],
         32,
         132,
     );
-    assert_eq!(checkout_tree(&root), tree);
 }
 
 /// A checkout with more named losses than an 80×24 confirmation shows at once.
@@ -9343,23 +9449,23 @@ fn inventory_removal_confirmation_at_80_by_24_shows_every_loss_before_it_arms() 
     run_inventory_pty_with_exit_observing(
         support::lager(&home, &config).arg("tui"),
         &[
-            (vec!["NORMAL · 1 row", "absent: Scanning"], b"r".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"d".to_vec()),
             (
                 vec![
-                    "CONFIRM",
-                    "LOSS ACKNOWLEDGMENT REQUIRED planted",
+                    "Delete · planted",
+                    "pair: LOSSES ~/repos/org/planted",
                     "  - untracked files",
                     "more lines · PageDown",
-                    "j/k focus · Space acknowledge · Enter choose · Esc cancel",
+                    "Space tick · Enter delete · Esc cancel",
                     "absent: unknown entries in .git: toolstate",
                 ],
-                b" ".to_vec(),
+                b"j ".to_vec(),
             ),
             // Space does nothing while losses are still below the fold.
             (
                 vec![
-                    "[ ] Also remove planted and accept its listed losses",
-                    "Remove 0 checkouts",
+                    "[ ] Accept losing",
+                    "Scroll through every loss before accepting · PageDown",
                     "more lines · PageDown · Space works once every loss is shown",
                 ],
                 b"\x1b[6~\x1b[6~\x1b[6~\x1b[6~".to_vec(),
@@ -9371,17 +9477,8 @@ fn inventory_removal_confirmation_at_80_by_24_shows_every_loss_before_it_arms() 
                 ],
                 b" ".to_vec(),
             ),
-            (
-                vec![
-                    "[x] Also remove planted and accept its listed losses",
-                    "Remove 1 checkout",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["Remove only cancelled · nothing changed"],
-                b"q".to_vec(),
-            ),
+            (vec!["[x] Accept losing"], b"\x1b".to_vec()),
+            (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
         ],
         24,
         80,
@@ -9394,13 +9491,11 @@ fn inventory_removal_confirmation_at_80_by_24_shows_every_loss_before_it_arms() 
     );
     let screen = screen_text(&refused, 24, 80);
     let lines = screen.split('\n').collect::<Vec<_>>();
-    // The keys that act come first, so the narrow popup cuts only the scroll keys.
     assert!(
-        lines
-            .iter()
-            .any(|line| line.split('│').nth(1).is_some_and(|body| body
-                .trim()
-                .starts_with("j/k focus · Space acknowledge · Enter choose · Esc cancel"))),
+        lines.iter().any(|line| line
+            .split('│')
+            .nth(1)
+            .is_some_and(|body| body.trim() == "Space tick · Enter delete · Esc cancel")),
         "{screen}"
     );
     assert_eq!(lines[23], "", "{screen}");
@@ -9556,7 +9651,7 @@ fn inventory_paths_with_spaces_wrap_by_cell_and_keep_every_character() {
             (vec!["Worktrees / core"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Worktrees /"],
-                b" r".to_vec(),
+                b" d".to_vec(),
             ),
             (
                 vec![
@@ -9566,10 +9661,7 @@ fn inventory_paths_with_spaces_wrap_by_cell_and_keep_every_character() {
                 ],
                 b"\x1b".to_vec(),
             ),
-            (
-                vec!["NORMAL · 1 row", "absent: Remove checkouts"],
-                b"q".to_vec(),
-            ),
+            (vec!["NORMAL · 1 row", "absent: Delete ·"], b"q".to_vec()),
         ],
         24,
         80,
@@ -9618,17 +9710,16 @@ fn inventory_remove_only_continues_past_blocked_targets_and_keeps_registration()
                 vec!["NORMAL · 3 rows", "absent: Scanning"],
                 b"kk j j ".to_vec(),
             ),
-            (vec!["3 marked · 0 hidden"], b"r".to_vec()),
+            (vec!["3 marked · 0 hidden"], b"d".to_vec()),
             (
                 vec![
-                    "Remove checkouts / keep registration",
+                    "Delete · 3 marked",
                     "ELIGIBLE alpha",
                     "BLOCKED core",
                     "LOSS ACKNOWLEDGMENT REQUIRED draft",
-                    "[ ] Also remove draft",
-                    "Remove 1 checkout",
+                    "[ ] Accept losing the listed losses of draft",
                 ],
-                b"j\r".to_vec(),
+                b"\r".to_vec(),
             ),
             (
                 vec![
@@ -9690,7 +9781,7 @@ fn inventory_acknowledged_losses_are_removed_while_a_blocker_and_a_new_loss_stay
                 vec!["NORMAL · 3 rows", "absent: Scanning"],
                 b"kk j j ".to_vec(),
             ),
-            (vec!["3 marked · 0 hidden"], b"r".to_vec()),
+            (vec!["3 marked · 0 hidden"], b"d".to_vec()),
             (
                 vec![
                     "BLOCKED core",
@@ -9699,18 +9790,13 @@ fn inventory_acknowledged_losses_are_removed_while_a_blocker_and_a_new_loss_stay
                     "~/repos/org/shifty",
                     "  - untracked files",
                     "github.com/org/shifty",
-                    "[ ] Also remove 2 checkouts and accept their listed losses",
-                    "Remove 0 checkouts",
+                    "[ ] Accept losing the listed losses of 2 checkouts",
                 ],
-                b" ".to_vec(),
+                b"jj ".to_vec(),
             ),
             (
-                vec![
-                    "[x] Also remove 2 checkouts and accept their listed losses",
-                    "Remove 2 checkouts",
-                    "pair: checkouts cannot",
-                ],
-                b"j\r".to_vec(),
+                vec!["[x] Accept losing the listed losses of 2 checkouts"],
+                b"\r".to_vec(),
             ),
             (
                 vec![
@@ -9790,12 +9876,12 @@ fn inventory_remove_unregister_reports_a_deleted_checkout_and_a_failed_config_wr
                 (vec!["2 marked · 0 hidden"], b"m\rjjjjj\r".to_vec()),
                 (
                     vec![
-                        "Remove checkouts / unregister",
+                        "Delete · 2 marked",
+                        "[x] Registration",
                         "ELIGIBLE alpha",
                         "ELIGIBLE alpha (copy)",
-                        "Remove + unregister 2 targets",
                     ],
-                    b"j\r".to_vec(),
+                    b"\r".to_vec(),
                 ),
                 (
                     vec![
@@ -9864,14 +9950,14 @@ fn inventory_remove_unregister_keeps_registration_while_a_selected_checkout_of_t
             (vec!["2 marked · 0 hidden"], b"m\rjjjjj\r".to_vec()),
             (
                 vec![
-                    "Remove checkouts / unregister",
+                    "Delete · 2 marked",
+                    "[x] Registration",
                     "BLOCKED alpha",
                     "~/repos/org/alpha · github.com/org/alpha",
                     "ELIGIBLE alpha (copy)",
                     "~/repos/archive/alpha · github.com/org/alpha · clean",
-                    "Remove + unregister 1 target",
                 ],
-                b"j\r".to_vec(),
+                b"\r".to_vec(),
             ),
             (
                 vec![
@@ -9931,7 +10017,8 @@ fn inventory_remove_unregister_writes_once_per_identity_and_previews_the_unselec
             (vec!["3 marked · 0 hidden"], b"m\rjjjjj\r".to_vec()),
             (
                 vec![
-                    "Remove checkouts / unregister",
+                    "Delete · 3 marked",
+                    "[x] Registration",
                     "ELIGIBLE beta",
                     "~/repos/org/beta · github.com/org/beta · clean",
                     "~/repos/keep/beta · also unregistered · not selected, its files stay",
@@ -9939,9 +10026,8 @@ fn inventory_remove_unregister_writes_once_per_identity_and_previews_the_unselec
                     "~/repos/org/gone · github.com/org/gone · known missing",
                     "ELIGIBLE beta (copy)",
                     "~/repos/archive/beta · github.com/org/beta · clean",
-                    "Remove + unregister 3 targets",
                 ],
-                b"j\r".to_vec(),
+                b"\r".to_vec(),
             ),
             (
                 vec![
@@ -10011,14 +10097,14 @@ fn inventory_removal_blocks_targets_whose_origin_path_or_registration_changed_af
             (vec!["4 marked · 0 hidden"], b"m\rjjjjj\r".to_vec()),
             (
                 vec![
-                    "Remove checkouts / unregister",
+                    "Delete · 4 marked",
+                    "[x] Registration",
                     "ELIGIBLE alpha",
                     "ELIGIBLE delta",
                     "ELIGIBLE gamma",
                     "ELIGIBLE beta",
-                    "Remove + unregister 4 targets",
                 ],
-                b"j\r".to_vec(),
+                b"\r".to_vec(),
             ),
             (
                 vec![
@@ -10095,24 +10181,20 @@ fn inventory_remove_unregister_rechecks_that_a_known_missing_destination_is_stil
         &[
             (
                 vec!["NORMAL · 1 row", "absent: Scanning", "missing"],
-                b"kkr".to_vec(),
+                b"kk d".to_vec(),
+            ),
+            (
+                vec!["Delete · 1 marked", "[x] Checkout", "[ ] Registration"],
+                b"j ".to_vec(),
             ),
             (
                 vec![
-                    "Remove only unavailable: no checkout at the configured destination",
-                    "absent: Remove checkouts /",
-                ],
-                b"m\rjjjjj\r".to_vec(),
-            ),
-            (
-                vec![
-                    "Remove checkouts / unregister",
+                    "[x] Registration",
                     "ELIGIBLE gone",
                     "known missing",
                     "absent: rechecked",
-                    "Remove + unregister 1 target",
                 ],
-                b"j\r".to_vec(),
+                b"\r".to_vec(),
             ),
             (
                 vec![
@@ -10161,25 +10243,29 @@ fn inventory_keys_typed_before_a_confirmation_is_drawn_never_answer_it() {
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            // Acknowledge, move to the run choice, choose: all typed with the `r`.
+            // Untick, move to Accept losing, tick it, delete: all typed with the `d`.
             (
                 vec!["NORMAL · 1 row", "absent: Scanning"],
-                b"kkr j\r".to_vec(),
+                b"kkd j \r".to_vec(),
             ),
-            // The box is unticked and Enter lands on Cancel, where the cursor still is.
+            // Nothing changed: Checkout stays ticked and Accept losing stays unticked.
             (
                 vec![
-                    "Remove checkouts / keep registration",
-                    "LOSS ACKNOWLEDGMENT REQUIRED alpha",
-                    "[ ] Also remove alpha and accept its listed losses",
-                    "absent: default",
+                    "Delete · alpha",
+                    "[x] Checkout",
+                    "pair: LOSSES ~/repos/org/alpha",
+                    "[ ] Accept losing untracked files",
                     "absent: Batch /",
                 ],
                 b"\r".to_vec(),
             ),
             (
+                vec!["! Delete: tick Accept losing … first", "absent: Batch /"],
+                b"\x1b".to_vec(),
+            ),
+            (
                 vec![
-                    "Remove only cancelled · nothing changed",
+                    "Delete cancelled · nothing changed",
                     "absent: Batch /",
                     "absent: problem",
                 ],
@@ -10234,14 +10320,15 @@ fn inventory_removal_never_deletes_a_checkout_that_replaced_the_confirmed_one() 
     run_inventory_pty_with_exit(
         support::lager(&home, &config).arg("tui"),
         &[
-            (vec!["NORMAL · 1 row", "absent: Scanning"], b"kkr".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"kkd".to_vec()),
             (
                 vec![
-                    "Remove checkouts / keep registration",
-                    "ELIGIBLE alpha",
-                    "~/repos/org/alpha · github.com/org/alpha · clean",
+                    "Delete · alpha",
+                    "[x] Checkout",
+                    "~/repos/org/alpha",
+                    "absent: LOSSES",
                 ],
-                b"j\r".to_vec(),
+                b"\r".to_vec(),
             ),
             (
                 vec![
@@ -10303,15 +10390,11 @@ fn inventory_removal_never_follows_an_ancestor_that_became_a_symlink_to_another_
         &[
             (
                 vec!["NORMAL · 2 rows", "absent: Scanning"],
-                b"kkjr".to_vec(),
+                b"kkjd".to_vec(),
             ),
             (
-                vec![
-                    "Remove checkouts / keep registration",
-                    "ELIGIBLE alpha (copy)",
-                    "~/repos/org/alpha · github.com/org/alpha · clean",
-                ],
-                b"j\r".to_vec(),
+                vec!["Delete · alpha (copy)", "[x] Checkout", "~/repos/org/alpha"],
+                b"\r".to_vec(),
             ),
             (
                 vec![
@@ -10404,7 +10487,7 @@ fn inventory_remove_unregister_waits_for_a_complete_scan_and_then_previews_every
                     "All actions",
                     "Scanning",
                     "absent: Repository actions /",
-                    "absent: Remove checkouts /",
+                    "absent: Delete ·",
                 ],
                 Vec::new(),
             ),
@@ -10414,16 +10497,14 @@ fn inventory_remove_unregister_waits_for_a_complete_scan_and_then_previews_every
             ),
             (
                 vec![
-                    "Remove checkouts / unregister",
-                    "ELIGIBLE alpha",
+                    "Delete · alpha",
+                    "[x] Checkout",
+                    "[x] Registration · explicit",
                     "~/repos/zeta/alpha · also unregistered · not selected, its files stay",
                 ],
                 b"\x1b".to_vec(),
             ),
-            (
-                vec!["Remove + unregister cancelled · nothing changed"],
-                b"q".to_vec(),
-            ),
+            (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
         ],
         32,
         132,
@@ -10477,7 +10558,7 @@ fn inventory_direct_remove_unregister_is_blocked_while_the_scan_is_incomplete() 
                 vec![
                     "Remove + unregister unavailable: the scan is not complete",
                     "Scanning",
-                    "absent: Remove checkouts /",
+                    "absent: Delete ·",
                 ],
                 Vec::new(),
             ),
@@ -10512,31 +10593,27 @@ fn inventory_removal_names_the_declaration_whose_destination_a_found_checkout_oc
         &[
             (
                 vec!["NORMAL · 2 rows", "absent: Scanning", "conflict"],
-                b"kkr".to_vec(),
+                b"kkd".to_vec(),
             ),
             // The declaration's own row has no checkout to remove.
             (
                 vec![
-                    "Remove only unavailable: destination conflicts with repository",
-                    "absent: Remove checkouts /",
+                    "Delete unavailable: destination conflicts with repository",
+                    "absent: Delete ·",
                     "selected: alpha",
                 ],
-                b"jr".to_vec(),
+                b"jd".to_vec(),
             ),
             (
                 vec![
-                    "Remove checkouts / keep registration",
-                    "ELIGIBLE other",
-                    "~/repos/org/alpha · github.com/org/other · clean",
+                    "Delete · other",
+                    "[x] Checkout",
+                    "~/repos/org/alpha",
                     "sits at the configured destination of github.com/org/alpha · that declaration stays",
-                    "Remove 1 checkout",
                 ],
                 b"\x1b".to_vec(),
             ),
-            (
-                vec!["Remove only cancelled · nothing changed"],
-                b"q".to_vec(),
-            ),
+            (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
         ],
         32,
         132,
@@ -10598,16 +10675,15 @@ fn removal_held_at_its_second_target(
             vec!["NORMAL · 3 rows", "absent: Scanning"],
             b"kk j j ".to_vec(),
         ),
-        (vec!["3 marked · 0 hidden"], b"r".to_vec()),
+        (vec!["3 marked · 0 hidden"], b"d".to_vec()),
         (
             vec![
-                "Remove checkouts / keep registration",
+                "Delete · 3 marked",
                 "ELIGIBLE alpha",
                 "ELIGIBLE beta",
                 "ELIGIBLE gamma",
-                "Remove 3 checkouts",
             ],
-            b"j\r".to_vec(),
+            b"\r".to_vec(),
         ),
         (held.clone(), typed.to_vec()),
         (held, Vec::new()),
@@ -10767,11 +10843,11 @@ fn inventory_alt_keys_outside_a_batch_do_nothing() {
     let transcript = run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            // Esc and `r` in one write are Alt+r, which no binding names: neither a quit
-            // nor a removal. Alt+i is no Inspect either.
+            // Esc and `d` in one write are Alt+d, which no binding names: neither a quit
+            // nor a deletion. Alt+i is no Inspect either.
             (
                 vec!["NORMAL · 1 row", "absent: Scanning"],
-                b"\x1br\x1bi".to_vec(),
+                b"\x1bd\x1bi".to_vec(),
             ),
             (vec!["NORMAL · 1 row"], b"?".to_vec()),
             (
@@ -10783,7 +10859,7 @@ fn inventory_alt_keys_outside_a_batch_do_nothing() {
         32,
         132,
     );
-    assert!(!transcript.contains("Remove checkouts /"));
+    assert!(!transcript.contains("Delete ·"));
     assert!(!transcript.contains("Inspect /"));
     assert_eq!(fs::read_to_string(&config).unwrap(), original);
     assert_eq!(checkout_tree(&root), tree);
@@ -15753,12 +15829,12 @@ fn inventory_config_reload_waits_until_an_open_confirmation_closes() {
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
         &[
             (vec!["ok", "clean", "pending"], b"k".to_vec()),
-            (vec!["selected: ok", "pending"], b"r".to_vec()),
+            (vec!["selected: ok", "pending"], b"d".to_vec()),
             // `x` is the new cancel key; with the old bindings still active it does nothing,
-            // and Esc closes the dialog. A reload under the dialog would make `x` cancel and
+            // and Esc closes the popup. A reload under the popup would make `x` cancel and
             // Esc then quit, so the reload notice never shows.
             (
-                vec!["CONFIRM", "pair: Esc cancel", "Remove 1 checkout"],
+                vec!["DELETE", "pair: Esc cancel", "Delete · ok"],
                 b"x\x1b".to_vec(),
             ),
             (
@@ -15769,11 +15845,11 @@ fn inventory_config_reload_waits_until_an_open_confirmation_closes() {
                     "absent: stale",
                     "selected: ok",
                 ],
-                b"r".to_vec(),
+                b"d".to_vec(),
             ),
-            (vec!["CONFIRM", "Remove 1 checkout"], b"x".to_vec()),
+            (vec!["DELETE", "Delete · ok"], b"x".to_vec()),
             (
-                vec!["NORMAL ·", "Remove only cancelled · nothing changed"],
+                vec!["NORMAL ·", "Delete cancelled · nothing changed"],
                 b"q".to_vec(),
             ),
         ],
@@ -15783,7 +15859,7 @@ fn inventory_config_reload_waits_until_an_open_confirmation_closes() {
             if action == 2 {
                 wait_for_file(&state.join("started"));
                 let mut text = fs::read_to_string(&config).unwrap();
-                text.push_str("[inventory.keys.confirmation]\ncancel = [\"x\"]\n");
+                text.push_str("[inventory.keys.popup]\ncancel = [\"x\"]\n");
                 fs::write(&config, text).unwrap();
             }
         },
@@ -16374,32 +16450,28 @@ fn inventory_delete_stays_disabled_until_the_typed_name_matches() {
             ),
             (
                 vec![
-                    "Delete everywhere / org/jqk",
-                    "deleted permanently, with issues, PRs and releases",
-                    "nothing local would be lost",
-                    "declaration removed",
+                    "Delete · jqk",
+                    "[x] Checkout",
+                    "[x] Registration · explicit",
+                    "[x] GitHub",
+                    "deleted permanently, with issues, pull requests and releases",
+                    "absent: LOSSES",
                     "Type org/jqk to confirm",
-                    "name does not match yet",
-                    "absent: first",
-                    "absent: default",
-                    "Tab focus · Enter choose · Esc cancel",
+                    "absent: Accept losing",
+                    "Space tick · Enter delete · Esc cancel",
                     "No active operation",
                 ],
                 b"org/jq".to_vec(),
             ),
+            (vec!["Delete · jqk", "org/jq█"], b"\r".to_vec()),
             (
-                vec![
-                    "Delete everywhere / org/jqk",
-                    "org/jq█",
-                    "name does not match yet",
-                ],
+                vec!["! Delete: the typed name does not match yet", "org/jq█"],
                 b"k\r".to_vec(),
             ),
-            (vec!["org/jqk█", "cannot be undone"], b"\r".to_vec()),
             (
                 vec![
                     "org/jqk: deleted remote, removed, unregistered",
-                    "absent: Delete everywhere /",
+                    "absent: Delete ·",
                 ],
                 b"q".to_vec(),
             ),
@@ -16420,6 +16492,408 @@ fn inventory_delete_stays_disabled_until_the_typed_name_matches() {
     );
     assert!(!checkout.exists());
     assert!(!fixture.config_text().contains("org/jqk"));
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_on_a_cloned_row_lists_every_place_and_removes_only_the_ticked_checkout() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n",
+    );
+    let checkout = fixture.checkout("demo");
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "absent: Scanning",
+                    "selected: demo",
+                    "pair: d delete",
+                ],
+                b"d".to_vec(),
+            ),
+            (
+                vec![
+                    "DELETE · 1 row",
+                    "Delete · demo",
+                    "cloned, registered",
+                    "[x] Checkout",
+                    "~/repos/org/demo",
+                    "[ ] Registration · explicit",
+                    "[ ] GitHub",
+                    "absent: Accept losing",
+                    "absent: Type org/demo",
+                    "Space tick · Enter delete · Esc cancel",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
+                vec![0x10],
+            ),
+            (vec!["Actions"], b"delete".to_vec()),
+            (vec!["Delete …", "pair: … d"], b"\x1b".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: Actions"], b"d".to_vec()),
+            (vec!["Delete · demo", "[x] Checkout"], b"\r".to_vec()),
+            (
+                vec![
+                    "Batch / Remove only",
+                    "pair: SUCCEEDED demo",
+                    "Remove only: 1 succeeded",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(!checkout.exists());
+    assert!(fixture.config_text().contains("github.com/org/demo"));
+    assert!(fixture.actions().is_empty(), "{:?}", fixture.calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_on_a_registered_row_without_a_checkout_ticks_and_removes_the_registration() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [inventory.keys.normal]\nremove = [\"X\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/koyo\"\n",
+    );
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "missing"],
+                b"X".to_vec(),
+            ),
+            // Remove only has no checkout here; it never turns into an unregister.
+            (
+                vec![
+                    "Remove only unavailable: no checkout at the configured destination",
+                    "absent: Delete ·",
+                ],
+                b"d".to_vec(),
+            ),
+            (
+                vec![
+                    "Delete · koyo",
+                    "registered, not cloned",
+                    "[x] Registration · explicit",
+                    "[ ] GitHub",
+                    "org/koyo",
+                    "absent: Checkout",
+                    "absent: Accept losing",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Batch / Unregister", "Unregister: 1 succeeded"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(!fixture.config_text().contains("org/koyo"));
+    assert!(fixture.actions().is_empty(), "{:?}", fixture.calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_on_a_remote_candidate_ticks_github_and_deletes_it_after_the_typed_name() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n",
+    );
+    fs::write(fixture.state.join("scopes"), "repo, delete_repo").unwrap();
+    fs::write(
+        fixture.state.join("catalog"),
+        r#"[{"data":{"viewer":{"repositories":{"nodes":[{"name":"lab","isArchived":false,"isPrivate":false,"sshUrl":"git@github.com:org/lab.git","owner":{"login":"org"}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}]"#,
+    )
+    .unwrap();
+    let mut command = fixture.command();
+    command.arg("--remote");
+    let mut before_final = Vec::new();
+    run_inventory_pty_actions_with_hook(
+        &mut command,
+        &[
+            (
+                vec!["github.com: ready, 1 candidate", "remote only"],
+                b"d".to_vec(),
+            ),
+            (
+                vec![
+                    "Delete · lab",
+                    "remote candidate",
+                    "[x] GitHub",
+                    "org/lab · public",
+                    "absent: Checkout",
+                    "absent: Registration",
+                    "deleted permanently, with issues, pull requests and releases",
+                    "Type org/lab to confirm",
+                    "Space tick · Enter delete · Esc cancel",
+                ],
+                b"org/la\r".to_vec(),
+            ),
+            (
+                vec!["! Delete: the typed name does not match yet", "org/la█"],
+                b"b\r".to_vec(),
+            ),
+            (
+                vec!["org/lab: deleted remote", "absent: Delete ·"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 2 {
+                before_final = fixture.actions();
+            }
+        },
+    );
+    assert!(
+        !before_final.iter().any(|call| call.contains("repo delete")),
+        "{before_final:?}"
+    );
+    assert!(
+        fixture
+            .calls()
+            .contains(&"github.com repo delete org/lab --yes".to_owned())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_ticking_github_ticks_registration_and_refuses_while_the_checkout_would_lose_work() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n",
+    );
+    fs::write(fixture.state.join("scopes"), "repo, delete_repo").unwrap();
+    let checkout = fixture.checkout("demo");
+    fs::write(checkout.join("notes"), "untracked\n").unwrap();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: demo"],
+                b"d".to_vec(),
+            ),
+            (
+                vec![
+                    "[x] Checkout",
+                    "[ ] Registration · explicit",
+                    "[ ] GitHub",
+                    "LOSSES",
+                    "untracked files",
+                    "[ ] Accept losing untracked files",
+                ],
+                b"jj ".to_vec(),
+            ),
+            (
+                vec![
+                    "[x] Checkout",
+                    "[x] Registration · explicit",
+                    "[x] GitHub",
+                    "Type org/demo to confirm",
+                    "LOSSES",
+                    "absent: Accept losing",
+                ],
+                b"\x1b[A ".to_vec(),
+            ),
+            (
+                vec![
+                    "! Delete: deleting on GitHub removes the checkout and the registration too",
+                    "[x] Registration · explicit",
+                ],
+                b"org/demo\r".to_vec(),
+            ),
+            (
+                vec![
+                    "! Delete: local work would be lost · lager remove --remote --force",
+                    "[x] GitHub",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert!(checkout.join("notes").exists());
+    assert!(fixture.config_text().contains("github.com/org/demo"));
+    assert!(
+        !fixture
+            .calls()
+            .iter()
+            .any(|call| call.contains("repo delete")),
+        "{:?}",
+        fixture.calls()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_github_ticked_after_accept_losing_still_refuses_and_deletes_nothing() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n",
+    );
+    fs::write(fixture.state.join("scopes"), "repo, delete_repo").unwrap();
+    let checkout = fixture.checkout("demo");
+    fs::write(checkout.join("notes"), "untracked\n").unwrap();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: demo"],
+                b"d".to_vec(),
+            ),
+            (
+                vec!["[ ] GitHub", "[ ] Accept losing untracked files"],
+                b"jjj ".to_vec(),
+            ),
+            (vec!["[x] Accept losing untracked files"], b"k ".to_vec()),
+            // The GitHub delete never forces, so Accept losing leaves the popup.
+            (
+                vec![
+                    "[x] GitHub",
+                    "LOSSES",
+                    "absent: Accept losing",
+                    "Type org/demo to confirm",
+                ],
+                b"org/demo\r".to_vec(),
+            ),
+            (
+                vec!["! Delete: local work would be lost · lager remove --remote --force"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(checkout.join("notes").exists());
+    assert!(fixture.config_text().contains("github.com/org/demo"));
+    assert!(
+        !fixture
+            .calls()
+            .iter()
+            .any(|call| call.contains("repo delete")),
+        "{:?}",
+        fixture.calls()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_registration_alone_unregisters_and_keeps_the_checkout() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n",
+    );
+    let checkout = fixture.checkout("demo");
+    let tree = checkout_tree(&checkout);
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: demo"],
+                b"d".to_vec(),
+            ),
+            (vec!["[x] Checkout", "[ ] Registration"], b"j k ".to_vec()),
+            (
+                vec!["[ ] Checkout", "[x] Registration · explicit", "[ ] GitHub"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Batch / Unregister", "Unregister: 1 succeeded"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(checkout_tree(&checkout), tree);
+    assert!(!fixture.config_text().contains("org/demo"));
+    assert!(fixture.actions().is_empty(), "{:?}", fixture.calls());
+}
+
+/// A checkout found away from its configured destination: the GitHub delete would act on the
+/// destination, so its line is disabled and no preset ticks it.
+#[cfg(unix)]
+#[test]
+fn inventory_d_disables_github_for_a_checkout_away_from_its_destination() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [inventory.keys.normal]\ndelete_remote = [\"X\"]\n",
+    );
+    fs::write(fixture.state.join("scopes"), "repo, delete_repo").unwrap();
+    let away = fixture.home.join("repos/archive/demo");
+    init_repo(&away, "git@github.com:org/demo.git", true);
+    run_git(&away, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    run_git(&away, &["branch", "--set-upstream-to=origin/main"]);
+    let tree = checkout_tree(&away);
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: demo"],
+                b"d".to_vec(),
+            ),
+            (
+                vec![
+                    "Delete · demo",
+                    "[x] Checkout",
+                    "~/repos/archive/demo",
+                    "[ ] GitHub",
+                    "checkout is not at its configured destination",
+                ],
+                b"j ".to_vec(),
+            ),
+            (
+                vec![
+                    "! GitHub unavailable: checkout is not at its configured destination",
+                    "[ ] GitHub",
+                    "absent: Type org/demo",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["Delete cancelled · nothing changed"], b"X".to_vec()),
+            // The GitHub preset falls back to the row's own first tick and says why.
+            (
+                vec![
+                    "Delete · demo",
+                    "[x] Checkout",
+                    "[ ] GitHub",
+                    "! GitHub unavailable: checkout is not at its configured destination",
+                    "absent: Type org/demo",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(checkout_tree(&away), tree);
+    assert!(
+        !fixture
+            .calls()
+            .iter()
+            .any(|call| call.contains("repo delete")),
+        "{:?}",
+        fixture.calls()
+    );
 }
 
 #[cfg(unix)]
@@ -17211,11 +17685,22 @@ fn inventory_nests_linked_worktrees_below_their_repository_and_refuses_repositor
             ),
             (
                 vec!["Mark unavailable: a worktree row cannot be marked"],
-                b"r".to_vec(),
+                b"d".to_vec(),
+            ),
+            // `d` offers the worktree itself, never the repository's checkout.
+            (
+                vec![
+                    "Delete · cold",
+                    "worktree of core",
+                    "[x] Worktree",
+                    "absent: Checkout",
+                    "absent: Registration",
+                ],
+                b"\x1b".to_vec(),
             ),
             (
                 vec![
-                    "Remove only unavailable: a worktree is removed in the Worktrees popup",
+                    "Delete cancelled · nothing changed",
                     "absent: ignored repositories",
                 ],
                 b"i".to_vec(),
@@ -18070,6 +18555,87 @@ fn inventory_worktree_popup_closes_a_session_only_when_ticked_and_after_the_remo
 
 #[cfg(unix)]
 #[test]
+fn inventory_d_on_a_worktree_row_removes_it_and_closes_its_session_only_when_ticked() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), SESSION_SECTION);
+    let worktrees = core.with_file_name("core.worktrees");
+    let (cold, hot) = (worktrees.join("cold"), worktrees.join("hot"));
+    create_sessions(temp.path(), &home, &config, &[&cold, &hot]);
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                [&POPUP_READY[..], &["pair: Enter session"]].concat(),
+                b"twq".to_vec(),
+            ),
+            (vec!["├ cold", "absent: Toggle display"], b"j".to_vec()),
+            (vec!["selected: cold"], b"d".to_vec()),
+            (
+                vec![
+                    "DELETE",
+                    "Delete · cold",
+                    "worktree of core",
+                    "[x] Worktree",
+                    "core.worktrees/cold",
+                    "[ ] Close session",
+                    "core · Cold",
+                    "absent: Accept losing",
+                    "Space tick · Enter delete · Esc cancel",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Removed worktree ~/repos/org/core.worktrees/cold · branch fixcold kept",
+                    "absent: Closed session",
+                    "absent: Delete ·",
+                ],
+                b"/hot\r".to_vec(),
+            ),
+            (vec!["└ hot", "absent: ├ cold"], b"d".to_vec()),
+            (
+                vec![
+                    "Delete · hot",
+                    "[x] Worktree",
+                    "[ ] Close session",
+                    "pair: LOSSES ~/repos/org/core.worktrees/hot",
+                    "[ ] Accept losing 1 untracked file",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["! Delete: tick Accept losing … first", "Delete · hot"],
+                b"j j ".to_vec(),
+            ),
+            (
+                vec!["[x] Close session", "[x] Accept losing 1 untracked file"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Removed worktree ~/repos/org/core.worktrees/hot · branch hot kept · Closed session core · Hot",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        0,
+        |action| {
+            if action == 4 {
+                assert!(!cold.exists());
+                assert_eq!(rex_calls(&state, "session.destroy"), 0);
+            }
+        },
+    );
+    assert!(!hot.exists());
+    assert_eq!(rex_calls(&state, "session.destroy"), 1);
+}
+
+#[cfg(unix)]
+#[test]
 fn inventory_worktree_popup_sees_a_session_created_after_the_inventory_started() {
     let temp = temp_dir();
     let (home, config, core) = worktree_fixture(temp.path(), SESSION_SECTION);
@@ -18649,12 +19215,9 @@ fn inventory_a_removal_leaves_the_removed_checkout_out_of_the_cache_before_the_r
         &[
             (
                 vec!["NORMAL · 2 rows", "Local + declarations", "selected: alpha"],
-                b"r".to_vec(),
+                b"d".to_vec(),
             ),
-            (
-                vec!["Remove checkouts / keep registration"],
-                b"j\r".to_vec(),
-            ),
+            (vec!["Delete · alpha", "[x] Checkout"], b"\r".to_vec()),
             (
                 vec!["Remove only: 1 succeeded", "Local: scanning"],
                 b"\x1b".to_vec(),
@@ -18762,10 +19325,10 @@ fn inventory_actions_on_a_cached_checkout_deleted_between_runs_observe_it_first(
         &[
             (
                 vec!["NORMAL · 2 rows", "Local: cached", "selected: alpha"],
-                b"r".to_vec(),
+                b"d".to_vec(),
             ),
             (
-                vec!["Remove only unavailable: changes are not observed yet"],
+                vec!["Delete unavailable: changes are not observed yet"],
                 b"\r".to_vec(),
             ),
             (
@@ -18833,17 +19396,17 @@ fn inventory_removal_of_a_cached_checkout_dirtied_between_runs_lists_the_observe
             ),
             (
                 vec!["NORMAL · 2 rows", "Local + declarations", "selected: alpha"],
-                b"r".to_vec(),
+                b"d".to_vec(),
             ),
             (
                 vec![
-                    "Remove checkouts / keep registration",
-                    "LOSS ACKNOWLEDGMENT REQUIRED alpha",
+                    "Delete · alpha",
+                    "pair: LOSSES ~/repos/org/alpha",
                     "  - untracked files",
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Remove checkouts /"], b"q".to_vec()),
+            (vec!["NORMAL", "absent: Delete ·"], b"q".to_vec()),
         ],
         32,
         132,

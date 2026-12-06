@@ -1015,8 +1015,9 @@ pub(super) fn key(
     None
 }
 
-/// Runs a confirmed operation with the terminal handed to Git, then returns to the list.
-/// Returns the exit code when the operation was interrupted.
+/// Runs a confirmed operation with the terminal handed to Git, then returns to the list. A
+/// removal from the Delete popup runs without the Worktrees popup. Returns the exit code when
+/// the operation was interrupted.
 pub(super) fn run(
     terminal: &mut TerminalSession,
     session: &mut InventorySession,
@@ -1024,14 +1025,20 @@ pub(super) fn run(
     native: Native,
     interrupted: &dyn Fn() -> Option<i32>,
 ) -> Option<i32> {
-    let popup = selection.worktrees.as_mut()?;
-    popup.stage = Stage::List;
-    popup.picker = None;
+    let mut popup = selection.worktrees.as_mut();
+    if let Some(popup) = popup.as_deref_mut() {
+        popup.stage = Stage::List;
+        popup.picker = None;
+    } else if matches!(native, Native::Add(..)) {
+        return None;
+    }
+    let home = std::fs::canonicalize(&session.home).unwrap_or(session.home.clone());
     terminal.suspend();
     // Git ran, or a line was awaited: what was typed there is not for the inventory.
     let mut handed_over = true;
     let failed = match native {
         Native::Add(plan, open) => {
+            let popup = popup.as_deref()?;
             let destination = popup.shown(&plan.destination);
             // Keys typed before Git starts must not answer it or its hooks.
             discard_input();
@@ -1079,14 +1086,18 @@ pub(super) fn run(
             }
         }
         Native::Remove(inspection, close) => {
-            let shown = popup.shown(&inspection.path);
+            let shown = home_relative(&inspection.path, &home);
+            let primary = popup
+                .as_deref()
+                .map(|popup| popup.repository.primary.clone())
+                .or_else(|| inspection.primary.clone());
             // Yes on a summary with losses accepts exactly the losses it listed.
             let result = worktrees::remove(
                 &GIT,
                 &FILES,
                 &inspection,
                 inspection.lossy(),
-                Some(&popup.repository.primary),
+                primary.as_deref(),
             );
             handed_over = matches!(result, Ok(()) | Err(RemoveError::Failed(_)));
             let kept_open = if matches!(close, Some((_, true))) {
@@ -1147,12 +1158,14 @@ pub(super) fn run(
                 }
                 Err(RemoveError::Blocked(blockers)) => {
                     session.message = Some("Worktree removal blocked · nothing removed".to_owned());
-                    popup.stage = Stage::Blocked {
-                        path: inspection.path.clone(),
-                        blockers,
-                        scroll: 0,
-                        session: close.map(|(label, _)| label),
-                    };
+                    if let Some(popup) = popup.as_deref_mut() {
+                        popup.stage = Stage::Blocked {
+                            path: inspection.path.clone(),
+                            blockers,
+                            scroll: 0,
+                            session: close.map(|(label, _)| label),
+                        };
+                    }
                     None
                 }
                 // Git may have deleted files before it failed; say what is left, not what was meant.
@@ -1192,7 +1205,9 @@ pub(super) fn run(
         }
         session.message = Some(format!("{what}: {message} · {}", remaining.join(" · ")));
     }
-    popup.reload();
+    if let Some(popup) = popup {
+        popup.reload();
+    }
     if let Err(error) = terminal.resume(handed_over) {
         eprintln!(
             "lager: could not restore inventory terminal: {}",

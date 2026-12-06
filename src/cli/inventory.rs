@@ -58,6 +58,7 @@ use crate::presentation::escape;
 
 use super::args::InventoryArgs;
 
+mod delete;
 mod filter;
 mod github;
 mod keys;
@@ -1601,7 +1602,8 @@ impl TerminalSession {
                     | View::AddPreview
                     | View::WorktreePlan
                     | View::WorktreeConfirm
-                    | View::RemoteDeleteConfirm
+                    | View::Delete
+                    | View::DeleteName
                     | View::RemoteVisibilityConfirm
             ) && std::mem::take(&mut selection.preview_fresh)
             {
@@ -1710,6 +1712,41 @@ impl TerminalSession {
                             {
                                 github::key(session, &mut selection, action, key);
                             }
+                            action
+                                if selection.delete.is_some()
+                                    && view != View::Help
+                                    && action != Some(Action::Help) =>
+                            {
+                                let area = above_status(self.drawn, self.below_help);
+                                if let Some(native) = delete::key(
+                                    session,
+                                    &mut selection,
+                                    &report,
+                                    &visible_rows,
+                                    action,
+                                    key,
+                                    area,
+                                ) && let Some(code) = worktrees::run(
+                                    self,
+                                    session,
+                                    &mut selection,
+                                    native,
+                                    interrupted,
+                                ) {
+                                    return code;
+                                }
+                            }
+                            Some(Action::Delete) if view == View::Normal => {
+                                let row = selection.selected_row(&visible_rows);
+                                delete::open(
+                                    session,
+                                    &mut selection,
+                                    &report,
+                                    &visible_rows,
+                                    row,
+                                    None,
+                                );
+                            }
                             Some(Action::Worktrees) if view == View::Normal => {
                                 let row = selection.selected_row(&visible_rows);
                                 let name = row
@@ -1753,17 +1790,17 @@ impl TerminalSession {
                                 if view == View::Normal =>
                             {
                                 let row = selection.selected_row(&visible_rows);
-                                confirm_removal(
+                                delete::open(
                                     session,
                                     &mut selection,
                                     &report,
                                     &visible_rows,
                                     row,
-                                    if action == Action::Remove {
-                                        BatchAction::Remove
+                                    Some(if action == Action::Remove {
+                                        delete::Preset::Remove
                                     } else {
-                                        BatchAction::RemoveUnregister
-                                    },
+                                        delete::Preset::RemoveUnregister
+                                    }),
                                 );
                             }
                             Some(
@@ -2047,35 +2084,9 @@ impl TerminalSession {
                             Some(Action::Cancel | Action::Accept) if view == View::Problems => {
                                 selection.problems = false;
                             }
-                            Some(acting @ (Action::Acknowledge | Action::Accept))
-                                if view == View::Preview
-                                    && selection.preview.as_ref().is_some_and(|batch| {
-                                        acknowledgment(batch).is_some()
-                                            && (acting == Action::Acknowledge
-                                                || selection.preview_focus == 0)
-                                    }) =>
-                            {
-                                // Accepting a loss the user has not seen does nothing.
-                                let limit = self.preview_scroll_limit(&selection, session);
-                                if selection.preview_seen < limit {
-                                    session.message = Some(format!(
-                                        "Scroll through every loss before accepting · {}",
-                                        session
-                                            .bindings
-                                            .keys(Mode::Confirmation, Action::PageDown)
-                                            .join("/")
-                                    ));
-                                } else if let Some(batch) = selection.preview.as_mut() {
-                                    batch.acknowledged = !batch.acknowledged;
-                                }
-                            }
                             Some(Action::Accept) if view == View::Preview => {
                                 let batch = selection.preview.take();
-                                let run = batch.as_ref().is_some_and(|batch| {
-                                    selection.preview_focus
-                                        > usize::from(acknowledgment(batch).is_some())
-                                });
-                                if !run {
+                                if selection.preview_focus == 0 {
                                     session.message = batch.map(|batch| {
                                         format!(
                                             "{} cancelled · nothing changed",
@@ -2101,14 +2112,7 @@ impl TerminalSession {
                                 });
                             }
                             Some(action @ (Action::Up | Action::Down)) if view == View::Preview => {
-                                let last = selection.preview.as_ref().map_or(1, |batch| {
-                                    1 + usize::from(acknowledgment(batch).is_some())
-                                });
-                                selection.preview_focus = if action == Action::Up {
-                                    selection.preview_focus.saturating_sub(1)
-                                } else {
-                                    (selection.preview_focus + 1).min(last)
-                                };
+                                selection.preview_focus = usize::from(action == Action::Down);
                             }
                             // A page is the visible list, so paging shows every line.
                             Some(Action::PageUp) if view == View::Preview => {
@@ -2122,8 +2126,6 @@ impl TerminalSession {
                                     .preview_scroll
                                     .saturating_add(page)
                                     .min(self.preview_scroll_limit(&selection, session));
-                                selection.preview_seen =
-                                    selection.preview_seen.max(selection.preview_scroll);
                             }
                             Some(Action::Accept)
                                 if view == View::Batch
@@ -2526,10 +2528,6 @@ impl TerminalSession {
             local_hidden,
             bindings,
         );
-        let acknowledges = selection
-            .preview
-            .as_ref()
-            .is_some_and(|batch| acknowledgment(batch).is_some());
         let home = session.home.as_path();
         let shown = &*selection;
         let mut table_state = shown.table.clone();
@@ -2939,15 +2937,7 @@ impl TerminalSession {
                             frame.render_widget(Block::bordered().border_style(focus()), popup);
                             frame.render_widget(
                                 bar(
-                                    &match batch.action {
-                                        BatchAction::Remove => {
-                                            "Remove checkouts / keep registration".to_owned()
-                                        }
-                                        BatchAction::RemoveUnregister => {
-                                            "Remove checkouts / unregister".to_owned()
-                                        }
-                                        action => format!("{} / preview", action.label()),
-                                    },
+                                    &format!("{} / preview", batch.action.label()),
                                     "lager",
                                     title.width,
                                 ),
@@ -2965,13 +2955,8 @@ impl TerminalSession {
                                     .join("/");
                                 frame.render_widget(
                                     Paragraph::new(format!(
-                                        "… {below} more line{} · {page_down}{}",
+                                        "… {below} more line{} · {page_down}",
                                         if below == 1 { "" } else { "s" },
-                                        if acknowledges {
-                                            " · Space works once every loss is shown"
-                                        } else {
-                                            ""
-                                        }
                                     ))
                                     .style(warn()),
                                     more,
@@ -2981,22 +2966,12 @@ impl TerminalSession {
                             let hint = |action, label| {
                                 first_key_hint(bindings, Mode::Confirmation, action, label)
                             };
-                            let focus_hint =
-                                format!("{} focus", rows_hint(bindings, Mode::Confirmation));
-                            let scroll = format!("{pages} scroll");
-                            let (choose, cancel) = (
+                            let hints = [
+                                format!("{} focus", rows_hint(bindings, Mode::Confirmation)),
+                                format!("{pages} scroll"),
                                 hint(Action::Accept, "choose"),
                                 hint(Action::Cancel, "cancel"),
-                            );
-                            // A narrow popup cuts the end of the line, so in a removal
-                            // confirmation the keys that act come before scrolling; the row
-                            // above the choices names the paging key while lines are left.
-                            let hints = if acknowledges {
-                                let acknowledge = hint(Action::Acknowledge, "acknowledge");
-                                [focus_hint, acknowledge, choose, cancel, scroll]
-                            } else {
-                                [focus_hint, scroll, choose, cancel, String::new()]
-                            };
+                            ];
                             frame.render_widget(
                                 Paragraph::new(
                                     hints
@@ -3195,9 +3170,18 @@ impl TerminalSession {
                             );
                         }
                     }
+                    View::Delete | View::DeleteName => {
+                        if let Some(open) = &shown.delete {
+                            delete::draw(
+                                frame,
+                                open,
+                                session,
+                                above_status(frame.area(), below_help),
+                            );
+                        }
+                    }
                     View::RemoteCreateInput
                     | View::RemoteRenameInput
-                    | View::RemoteDeleteConfirm
                     | View::RemoteVisibilityConfirm => {
                         if let Some(dialog) = &shown.github {
                             github::draw(
@@ -3244,8 +3228,9 @@ enum View {
     WorktreeConfirm,
     RemoteCreateInput,
     RemoteRenameInput,
-    RemoteDeleteConfirm,
     RemoteVisibilityConfirm,
+    Delete,
+    DeleteName,
 }
 
 impl View {
@@ -3264,8 +3249,8 @@ impl View {
             | Self::QuitBatch
             | Self::WorktreePlan
             | Self::WorktreeConfirm
-            | Self::RemoteDeleteConfirm
             | Self::RemoteVisibilityConfirm => "CONFIRM",
+            Self::Delete | Self::DeleteName => "DELETE",
             Self::Worktrees | Self::WorktreeBlocked => "WORKTREES",
             Self::Batch => "RESULTS",
             Self::Help => "HELP",
@@ -3283,7 +3268,7 @@ impl View {
             Self::Search => Mode::Search,
             Self::Menu => Mode::Menu,
             Self::Palette => Mode::Palette,
-            Self::Toggle | Self::Yank => Mode::Popup,
+            Self::Toggle | Self::Yank | Self::Delete => Mode::Popup,
             Self::Filter => Mode::Filter,
             Self::Inspect | Self::Problems | Self::Batch | Self::Help | Self::WorktreeBlocked => {
                 Mode::Inspection
@@ -3294,12 +3279,12 @@ impl View {
             | Self::WorktreePlan
             | Self::WorktreeConfirm
             | Self::RemoteVisibilityConfirm => Mode::Confirmation,
-            // The delete confirmation takes a typed name, so letters must stay text.
+            // The GitHub delete takes a typed name, so letters must stay text.
             Self::AddInput
             | Self::WorktreeInput
             | Self::RemoteCreateInput
             | Self::RemoteRenameInput
-            | Self::RemoteDeleteConfirm => Mode::Input,
+            | Self::DeleteName => Mode::Input,
             Self::Worktrees => Mode::Worktrees,
         }
     }
@@ -3513,7 +3498,7 @@ fn footer_widget(
                     (Action::Session, "session"),
                     (Action::Inspect, "inspect"),
                     (Action::Copy, "yank"),
-                    (Action::Remove, "remove"),
+                    (Action::Delete, "delete"),
                     (Action::Menu, "menu"),
                     (Action::Palette, "palette"),
                     (Action::Help, "help"),
@@ -3541,8 +3526,7 @@ fn footer_widget(
     };
     // Least needed first; exit, help, the menu, the palette and clear marks always stay visible.
     for dropped in [
-        "session", "mark", "remove", "yank", "add", "rows", "refresh", "search", "inspect",
-        "delete",
+        "session", "mark", "delete", "yank", "add", "rows", "refresh", "search", "inspect",
     ] {
         if width_of(&items) <= usize::from(width) {
             break;
@@ -4072,7 +4056,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                     "register / unregister",
                     &[ToggleRegistration],
                 ),
-                entry(single(Remove), "remove, keep registration", &[Remove]),
+                entry(single(Delete), "delete …", &[Delete]),
                 entry(single(Copy), "yank …", &[Copy]),
                 entry(single(Worktrees), "worktrees …", &[Worktrees]),
                 entry(single(Lazygit), "lazygit", &[Lazygit]),
@@ -4186,11 +4170,6 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 pair(PageUp, PageDown),
                 "page up / down",
                 &[PageUp, PageDown],
-            ),
-            entry(
-                single(Acknowledge),
-                "acknowledge the listed losses",
-                &[Acknowledge],
             ),
         ]
         .into_iter()
@@ -4427,11 +4406,12 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
 const SESSION_TICK: &str = "plan: open the session after · removal: close it after";
 
 /// Normal-mode actions that run a menu entry; none has a default key.
-const DIRECT_ACTIONS: [Action; 14] = [
+const DIRECT_ACTIONS: [Action; 15] = [
     Action::Register,
     Action::Unregister,
     Action::Clone,
     Action::CloneRegister,
+    Action::Remove,
     Action::RemoveUnregister,
     Action::Open,
     Action::Remote,
@@ -4450,6 +4430,7 @@ fn direct_label(action: Action) -> &'static str {
         Action::Unregister => "Unregister",
         Action::Clone => "Clone only",
         Action::CloneRegister => "Clone + register",
+        Action::Remove => "Remove only",
         Action::RemoveUnregister => "Remove + unregister",
         Action::Open => "Open origin",
         Action::Remote => "Remote",
@@ -5072,6 +5053,7 @@ fn palette_list(
             (Action::Dirty, "Only dirty rows"),
             (Action::Clear, "Clear marks, then search"),
             (Action::ToggleRegistration, TOGGLE_LABEL),
+            (Action::Delete, "Delete …"),
         ]
         .into_iter()
         .filter(|(action, _)| *action != Action::OpenSessions || session.session_layout.is_some())
@@ -5080,6 +5062,7 @@ fn palette_list(
                 (Action::ToggleRegistration, _) => {
                     registration_toggle(row, session).err().map(str::to_owned)
                 }
+                (Action::Delete, _) => delete::places(row, session).err(),
                 (Action::OpenSessions, Some(Err(reason))) => Some(escape(reason)),
                 (Action::OpenSessions, None) => {
                     Some("the session list has not answered yet".to_owned())
@@ -5679,6 +5662,11 @@ fn activate_menu_entry(
             }
             None
         }
+        (Entry::Github(github::Act::Delete), row) => {
+            let preset = Some(delete::Preset::Github);
+            delete::open(session, selection, report, visible_rows, row, preset);
+            return None;
+        }
         (Entry::Github(act), row) => {
             github::activate(session, selection, act, row);
             return None;
@@ -5766,7 +5754,12 @@ fn activate_menu_entry(
             session.batch_blocked().map(str::to_owned)
         }
         (Entry::Run(action), row) if action.removes() => {
-            confirm_removal(session, selection, report, visible_rows, row, action);
+            let preset = if action == BatchAction::Remove {
+                delete::Preset::Remove
+            } else {
+                delete::Preset::RemoveUnregister
+            };
+            delete::open(session, selection, report, visible_rows, row, Some(preset));
             return None;
         }
         (Entry::Run(action), row) => {
@@ -5831,7 +5824,6 @@ fn start_or_preview(
         selection.preview_fresh = true;
         selection.preview_focus = 0;
         selection.preview_scroll = 0;
-        selection.preview_seen = 0;
     }
 }
 
@@ -5952,7 +5944,7 @@ fn run_available(
         selection.menu.clear();
         session.message = Some(format!(
             "{} unavailable: {reason}",
-            found.label.trim_end_matches('…')
+            found.label.trim_end_matches('…').trim_end()
         ));
         return None;
     }
@@ -6022,6 +6014,8 @@ fn run_palette(
     {
         if action == Action::ToggleRegistration {
             toggle_registration(session, selection, report, visible_rows, row);
+        } else if action == Action::Delete {
+            delete::open(session, selection, report, visible_rows, row, None);
         } else {
             root_key(session, selection, action);
         }
@@ -6170,75 +6164,7 @@ fn unlisted_target(key: model::RowKey, hidden: bool, home: &Path) -> BatchTarget
     }
 }
 
-/// Opens the removal confirmation for the marked rows, or for `row` when none are marked.
-/// Every target is frozen here with the answer of the removal guards; nothing is deleted
-/// before the confirmation is accepted.
-fn confirm_removal(
-    session: &mut InventorySession,
-    selection: &mut Selection,
-    report: &InventoryReport,
-    visible_rows: &[&model::InventoryRow],
-    row: Option<&model::InventoryRow>,
-    action: BatchAction,
-) {
-    if let Some(reason) = session.batch_blocked() {
-        session.message = Some(reason.to_owned());
-        return;
-    }
-    // Unregistering changes every checkout of an identity; all of them must be known.
-    if action == BatchAction::RemoveUnregister && (!session.complete || report.incomplete) {
-        session.message = Some(format!(
-            "{} unavailable: the scan is not complete, other checkouts of an identity are not known yet",
-            action.label()
-        ));
-        return;
-    }
-    let keys = if session.marks.is_empty() {
-        let Some(row) = row else {
-            return;
-        };
-        if let Eligibility::Unavailable(reason) =
-            batch::removal_eligibility(row, action, &session.config)
-        {
-            session.message = Some(format!("{} unavailable: {reason}", action.label()));
-            return;
-        }
-        vec![row.key.clone()]
-    } else {
-        session.marks.keys().cloned().collect::<Vec<_>>()
-    };
-    let names = short_names(&report.rows);
-    let targets = keys
-        .iter()
-        .map(|key| {
-            let hidden = !visible_rows.iter().any(|row| row.key == *key);
-            match report.rows.iter().find(|row| row.key == *key) {
-                Some(row) => BatchTarget::freeze_removal(
-                    row,
-                    names[&row.key].clone(),
-                    hidden,
-                    action,
-                    &session.config,
-                    &session.root,
-                    &report.rows,
-                    &keys,
-                    &NativeGit,
-                    &Filesystem,
-                ),
-                None => unlisted_target(key.clone(), hidden, &session.home),
-            }
-        })
-        .collect();
-    let batch = Batch::new(action, targets);
-    // Cancel is the default; the acknowledgment sits above it.
-    selection.preview_focus = usize::from(acknowledgment(&batch).is_some());
-    selection.preview_scroll = 0;
-    selection.preview_seen = 0;
-    selection.preview_fresh = true;
-    selection.preview = Some(batch);
-}
-
-/// The names of the targets whose listed losses the confirmation asks to acknowledge.
+/// The names of the targets whose listed losses the Delete popup asks to accept.
 fn acknowledgment(batch: &Batch) -> Option<Vec<&str>> {
     let names = batch
         .targets
@@ -6964,7 +6890,18 @@ fn preview_lines(batch: &Batch, home: &Path, width: u16) -> Vec<Line<'static>> {
         } else {
             lines.extend(path_first_lines(&detail, width));
         }
-        lines.extend(target.removal.occupies.iter().map(|identity| {
+        lines.extend(removal_notes(target, home, width));
+    }
+    lines
+}
+
+/// What a removal of `target` touches beyond its own checkout.
+fn removal_notes(target: &BatchTarget, home: &Path, width: u16) -> Vec<Line<'static>> {
+    let mut lines = target
+        .removal
+        .occupies
+        .iter()
+        .map(|identity| {
             Line::styled(
                 format!(
                     "sits at the configured destination of {} · that declaration stays",
@@ -6972,24 +6909,23 @@ fn preview_lines(batch: &Batch, home: &Path, width: u16) -> Vec<Line<'static>> {
                 ),
                 warn(),
             )
-        }));
-        lines.extend(target.removal.shared.iter().flat_map(|path| {
-            path_first_lines(
-                &[
-                    home_relative(path, home),
-                    "also unregistered · not selected, its files stay".to_owned(),
-                ],
-                width,
-            )
-            .into_iter()
-            .map(|line| line.style(warn()))
-        }));
-    }
+        })
+        .collect::<Vec<_>>();
+    lines.extend(target.removal.shared.iter().flat_map(|path| {
+        path_first_lines(
+            &[
+                home_relative(path, home),
+                "also unregistered · not selected, its files stay".to_owned(),
+            ],
+            width,
+        )
+        .into_iter()
+        .map(|line| line.style(warn()))
+    }));
     lines
 }
 
-/// The preview's choices with one cursor at `focus`: the loss acknowledgment when a removal
-/// lists losses, then Cancel, then the action.
+/// The preview's choices with one cursor at `focus`: Cancel, then the action.
 fn preview_choices(batch: &Batch, focus: usize) -> Vec<Line<'static>> {
     let changing = batch
         .targets
@@ -7013,52 +6949,8 @@ fn preview_choices(batch: &Batch, focus: usize) -> Vec<Line<'static>> {
             Span::styled(format!("  {hint}"), dim()),
         ])
     };
-    let mut lines = Vec::new();
-    if let Some(names) = acknowledgment(batch) {
-        lines.push(choice(
-            format!(
-                "[{}] Also remove {} and accept {} listed losses",
-                if batch.acknowledged { 'x' } else { ' ' },
-                match names.as_slice() {
-                    [name] => (*name).to_owned(),
-                    names => format!("{} checkouts", names.len()),
-                },
-                if names.len() == 1 { "its" } else { "their" }
-            ),
-            String::new(),
-            focus == 0,
-        ));
-    }
-    let cancel = lines.len();
-    lines.push(choice("Cancel".to_owned(), String::new(), focus == cancel));
-    lines.push(if batch.action.removes() {
-        let run = batch
-            .targets
-            .iter()
-            .filter(|target| batch.removable(target))
-            .collect::<Vec<_>>();
-        let found = run.iter().filter(|target| target.found).count();
-        choice(
-            if batch.action == BatchAction::Remove {
-                format!(
-                    "Remove {found} {}",
-                    if found == 1 { "checkout" } else { "checkouts" }
-                )
-            } else {
-                format!(
-                    "Remove + unregister {} {}",
-                    run.len(),
-                    if run.len() == 1 { "target" } else { "targets" }
-                )
-            },
-            with_hidden(if run.is_empty() {
-                "nothing is eligible"
-            } else {
-                "cannot be undone"
-            }),
-            focus > cancel,
-        )
-    } else {
+    vec![
+        choice("Cancel".to_owned(), String::new(), focus == 0),
         choice(
             format!(
                 "{} {changing} {}",
@@ -7066,10 +6958,9 @@ fn preview_choices(batch: &Batch, focus: usize) -> Vec<Line<'static>> {
                 if changing == 1 { "target" } else { "targets" }
             ),
             with_hidden(""),
-            focus > cancel,
-        )
-    });
-    lines
+            focus > 0,
+        ),
+    ]
 }
 
 /// The preview popup's regions, its scrolling target list, the row below that list that
@@ -7236,8 +7127,6 @@ struct Selection {
     /// The focused preview choice, counted from the top one.
     preview_focus: usize,
     preview_scroll: u16,
-    /// The furthest the preview list has been scrolled; acknowledging needs all of it seen.
-    preview_seen: u16,
     add: Option<AddForm>,
     /// The open Worktrees popup; it keeps the repository it was opened on.
     worktrees: Option<worktrees::Popup>,
@@ -7245,6 +7134,7 @@ struct Selection {
     worktree_fetch: Option<worktrees::Fetch>,
     /// The open GitHub dialog.
     github: Option<github::Dialog>,
+    delete: Option<delete::Delete>,
     /// The open palette; it acts on `menu_target`.
     palette: Option<Palette>,
     /// The open Toggle display popup, with its selected line.
@@ -7370,6 +7260,8 @@ impl Selection {
             popup.view()
         } else if let Some(dialog) = &self.github {
             dialog.view()
+        } else if let Some(open) = &self.delete {
+            open.view()
         } else if self.filtering {
             View::Filter
         } else if self.palette.is_some() {

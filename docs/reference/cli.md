@@ -142,12 +142,12 @@ status, observed as a checkout's are. Owner, registration and the mark gutter st
 empty; they belong to the repository. A worktree whose directory is gone has no
 row, and the Worktrees popup still lists it as `prunable`. With sessions a
 worktree row shows its own `●`. On a worktree row Enter opens the worktree's
-session, `i` inspects the worktree, `g` starts lazygit in it, and `y` yanks
-its path, remote or branch. Every other row action answers with one status line,
+session, `i` inspects the worktree, `g` starts lazygit in it, `y` yanks
+its path, remote or branch, and `d` opens the Delete popup with the worktree as
+its one place. Every other row action answers with one status line,
 `ACTION unavailable: REASON`: `w` with `Worktrees unavailable: a worktree row has
 no worktrees of its own`, Space with `Mark unavailable: a worktree row cannot be
-marked`, `r` with `Remove only unavailable: a worktree is removed in the
-Worktrees popup`, and the repository and GitHub actions with `a worktree belongs
+marked`, and the repository and GitHub actions with `a worktree belongs
 to the repository above`. Mark visible concrete rows leaves worktree rows out.
 
 The inventory opens with the checkouts the last inventory run found, by path
@@ -185,7 +185,7 @@ refresh; otherwise it returns `0`. Informational exclusions and deliberate
 cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
-mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `a` to add a repository by reference, `r` to remove the checkout and keep its registration, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems, `m` for the action menu,
+mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems, `m` for the action menu,
 Ctrl+p for the palette, and `?` for effective bindings. Esc clears every mark; with
 no mark it clears the search, and with neither it does nothing. Search ranks the rows by repository name and owner, and
 worktree rows by worktree name and branch, best
@@ -197,7 +197,8 @@ remain text; F1 opens search help. Help describes the mode it was opened from;
 from the table it groups the keys under Inventory, This row, Every popup and
 Batch progress, in two columns when the window is wide enough.
 Every text field of the inventory (search, the Add reference, the worktree name
-and branch filter, and the New repository, Rename and Delete everywhere dialogs)
+and branch filter, the New repository and Rename dialogs, and the GitHub name in
+the Delete popup)
 edits at a cursor, shown as the reversed character it stands on, or as a block
 after the last one. Left and Right move by character, Home and End (or Ctrl+a and
 Ctrl+e) to the start and end, and Alt+Left and Alt+Right (or Alt+b and Alt+f) by
@@ -273,7 +274,8 @@ repositories off`. Without a configured provider, Remotes says `no providers
 configured`.
 On a row whose host has a `github` provider, Repository actions… adds an
 `On <host>` group with Rename…, Archive, Delete everywhere… and the visibility
-entries. Their forms and confirmations, and the form of New repository on
+entries; Delete everywhere… opens the Delete popup with GitHub ticked. Their
+forms and confirmations, and the form of New repository on
 GitHub…, change nothing on GitHub until their choice is made; Esc closes them
 with `<Action> cancelled · nothing changed`. After a rename, GitHub redirects
 the old URL to the new name.
@@ -392,38 +394,74 @@ clone starts, the configured layout must still lead to the previewed
 destination and a destination previewed as missing must still be missing;
 otherwise the target is blocked (`stale: configured destination changed` or
 `stale: destination is no longer missing`) and nothing is cloned over.
-Remove only (`r`, or Repository actions… → Remove only) and Repository actions…
-→ Remove + unregister delete exact checkouts through the same guards as
-`remove`. They act on the marked rows, hidden ones included, or on the current
-row, and always open a confirmation first. Opening it runs the guards once on
-every target's exact found path, never on the configured destination of a
-checkout found elsewhere, and fixes the targets, their identities and what the
-guards answered. The confirmation lists each target as `ELIGIBLE` (`clean`),
-`LOSS ACKNOWLEDGMENT REQUIRED` with its named local-state losses, or `BLOCKED`
-with the guard that forbids it, which force cannot waive. A checkout found
-at the configured destination of another identity's declaration is removed at
-that found path, and the confirmation names the declaration, which stays.
-Cancel is the default and changes nothing. A confirmation, like the batch
-previews of the other actions and the Add preview, is answered only by keys
-typed once it is on screen: input typed before it is drawn is discarded. A target's losses come one per line before its identity. When the
-list does not fit, its last row reads `… N more lines` and names the key that
-pages on; a page is the visible list. The hint row puts the keys that act before
-the scroll keys, so a narrow popup cuts the scroll keys first. Targets with
-losses stay unless the acknowledgment row is ticked (Space, or Enter on the
-row); it covers exactly the listed losses at the listed paths. Until the list
-has been paged to its end the acknowledgment does nothing and the status line
-reads `Scroll through every loss before accepting`. Confirming runs the eligible targets one after another;
-blocked targets and unacknowledged losses are reported as `BLOCKED` and the
-others go on. Immediately before a deletion the target is checked again: the
+`d` opens the Delete popup, `DELETE` in the header, titled `Delete · NAME` and the
+row's case: `cloned, registered`, `cloned`, `registered, not cloned`, `remote
+candidate` or `worktree of REPOSITORY`. It lists each place the repository
+exists as a line to tick with Space: Checkout with its path, Registration with
+its kind (`explicit` or `wildcard`), and GitHub with the repository and its
+visibility when the host's `github` provider allows `delete` in
+`remote_actions`. A worktree row lists Worktree with its path instead, and
+`Close session` with the session's label when one is open. The row decides the
+first tick: Checkout on a cloned row, Registration on a registered row without a
+checkout, GitHub on a remote candidate, and Worktree on a worktree row. With
+marks the popup is titled `Delete · N marked`, applies to every marked row,
+hidden ones included, and lists Checkout and Registration only. Enter deletes
+what is ticked, Esc reads `Delete cancelled · nothing changed`, and a row
+without a place, or with a checkout that is not observed yet, reports `Delete
+unavailable: REASON` and opens nothing. The palette lists `Delete …` with its
+key, and Repository actions… → Remove only, Remove + unregister and Delete
+everywhere… open the popup with Checkout, Checkout and Registration, or GitHub
+ticked. Remove only on a row without a checkout reports `Remove only
+unavailable: REASON` and opens nothing.
+Checkout runs Remove only, Checkout and Registration run Remove + unregister,
+and Registration alone runs Unregister. These delete exact checkouts through the
+same guards as `remove`. Opening the popup runs the guards once on every
+target's exact found path, never on the configured destination of a checkout
+found elsewhere, and fixes the targets, their identities and what the guards
+answered; ticking Registration fixes them again for Remove + unregister. For one
+row the popup lists its losses under `LOSSES` and its path, or `BLOCKED` with the
+guard that forbids it, which force cannot waive. With marks it lists each target
+as `ELIGIBLE` (`clean`), `LOSS ACKNOWLEDGMENT REQUIRED` with its named
+local-state losses, or `BLOCKED`. A checkout found at the configured destination
+of another identity's declaration is removed at that found path, and the popup
+names the declaration, which stays. The popup, like the batch previews of the
+other actions and the Add preview, is answered only by keys typed once it is on
+screen: input typed before it is drawn is discarded. When the losses do not fit,
+their last row reads `… N more lines` and names the key that pages on; a page is
+the visible list. With losses the popup adds `Accept losing …`, which names them;
+it covers exactly the listed losses at the listed paths. Until the list has been
+paged to its end, Space on it does nothing and the status line reads `Scroll
+through every loss before accepting`. One row with losses is refused with `!
+Delete: tick Accept losing … first` until it is ticked. With marks Enter runs
+the eligible targets one after another; blocked targets and losses not accepted
+are reported as `BLOCKED` and the others go on.
+GitHub runs the same delete as `remove --remote`: ticking it ticks Checkout and
+Registration too, which stay ticked while GitHub is, and the popup adds `deleted
+permanently, with issues, pull requests and releases` and a field to type the
+repository's name, `owner/name`. Enter is refused with `! Delete: the typed name
+does not match yet` until the name matches, and with `! Delete: local work would
+be lost · lager remove --remote --force` while the checkout at the configured
+destination has losses; the popup never forces, so Accept losing leaves it while
+GitHub is ticked. A row whose checkout sits away from its configured destination
+shows GitHub dim with `checkout is not at its configured destination`, since the
+GitHub delete removes only the checkout at the destination; Space on it repeats
+the reason, and Delete everywhere… opens the popup with the row's own first tick
+and the reason on the status line.
+Worktree runs the guards of [`worktree remove`](#worktree-remove) and removes
+the worktree as the Worktrees popup does; a worktree with losses needs Accept
+losing ticked, and a blocker reports `Delete unavailable: REASON`. `Close
+session` closes the worktree's session after the removal, as `--close-session`
+does.
+Immediately before a checkout deletion the target is checked again: the
 configuration must still declare the identity as it did, the checkout must
 still be at its exact path with the same origin, and every guard must pass
 against the current configured root with exactly the losses that were listed.
-The confirmation binds to the checkout that was inspected: its canonical path
+The popup binds to the checkout that was inspected: its canonical path
 and the device and inode of its directory and Git directory, read before and
 after the Git guards and equal both times, must be the same,
 so another checkout put at the path since, or reached through an ancestor that
 became a symlink, is never deleted.
-Any difference, including a loss that appeared after the box was ticked, blocks
+Any difference, including a loss that appeared after Accept losing was ticked, blocks
 that target as stale (`stale: registration changed`, `stale: origin changed`,
 `stale: checkout is gone or unreadable`, `stale: selected clone path changed`,
 `stale: checkout was replaced`, `stale: local state changed` or `stale:` with
@@ -438,15 +476,15 @@ one reads `unregister waits for name` until that target has run, then
 identity that could not unregister reads `registration kept: name was not
 removed`. Remove + unregister needs a complete scan, because unregistering
 changes every checkout of an identity: while a scan runs or is partial its
-menu entry is unavailable with `the scan is not complete` and no confirmation
-opens. Remove only is unaffected. The
-confirmation names unselected checkouts of the same identity whose registration
-the unregister changes; their files stay. A declared row whose destination is
-missing can only be unregistered this way: its destination must still be the
-configured one and still absent when the target runs (`stale: destination is no
-longer missing` otherwise); Remove only is unavailable for it, as both actions
-are for originless rows, patterns, and conflicting, unreadable or unobserved
-destinations. A deletion whose configuration write then fails reports
+menu entry is unavailable with `the scan is not complete`, and Enter with
+Checkout and Registration ticked reports the same. Remove only is unaffected.
+The popup names unselected checkouts of the same identity whose registration
+the unregister changes; their files stay. A marked declared row whose
+destination is missing is unregistered by Remove + unregister only if its
+destination is still the configured one and still absent when the target runs
+(`stale: destination is no longer missing` otherwise); Remove only blocks it.
+Originless rows, patterns, and conflicting, unreadable or unobserved
+destinations have no place to delete. A deletion whose configuration write then fails reports
 `removed` in the disk cell and `write failed` in the config cell; the checkout
 is not restored.
 While a batch runs, the status line shows `Batch: n / m processed`, and
