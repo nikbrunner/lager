@@ -1853,12 +1853,47 @@ impl TerminalSession {
                                     return code;
                                 }
                             }
+                            Some(Action::Accept) if view == View::Palette => {
+                                if let Some(code) =
+                                    run_palette(session, &mut selection, &report, &visible_rows)
+                                {
+                                    return code;
+                                }
+                            }
+                            Some(Action::Cancel) if view == View::Palette => {
+                                selection.palette = None;
+                            }
+                            Some(action @ (Action::Up | Action::Down)) if view == View::Palette => {
+                                if let Some(palette) = selection.palette.as_mut() {
+                                    palette.cursor = if action == Action::Up {
+                                        palette.cursor.saturating_sub(1)
+                                    } else {
+                                        palette.cursor + 1
+                                    };
+                                }
+                            }
+                            None if view == View::Palette => {
+                                if let Some(palette) = selection.palette.as_mut() {
+                                    let before = palette.query.as_str().to_owned();
+                                    palette.query.edit(key);
+                                    if palette.query.as_str() != before {
+                                        palette.cursor = 0;
+                                    }
+                                }
+                            }
                             Some(Action::Refresh) => {
                                 selection.menu.clear();
                                 refresh(session);
                             }
                             Some(Action::Menu) if view == View::Normal => {
                                 selection.open_menu(Menu::Root, &visible_rows);
+                            }
+                            Some(Action::Palette) if view == View::Normal => {
+                                selection.menu_target = selection
+                                    .selected_row(&visible_rows)
+                                    .map(|row| row.key.clone());
+                                selection.menu_scroll = 0;
+                                selection.palette = Some(Palette::default());
                             }
                             Some(Action::Filter) if view == View::Normal => {
                                 selection.filtering = true;
@@ -2342,6 +2377,35 @@ impl TerminalSession {
                 line as u16,
             );
         }
+        let palette_row = selection.menu_target_row(&report.rows);
+        let palette_list = selection.palette.is_some().then(|| {
+            let markable = markable(visible_rows, &selection.context).count();
+            available(palette_row, session, &report.rows, markable)
+        });
+        let palette = palette_list.as_deref().map(|list| {
+            let query = selection
+                .palette
+                .as_ref()
+                .map_or("", |palette| palette.query.as_str());
+            (
+                palette_entries(list, query),
+                palette_entries(list, "").len(),
+            )
+        });
+        if let Some((entries, total)) = &palette {
+            let cursor = selection.palette.as_mut().map_or(0, |palette| {
+                palette.cursor = palette.cursor.min(entries.len().saturating_sub(1));
+                palette.cursor
+            });
+            let area = above_status(self.area(), self.below_help);
+            let [_, _, content, _] = palette_regions(area, *total, entries.len());
+            let viewport = content.height.saturating_sub(1).max(1);
+            selection.clamp_menu_scroll(
+                (entries.len() as u16).saturating_sub(viewport),
+                viewport,
+                cursor as u16,
+            );
+        }
         let items = filter::items(&report.rows, &session.root, session.hosted_paths());
         selection.filter_cursor = selection.filter_cursor.min(items.len().saturating_sub(1));
         let (filter_body, filter_line) = filter::body(
@@ -2668,6 +2732,71 @@ impl TerminalSession {
                             ),
                         )
                     }
+                    View::Palette => {
+                        if let (Some(open), Some((entries, total))) = (&shown.palette, &palette) {
+                            let [popup, title, content, footer] = palette_regions(
+                                above_status(frame.area(), below_help),
+                                *total,
+                                entries.len(),
+                            );
+                            let [field, list] =
+                                Layout::vertical([Constraint::Length(1), Constraint::Min(0)])
+                                    .areas(content);
+                            frame.render_widget(Clear, popup);
+                            frame.render_widget(Block::bordered().border_style(focus()), popup);
+                            frame.render_widget(
+                                bar(
+                                    &palette_row.map_or("Actions".to_owned(), |row| {
+                                        format!("Actions · {}", names[&row.key])
+                                    }),
+                                    &format!("{} of {total}", entries.len()),
+                                    title.width,
+                                ),
+                                title,
+                            );
+                            let mut query = vec![Span::raw("> ")];
+                            query.extend(open.query.spans(cursor()));
+                            frame.render_widget(
+                                Paragraph::new(Line::from(query).style(focus())),
+                                field,
+                            );
+                            frame.render_widget(
+                                palette_widget(entries, open.cursor, list.width)
+                                    .scroll((shown.menu_scroll, 0)),
+                                list,
+                            );
+                            let select = select_hint(bindings, Mode::Palette);
+                            frame.render_widget(
+                                Paragraph::new(
+                                    [
+                                        if select.is_empty() {
+                                            select
+                                        } else {
+                                            format!("{select} select")
+                                        },
+                                        first_key_hint(
+                                            bindings,
+                                            Mode::Palette,
+                                            Action::Accept,
+                                            "run",
+                                        ),
+                                        first_key_hint(
+                                            bindings,
+                                            Mode::Palette,
+                                            Action::Cancel,
+                                            "close",
+                                        ),
+                                    ]
+                                    .into_iter()
+                                    .filter(|hint| !hint.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join(" · "),
+                                )
+                                .style(dim()),
+                                footer,
+                            );
+                        }
+                    }
                     View::Filter => draw_popup_in(
                         frame,
                         above_status(frame.area(), below_help),
@@ -2993,6 +3122,7 @@ enum View {
     Search,
     Inspect,
     Menu,
+    Palette,
     Filter,
     Problems,
     Preview,
@@ -3019,6 +3149,7 @@ impl View {
             Self::Search => "SEARCH",
             Self::Inspect => "INSPECT",
             Self::Menu => "MENU",
+            Self::Palette => "PALETTE",
             Self::Filter => "FILTER",
             Self::Problems => "PROBLEMS",
             Self::Preview
@@ -3043,6 +3174,7 @@ impl View {
             Self::Normal => Mode::Normal,
             Self::Search => Mode::Search,
             Self::Menu => Mode::Menu,
+            Self::Palette => Mode::Palette,
             Self::Filter => Mode::Filter,
             Self::Inspect | Self::Problems | Self::Batch | Self::Help | Self::WorktreeBlocked => {
                 Mode::Inspection
@@ -3846,9 +3978,27 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
                     &[Inspect],
                 ),
                 entry(single(Refresh), "refresh local/config state", &[Refresh]),
-                entry(single(Menu), "all actions", &[Menu]),
+                entry(
+                    [single(Menu), single(Palette)]
+                        .into_iter()
+                        .filter(|keys| !keys.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" / "),
+                    "all actions / palette: find and run an action by name",
+                    &[Menu, Palette],
+                ),
                 entry(help_quit(), "help / quit", &[Help, Quit]),
             ]);
+            entries
+        }
+        Mode::Palette => {
+            let mut entries = vec![
+                entry(pair(Down, Up), "previous / next action", &[Down, Up]),
+                entry(single(Accept), "run the selected action", &[Accept]),
+                entry(single(Cancel), "close", &[Cancel]),
+            ];
+            entries.extend(editing());
+            entries.push(entry(help_quit(), "help / quit", &[Help, Quit]));
             entries
         }
         Mode::Menu => vec![
@@ -3995,6 +4145,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
         Mode::Inspection => "Inspect mode",
         Mode::Worktrees => "Worktrees mode",
         Mode::Filter => "Filter mode",
+        Mode::Palette => "Palette mode",
     };
     let line = |keys: String, description: &str| {
         let padding = column
@@ -4056,6 +4207,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
         Mode::Inspection,
         Mode::Worktrees,
         Mode::Filter,
+        Mode::Palette,
     ] {
         if other == mode {
             continue;
@@ -4145,6 +4297,14 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
                     item(filter_close_keys(bindings), "close"),
                 ],
             ),
+            Mode::Palette => (
+                "palette",
+                vec![
+                    item(select_hint(bindings, other), "select"),
+                    item(first(Accept), "run"),
+                    item(first(Cancel), "close"),
+                ],
+            ),
         };
         let items = items.into_iter().flatten().collect::<Vec<_>>();
         lines.push(line(name.to_owned(), &items.join(" · ")));
@@ -4161,6 +4321,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool) -> Paragraph<'st
         (Mode::Inspection, "inspection"),
         (Mode::Worktrees, "worktrees"),
         (Mode::Filter, "filter"),
+        (Mode::Palette, "palette"),
     ] {
         // The menu borrows these normal keys only where its own keys leave them free.
         let missing = bindings
@@ -5569,6 +5730,18 @@ fn run_direct(
         ));
         return None;
     };
+    run_available(session, selection, report, visible_rows, &list, found)
+}
+
+/// Runs `found`, one item of `list`, as its menu entry; a disabled one reports its reason.
+fn run_available(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    report: &InventoryReport,
+    visible_rows: &[&model::InventoryRow],
+    list: &[Available],
+    found: &Available,
+) -> Option<i32> {
     if let Some(reason) = &found.reason {
         selection.menu.clear();
         session.message = Some(format!(
@@ -5579,6 +5752,7 @@ fn run_direct(
     }
     if let Entry::Open(submenu) = found.entry {
         selection.menu = vec![(submenu, 0)];
+        selection.menu_scroll = 0;
         return None;
     }
     let index = list
@@ -5587,6 +5761,111 @@ fn run_direct(
         .position(|available| available.entry == found.entry)?;
     selection.menu = vec![(found.menu, index)];
     activate_menu_entry(session, selection, report, visible_rows)
+}
+
+#[derive(Default)]
+struct Palette {
+    query: TextInput,
+    /// The selected line, counted among the matching actions.
+    cursor: usize,
+}
+
+/// The palette's actions out of `list`, best match of `query` first. The Visibility submenu
+/// repeats the visibility line of the Repository group, so it stays out.
+fn palette_entries<'a>(list: &'a [Available], query: &str) -> Vec<&'a Available> {
+    let entries = list
+        .iter()
+        .filter(|available| available.menu != Menu::Visibility);
+    if query.is_empty() {
+        return entries.collect();
+    }
+    let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+    let mut matcher = Matcher::new(Config::DEFAULT);
+    let mut buffer = Vec::new();
+    let mut scored = entries
+        .filter_map(|available| {
+            pattern
+                .score(Utf32Str::new(&available.label, &mut buffer), &mut matcher)
+                .map(|score| (score, available))
+        })
+        .collect::<Vec<_>>();
+    scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    scored.into_iter().map(|(_, available)| available).collect()
+}
+
+/// Runs the selected palette action. A disabled one reports its reason and the palette stays
+/// open, as the menu does.
+fn run_palette(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    report: &InventoryReport,
+    visible_rows: &[&model::InventoryRow],
+) -> Option<i32> {
+    let row = selection.menu_target_row(&report.rows);
+    let markable_rows = markable(visible_rows, &selection.context).count();
+    let list = available(row, session, &report.rows, markable_rows);
+    let palette = selection.palette.as_ref()?;
+    let found = *palette_entries(&list, palette.query.as_str()).get(palette.cursor)?;
+    if found.reason.is_none() {
+        selection.palette = None;
+    }
+    let code = run_available(session, selection, report, visible_rows, &list, found);
+    if selection.help {
+        selection.help_mode = Mode::Normal;
+    }
+    code
+}
+
+fn palette_widget(entries: &[&Available], cursor: usize, width: u16) -> Paragraph<'static> {
+    if entries.is_empty() {
+        return Paragraph::new(Line::styled("No matching actions", dim()));
+    }
+    let width = usize::from(width);
+    Paragraph::new(
+        entries
+            .iter()
+            .enumerate()
+            .map(|(index, available)| {
+                let focused = index == cursor;
+                choice_line(
+                    &format!("{}{}", if focused { "▸ " } else { "  " }, available.label),
+                    available
+                        .reason
+                        .as_deref()
+                        .or(available.key.as_deref())
+                        .unwrap_or_default(),
+                    available.reason.is_none(),
+                    focused,
+                    width,
+                )
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The palette's regions, as `popup_regions` gives them for its field and `shown` lines. The top
+/// stays where the whole list of `total` lines puts it, so the field holds still while typing.
+fn palette_regions(area: Rect, total: usize, shown: usize) -> [Rect; 4] {
+    let lines = |count: usize| Paragraph::new(vec![Line::default(); count + 1]);
+    let [whole, ..] = popup_regions(area, POPUP, &lines(total));
+    let regions = popup_regions(area, POPUP, &lines(shown.max(1)));
+    let rise = regions[0].y.saturating_sub(whole.y);
+    regions.map(|region| Rect {
+        y: region.y - rise,
+        ..region
+    })
+}
+
+/// The first down and up keys, as `↑/↓`.
+fn select_hint(bindings: &Bindings, mode: Mode) -> String {
+    let first = |action| {
+        bindings
+            .keys(mode, action)
+            .into_iter()
+            .take(1)
+            .collect::<Vec<_>>()
+    };
+    paired_keys(&first(Action::Down), &first(Action::Up))
 }
 
 /// Opens the Add form. Opening it turns remote discovery on when a provider is configured, and
@@ -6466,6 +6745,8 @@ struct Selection {
     worktree_fetch: Option<worktrees::Fetch>,
     /// The open GitHub dialog.
     github: Option<github::Dialog>,
+    /// The open palette; it acts on `menu_target`.
+    palette: Option<Palette>,
     /// The ticked filter values; they last for the run.
     filter: filter::Filter,
     /// The Filter popup is open; its cursor counts values, headings excluded.
@@ -6588,6 +6869,8 @@ impl Selection {
             dialog.view()
         } else if self.filtering {
             View::Filter
+        } else if self.palette.is_some() {
+            View::Palette
         } else if !self.menu.is_empty() {
             View::Menu
         } else if let Some(add) = &self.add {
@@ -8167,5 +8450,31 @@ mod tests {
         assert_eq!(find(Action::Inspect).reason.as_deref(), Some("no row"));
         assert_eq!(find(Action::Quit).reason, None);
         assert_eq!(find(Action::Quit).key.as_deref(), Some("q"));
+    }
+
+    #[test]
+    fn the_palette_leaves_out_the_visibility_submenu_and_ranks_by_label() {
+        let temp = tempfile::tempdir().unwrap();
+        let session = InventorySession::new(
+            Config {
+                root: "root".to_owned(),
+                providers: Default::default(),
+                repositories: Vec::new(),
+            },
+            temp.path().join("lager.toml"),
+            temp.path().to_path_buf(),
+            temp.path().join("root"),
+        );
+        let list = super::available(None, &session, &[], 0);
+        let hidden = list
+            .iter()
+            .filter(|available| available.menu == super::Menu::Visibility)
+            .count();
+        assert_eq!(hidden, 2);
+
+        let all = super::palette_entries(&list, "");
+        assert_eq!(all.len(), list.len() - hidden);
+        assert!(super::palette_entries(&list, "make pub").is_empty());
+        assert_eq!(super::palette_entries(&list, "quit")[0].label, "Quit");
     }
 }

@@ -187,7 +187,7 @@ cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
 mark the row, `a` to add a repository by reference, `r` to remove the checkout and keep its registration, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `s` for its session, Enter to inspect the selected repository, `m` for the action menu,
-and `?` for effective bindings. Search ranks the rows by repository name and owner, and
+Ctrl+p for the palette, and `?` for effective bindings. Search ranks the rows by repository name and owner, and
 worktree rows by worktree name and branch, best
 match first, in fzf syntax (space, `'`, `^`, `$`, `!`, smart case); a query with a `/`
 matches the local path as the grid shows it. A matching worktree keeps its repository row
@@ -211,6 +211,15 @@ Open origin, Worktrees…, Open lazygit, and Open session with a `[session]` sec
 selection (mark this row, mark visible concrete rows, clear all marks) and the
 inventory (Add, Filter…, Remote discovery…, Refresh, Problems…, batch cancellation, Help
 and Quit).
+Ctrl+p opens the palette, `Actions · <row>`: a text field over every action the
+menu offers for the selected row, each listed once, and the title counts the
+matching ones as `N of M`. Typing filters them with the fuzzy match of search,
+best match first. Up and Down, or Ctrl+p and Ctrl+n, select; Enter runs the
+selected action as its menu entry does; Esc closes the palette. Each line shows
+the action's normal-mode key on the right, as the key map binds it, and nothing
+for an action without one. A disabled action stays in the list, dimmed, with
+its reason in place of the key; Enter on it reports the reason on the status
+line and the palette stays open.
 `f` or Filter… opens a popup that narrows the rows by property. Changes offers
 `dirty` (the row has changes) and `clean` (observed clean); Owner offers every
 owner of the inventory in the grid's order, and `—` for rows without one;

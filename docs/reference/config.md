@@ -212,7 +212,7 @@ Lager records which session it opened for which checkout in `sessions.json`, bes
 ## Inventory key maps
 
 Shortcuts live under `[inventory.keys.<mode>]`. The modes are `normal`, `menu`,
-`search`, `input`, `confirmation`, `inspection`, `worktrees` and `filter`. Omitted actions inherit their
+`search`, `input`, `confirmation`, `inspection`, `worktrees`, `filter` and `palette`. Omitted actions inherit their
 defaults; an explicit list replaces every default key for that action.
 
 ```toml
@@ -229,7 +229,7 @@ page_down = ["x", "PageDown"]
 ```
 
 Normal actions are `up`, `down`, `refresh`, `search`, `clear_search`, `inspect`,
-`menu`, `mark`, `add`, `remove`, `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default `s`), `help` and `quit`. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `open_sessions` (default `Ctrl+o`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `show_worktrees` (default `W`) shows or hides the linked worktrees as rows below their repository. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key does nothing. `register`, `unregister`,
+`menu`, `palette` (default `Ctrl+p`), `mark`, `add`, `remove`, `worktrees` (default `w`), `lazygit` (default `g`), `filter` (default `f`), `session` (default `s`), `help` and `quit`. `palette` opens the palette of the current row. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `open_sessions` (default `Ctrl+o`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `show_worktrees` (default `W`) shows or hides the linked worktrees as rows below their repository. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key does nothing. `register`, `unregister`,
 `clone`, `clone_register`, `remove_unregister`, `copy`, `open`, `remote`, `retry`
 and `archives` have no default key. Bound to a key, each runs its menu entry on
 the marked rows or the current row, with the same previews, eligibility and
@@ -265,6 +265,11 @@ which ticks or clears the value under the cursor, `clear_filter` (default `c`),
 accept and cancel, which both close the popup and keep the filter, help and
 quit, with the popup defaults for those.
 
+Palette drives the palette: up (default Up and `Ctrl+p`) and down (default Down
+and `Ctrl+n`) move the selection, accept (Enter) runs the selected action,
+cancel (Esc) closes the palette, plus help (F1) and quit (Ctrl-Q). Its letters
+remain text: they filter the actions.
+
 Search uses accept, cancel, help and quit, with Enter, Esc, F1 and Ctrl-Q as
 defaults. Its letters remain text. Confirmation settings drive the batch preview:
 up and down move the cursor between Cancel and the action, page up and down
@@ -289,8 +294,8 @@ actions:
 [inventory.keys.normal] binds x to remove and to clone
 ```
 
-Twenty defaults give way to an explicit key of the same mode instead of colliding:
-`worktrees` (`w`), `show_worktrees` (`W`), `lazygit` (`g`), `filter` (`f`), `open_sessions` (`Ctrl+o`), `dirty` (`Ctrl+d`) and `session` (`s`) in normal, `add` (`a`), `remove` (`r`),
+Twenty-one defaults give way to an explicit key of the same mode instead of colliding:
+`worktrees` (`w`), `show_worktrees` (`W`), `lazygit` (`g`), `filter` (`f`), `open_sessions` (`Ctrl+o`), `dirty` (`Ctrl+d`), `palette` (`Ctrl+p`) and `session` (`s`) in normal, `add` (`a`), `remove` (`r`),
 `copy` (`c`), `session` (`s`), `previous_tab` (`[`), `next_tab` (`]`), `filter`
 (`/`) and `fetch` (`f`) in worktrees, `copy` (`c`) in inspection, and
 `acknowledge` (Space), `session` (`s`), cancel's `q` and quit's Ctrl-Q in

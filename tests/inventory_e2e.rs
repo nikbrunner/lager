@@ -820,6 +820,174 @@ fn inventory_root_menu_uses_effective_hints_and_preserves_search_and_selection()
 
 #[cfg(unix)]
 #[test]
+fn inventory_palette_lists_the_row_actions_with_their_keys_and_runs_the_chosen_one() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        &config,
+        "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n",
+    )
+    .unwrap();
+    init_repo(
+        &root.join("org/alpha"),
+        "git@github.com:org/alpha.git",
+        true,
+    );
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: alpha"],
+                b"\x10".to_vec(),
+            ),
+            (
+                vec![
+                    "PALETTE ·",
+                    "Actions · alpha",
+                    "> █",
+                    "pair: lazygit g",
+                    "pair: Worktrees… w",
+                    "Cancel active batch",
+                    "↑/↓ select · Enter run · Esc close",
+                ],
+                b"\x1bOP".to_vec(),
+            ),
+            (
+                vec!["Palette mode", "pair: ↑/↓ Ctrl+n/Ctrl+p"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Actions · alpha", "absent: Palette mode"],
+                b"insp".to_vec(),
+            ),
+            (
+                vec![
+                    "Actions · alpha",
+                    "> insp█",
+                    "1 of",
+                    "pair: repository Enter",
+                    "absent: Open lazygit",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Inspect / alpha", "absent: Actions ·"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL ·", "absent: Inspect /"], b"\x10".to_vec()),
+            (vec!["Actions · alpha", "> █"], b"\x0e".to_vec()),
+            (vec!["Actions · alpha"], b"\r".to_vec()),
+            (
+                vec!["Inspect / alpha", "absent: Actions ·"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL ·", "absent: Inspect /"], b"\x10".to_vec()),
+            (vec!["Actions · alpha"], b"\x1b".to_vec()),
+            (
+                vec!["NORMAL ·", "absent: Actions ·", "selected: alpha"],
+                b"q".to_vec(),
+            ),
+        ],
+        40,
+        100,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_palette_answers_a_disabled_action_with_its_reason_and_stays_open() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        &config,
+        "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n",
+    )
+    .unwrap();
+    init_repo(
+        &root.join("org/alpha"),
+        "git@github.com:org/alpha.git",
+        true,
+    );
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: alpha"],
+                b"\x10".to_vec(),
+            ),
+            (vec!["Actions · alpha"], b"cancel".to_vec()),
+            (
+                vec!["> cancel█", "Cancel active batch", "no batch"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Cancel active batch unavailable: no batch",
+                    "Actions · alpha",
+                    "> cancel█",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL ·", "absent: Actions ·"], b"q".to_vec()),
+        ],
+        40,
+        100,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_palette_shows_the_remapped_keys_and_opens_on_its_own_key() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        &config,
+        "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n[inventory.keys.normal]\nlazygit = [\"G\"]\nregister = [\"x\"]\npalette = [\"Ctrl+k\"]\n\n[inventory.keys.palette]\ndown = [\"Ctrl+j\"]\n",
+    )
+    .unwrap();
+    init_repo(
+        &root.join("org/alpha"),
+        "git@github.com:org/alpha.git",
+        true,
+    );
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: alpha"],
+                b"\x0b".to_vec(),
+            ),
+            (
+                vec![
+                    "Actions · alpha",
+                    "pair: lazygit G",
+                    "pair: Register x",
+                    "absent: lazygit g",
+                    "Ctrl+j/Up select · Enter run · Esc close",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL ·", "absent: Actions ·"], b"q".to_vec()),
+        ],
+        40,
+        100,
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn inventory_search_with_a_slash_matches_local_paths_and_keeps_text_and_filters_safe() {
     let temp = temp_dir();
     let home = temp.path().join("home");
@@ -3334,7 +3502,7 @@ fn inventory_help_paging_overrides_scroll_and_resize_clamps_the_offset() {
         "{resized}"
     );
     assert!(resized.contains("? / q/Esc"), "{resized}");
-    for pair in ["Backspace clear", "m all"] {
+    for pair in ["Backspace clear", "m /", "Ctrl+p all"] {
         assert!(
             screen_has_pair(&resized, pair),
             "missing {pair}:\n{resized}"
@@ -5604,9 +5772,10 @@ fn inventory_remapped_keys_work_in_every_mode_and_their_defaults_are_dead() {
                     "Keyboard / effective bindings",
                     "Normal mode",
                     "Remove checkout, keep registration (config: remove = [\"x\"])",
-                    "all actions (config: menu = [\"M\"])",
+                    "find and run an action by name (config: menu = [\"M\"])",
                     "pair: x Remove",
-                    "pair: M all",
+                    "pair: M /",
+                    "pair: Ctrl+p all",
                     "Other modes",
                     "pair: b back",
                     "pair: search Ctrl+a",

@@ -15,6 +15,7 @@ pub(super) enum Mode {
     Inspection,
     Worktrees,
     Filter,
+    Palette,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -63,6 +64,7 @@ pub(super) enum Action {
     PreviousTab,
     NextTab,
     Fetch,
+    Palette,
 }
 
 impl Action {
@@ -112,6 +114,7 @@ impl Action {
             Self::PreviousTab => "previous_tab",
             Self::NextTab => "next_tab",
             Self::Fetch => "fetch",
+            Self::Palette => "palette",
         }
     }
 
@@ -153,6 +156,7 @@ impl Action {
                     | Self::OpenSessions
                     | Self::Dirty
                     | Self::ShowWorktrees
+                    | Self::Palette
             ),
             Mode::Filter => matches!(
                 self,
@@ -185,6 +189,10 @@ impl Action {
             Mode::Search | Mode::Input => {
                 matches!(self, Self::Accept | Self::Cancel | Self::Help | Self::Quit)
             }
+            Mode::Palette => matches!(
+                self,
+                Self::Up | Self::Down | Self::Accept | Self::Cancel | Self::Help | Self::Quit
+            ),
             Mode::Confirmation => matches!(
                 self,
                 Self::Up
@@ -234,8 +242,9 @@ impl Action {
 }
 
 /// Defaults that yield to an explicit key of the same mode, as (mode, action, key).
-const LATE_DEFAULTS: [(Mode, Action, &str); 20] = [
+const LATE_DEFAULTS: [(Mode, Action, &str); 21] = [
     (Mode::Normal, Action::Worktrees, "w"),
+    (Mode::Normal, Action::Palette, "Ctrl+p"),
     (Mode::Normal, Action::ShowWorktrees, "W"),
     (Mode::Normal, Action::Session, "s"),
     (Mode::Normal, Action::Lazygit, "g"),
@@ -275,6 +284,7 @@ impl Bindings {
             ("inspection", Mode::Inspection),
             ("worktrees", Mode::Worktrees),
             ("filter", Mode::Filter),
+            ("palette", Mode::Palette),
         ];
         for mode in overrides.keys() {
             if !modes.iter().any(|(name, _)| name == mode) {
@@ -284,7 +294,7 @@ impl Bindings {
         let mut maps: BTreeMap<Mode, BTreeMap<Action, Vec<(KeyEvent, String)>>> = BTreeMap::new();
         let mut config = BTreeMap::new();
         for (name, mode) in modes {
-            let typing = matches!(mode, Mode::Search | Mode::Input);
+            let typing = matches!(mode, Mode::Search | Mode::Input | Mode::Palette);
             let popup = matches!(
                 mode,
                 Mode::Menu | Mode::Inspection | Mode::Confirmation | Mode::Worktrees | Mode::Filter
@@ -328,6 +338,7 @@ impl Bindings {
                     (OpenSessions, vec!["Ctrl+o"]),
                     (Dirty, vec!["Ctrl+d"]),
                     (ShowWorktrees, vec!["W"]),
+                    (Palette, vec!["Ctrl+p"]),
                 ]);
             } else {
                 defaults.extend([
@@ -341,6 +352,9 @@ impl Bindings {
                         (PageUp, vec!["PageUp"]),
                         (PageDown, vec!["PageDown"]),
                     ]);
+                }
+                if mode == Mode::Palette {
+                    defaults.extend([(Up, vec!["Up", "Ctrl+p"]), (Down, vec!["Down", "Ctrl+n"])]);
                 }
                 if mode == Mode::Inspection {
                     defaults.push((Copy, vec!["c"]));
