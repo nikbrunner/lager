@@ -4722,18 +4722,101 @@ fn menu_title(menu: Menu, name: &str, marked: usize) -> String {
     }
 }
 
-/// The menu's own key for an action, else the normal-mode shortcut that reaches it.
-fn menu_key(bindings: &Bindings, action: Action) -> String {
-    let menu = bindings.keys(Mode::Menu, action);
-    let normal = if action.available(Mode::Normal) {
-        bindings.keys(Mode::Normal, action)
-    } else {
-        Vec::new()
-    };
-    menu.first()
-        .or(normal.first())
-        .map(|key| (*key).to_owned())
-        .unwrap_or_default()
+/// One thing the row, or the marks, can do: where the menu lists it, whether it applies and
+/// why not, and the key that reaches it directly.
+struct Available {
+    menu: Menu,
+    entry: Entry,
+    action: Option<Action>,
+    label: String,
+    /// The menu's hint while the entry applies; `None` shows its key instead.
+    note: Option<String>,
+    /// Why the entry does not apply; `None` while it does.
+    reason: Option<String>,
+    /// The first normal-mode key of `action`.
+    key: Option<String>,
+}
+
+impl Available {
+    fn new(
+        bindings: &Bindings,
+        menu: Menu,
+        entry: Entry,
+        label: &str,
+        note: Option<String>,
+        reason: Option<String>,
+    ) -> Self {
+        let action = entry_action(menu, entry);
+        Self {
+            menu,
+            entry,
+            action,
+            label: label.to_owned(),
+            note,
+            reason,
+            key: action.and_then(|action| {
+                bindings
+                    .keys(Mode::Normal, action)
+                    .first()
+                    .map(|key| (*key).to_owned())
+            }),
+        }
+    }
+}
+
+/// The action whose key reaches `entry` of `menu` without opening the menu. Each action
+/// reaches at most one entry.
+fn entry_action(menu: Menu, entry: Entry) -> Option<Action> {
+    Some(match entry {
+        Entry::Inspect => Action::Inspect,
+        Entry::Open(Menu::Copy) => Action::Copy,
+        Entry::OpenOrigin => Action::Open,
+        Entry::Worktrees => Action::Worktrees,
+        Entry::Lazygit => Action::Lazygit,
+        Entry::OpenSession => Action::Session,
+        Entry::Add => Action::Add,
+        Entry::Filter => Action::Filter,
+        Entry::Open(Menu::Remote) => Action::Remote,
+        Entry::Refresh => Action::Refresh,
+        Entry::Help => Action::Help,
+        Entry::Quit => Action::Quit,
+        Entry::ToggleMark => Action::Mark,
+        Entry::RemoteRetry => Action::Retry,
+        Entry::RemoteArchives => Action::Archives,
+        Entry::Run(BatchAction::Register) => Action::Register,
+        Entry::Run(BatchAction::Unregister) => Action::Unregister,
+        Entry::Run(BatchAction::Clone) => Action::Clone,
+        Entry::Run(BatchAction::CloneRegister) => Action::CloneRegister,
+        Entry::Run(BatchAction::Remove) => Action::Remove,
+        Entry::Run(BatchAction::RemoveUnregister) => Action::RemoveUnregister,
+        Entry::Github(github::Act::Rename) => Action::Rename,
+        Entry::Github(github::Act::Archive(_)) => Action::Archive,
+        Entry::Open(Menu::Visibility) => Action::Visibility,
+        Entry::Github(github::Act::Visibility(_)) if menu == Menu::Repository => Action::Visibility,
+        Entry::Github(github::Act::Delete) => Action::DeleteRemote,
+        Entry::Github(github::Act::Create) => Action::CreateRemote,
+        _ => return None,
+    })
+}
+
+/// Everything the row, or the marks, can do, in the order each menu lists it.
+fn available(
+    row: Option<&model::InventoryRow>,
+    session: &InventorySession,
+    rows: &[model::InventoryRow],
+    markable: usize,
+) -> Vec<Available> {
+    [
+        Menu::Root,
+        Menu::Repository,
+        Menu::Visibility,
+        Menu::Copy,
+        Menu::Remote,
+        Menu::Selection,
+    ]
+    .into_iter()
+    .flat_map(|menu| menu_entries(menu, row, session, rows, markable))
+    .collect()
 }
 
 fn menu_lines(
@@ -4750,17 +4833,96 @@ fn menu_lines(
         hint: String::new(),
         enabled: false,
     };
-    let item = |entry, label: &str, hint: String, enabled| MenuLine {
-        entry: Some(entry),
-        label: label.to_owned(),
-        hint,
-        enabled,
+    let mut lines = match menu {
+        Menu::Root => vec![heading(format!(
+            "This row · {}",
+            if row.is_some() { name } else { "—" }
+        ))],
+        Menu::Remote => {
+            let enabled = session.remote.enabled();
+            let mut facts = session
+                .remote
+                .providers()
+                .iter()
+                .map(|(host, provider)| MenuLine {
+                    entry: None,
+                    label: escape(host),
+                    hint: provider_text(provider, enabled, candidates(session, host), " · ", true),
+                    enabled: false,
+                })
+                .collect::<Vec<_>>();
+            if !facts.is_empty() {
+                facts.push(heading(String::new()));
+            }
+            facts
+        }
+        _ => Vec::new(),
     };
-    let on_row = |entry, label: &str, hint: String| match row {
-        Some(_) => item(entry, label, hint, true),
+    for available in available(row, session, rows, markable)
+        .into_iter()
+        .filter(|available| available.menu == menu)
+    {
+        match available.entry {
+            Entry::Open(Menu::Selection) => lines.extend([
+                heading(String::new()),
+                heading(format!("Selection · {} marked", session.marks.len())),
+            ]),
+            Entry::Add => lines.extend([heading(String::new()), heading("Inventory".to_owned())]),
+            Entry::Github(github::Act::Rename) => {
+                let host = row
+                    .and_then(|row| github::target(row, &session.config))
+                    .map(|reference| escape(&reference.host))
+                    .unwrap_or_default();
+                lines.extend([heading(String::new()), heading(format!("On {host}"))]);
+            }
+            _ => {}
+        }
+        let enabled = available.reason.is_none();
+        let hint = available.reason.or(available.note).unwrap_or_else(|| {
+            available
+                .action
+                .and_then(|action| {
+                    session
+                        .bindings
+                        .keys(Mode::Menu, action)
+                        .first()
+                        .map(|key| (*key).to_owned())
+                })
+                .or(available.key)
+                .unwrap_or_default()
+        });
+        lines.push(MenuLine {
+            entry: Some(available.entry),
+            label: available.label,
+            hint,
+            enabled,
+        });
+    }
+    lines
+}
+
+/// The entries of one menu, without its headings.
+fn menu_entries(
+    menu: Menu,
+    row: Option<&model::InventoryRow>,
+    session: &InventorySession,
+    rows: &[model::InventoryRow],
+    markable: usize,
+) -> Vec<Available> {
+    let item = |entry, label: &str, hint: String, enabled: bool| {
+        let (note, reason) = if enabled {
+            (Some(hint), None)
+        } else {
+            (None, Some(hint))
+        };
+        Available::new(&session.bindings, menu, entry, label, note, reason)
+    };
+    let keyed =
+        |entry, label: &str| Available::new(&session.bindings, menu, entry, label, None, None);
+    let on_row = |entry, label: &str, note: Option<String>| match row {
+        Some(_) => Available::new(&session.bindings, menu, entry, label, note, None),
         None => item(entry, label, "no row".to_owned(), false),
     };
-    let key = |action| menu_key(&session.bindings, action);
     // Unregistering changes every checkout of an identity; all of them must be known.
     let scanning = |action| {
         action == BatchAction::RemoveUnregister && (!session.complete || session.scan.incomplete)
@@ -4769,23 +4931,23 @@ fn menu_lines(
         Menu::Root => {
             let problems = session.problems.entries().len();
             vec![
-                heading(format!(
-                    "This row · {}",
-                    if row.is_some() { name } else { "—" }
-                )),
                 on_row(
                     Entry::Open(Menu::Repository),
                     "Repository actions…",
-                    String::new(),
+                    Some(String::new()),
                 ),
-                on_row(Entry::Inspect, "Inspect repository", key(Action::Inspect)),
-                on_row(Entry::Open(Menu::Copy), "Copy value…", String::new()),
-                on_row(Entry::OpenOrigin, "Open origin in browser", String::new()),
+                on_row(Entry::Inspect, "Inspect repository", None),
+                on_row(Entry::Open(Menu::Copy), "Copy value…", Some(String::new())),
+                on_row(
+                    Entry::OpenOrigin,
+                    "Open origin in browser",
+                    Some(String::new()),
+                ),
                 match row.map(model::worktree_checkout) {
                     Some(Err(reason)) => {
                         item(Entry::Worktrees, "Worktrees…", reason.to_owned(), false)
                     }
-                    _ => on_row(Entry::Worktrees, "Worktrees…", key(Action::Worktrees)),
+                    _ => on_row(Entry::Worktrees, "Worktrees…", None),
                 },
                 match row.map(model::working_tree) {
                     Some(Err(reason)) => {
@@ -4797,7 +4959,7 @@ fn menu_lines(
                         "a batch is running".to_owned(),
                         false,
                     ),
-                    _ => on_row(Entry::Lazygit, "Open lazygit", key(Action::Lazygit)),
+                    _ => on_row(Entry::Lazygit, "Open lazygit", None),
                 },
             ]
             .into_iter()
@@ -4813,27 +4975,18 @@ fn menu_lines(
                 };
                 match refused {
                     Some(reason) => item(Entry::OpenSession, "Open session", reason, false),
-                    None => item(
-                        Entry::OpenSession,
-                        "Open session",
-                        key(Action::Session),
-                        true,
-                    ),
+                    None => keyed(Entry::OpenSession, "Open session"),
                 }
             }))
             .chain([
-                heading(String::new()),
-                heading(format!("Selection · {} marked", session.marks.len())),
                 item(
                     Entry::Open(Menu::Selection),
                     "Selection…",
                     String::new(),
                     true,
                 ),
-                heading(String::new()),
-                heading("Inventory".to_owned()),
-                item(Entry::Add, "Add repository", key(Action::Add), true),
-                item(Entry::Filter, "Filter…", key(Action::Filter), true),
+                keyed(Entry::Add, "Add repository"),
+                keyed(Entry::Filter, "Filter…"),
             ])
             .chain(github::create_line(session))
             .chain([
@@ -4850,12 +5003,7 @@ fn menu_lines(
                     },
                     true,
                 ),
-                item(
-                    Entry::Refresh,
-                    "Refresh local / config",
-                    key(Action::Refresh),
-                    true,
-                ),
+                keyed(Entry::Refresh, "Refresh local / config"),
                 item(
                     Entry::Problems,
                     "Problems…",
@@ -4880,8 +5028,8 @@ fn menu_lines(
                         false,
                     ),
                 },
-                item(Entry::Help, "Help / keybindings", key(Action::Help), true),
-                item(Entry::Quit, "Quit", key(Action::Quit), true),
+                keyed(Entry::Help, "Help / keybindings"),
+                keyed(Entry::Quit, "Quit"),
             ])
             .collect()
         }
@@ -4899,7 +5047,7 @@ fn menu_lines(
             let label = action.label();
             let Some(row) = row.filter(|_| session.marks.is_empty()) else {
                 return if session.marks.is_empty() {
-                    on_row(entry, label, String::new())
+                    on_row(entry, label, Some(String::new()))
                 } else if scanning(action) {
                     item(entry, label, "the scan is not complete".to_owned(), false)
                 } else {
@@ -4984,7 +5132,7 @@ fn menu_lines(
                         item(entry, field.label(), hint, true)
                     }
                     Some(Err(reason)) => item(entry, field.label(), reason.to_owned(), false),
-                    None => on_row(entry, field.label(), String::new()),
+                    None => on_row(entry, field.label(), Some(String::new())),
                 }
             })
             .collect(),
@@ -4992,19 +5140,6 @@ fn menu_lines(
             let remote = &session.remote;
             let enabled = remote.enabled();
             let providers = remote.providers().len();
-            let mut lines = remote
-                .providers()
-                .iter()
-                .map(|(host, provider)| MenuLine {
-                    entry: None,
-                    label: escape(host),
-                    hint: provider_text(provider, enabled, candidates(session, host), " · ", true),
-                    enabled: false,
-                })
-                .collect::<Vec<_>>();
-            if !lines.is_empty() {
-                lines.push(heading(String::new()));
-            }
             let failed = remote.failed();
             let off = |entry, label: &str| item(entry, label, "remote is off".to_owned(), false);
             let retry = match (enabled, failed.is_empty()) {
@@ -5048,7 +5183,7 @@ fn menu_lines(
                     .iter()
                     .filter(|key| session.marks.contains(key))
                     .count();
-                lines.extend([
+                vec![
                     retry,
                     refresh,
                     archives,
@@ -5062,9 +5197,9 @@ fn menu_lines(
                         ),
                         true,
                     ),
-                ]);
+                ]
             } else {
-                lines.extend([
+                vec![
                     if providers == 0 {
                         item(
                             Entry::RemoteEnable,
@@ -5083,28 +5218,24 @@ fn menu_lines(
                     archives,
                     retry,
                     refresh,
-                ]);
+                ]
             }
-            lines
         }
         Menu::Selection => {
             let marked = session.marks.len();
-            let row_markable = row.is_some_and(|row| row.worktree_of().is_none());
+            let label = if row.is_some_and(|row| session.marks.contains(&row.key)) {
+                "Unmark this row"
+            } else {
+                "Mark this row"
+            };
             vec![
-                item(
-                    Entry::ToggleMark,
-                    if row.is_some_and(|row| session.marks.contains(&row.key)) {
-                        "Unmark this row"
-                    } else {
-                        "Mark this row"
-                    },
-                    match row {
-                        Some(row) if row.worktree_of().is_some() => UNMARKABLE.to_owned(),
-                        Some(_) => key(Action::Mark),
-                        None => "no row".to_owned(),
-                    },
-                    row_markable,
-                ),
+                match row {
+                    Some(row) if row.worktree_of().is_some() => {
+                        item(Entry::ToggleMark, label, UNMARKABLE.to_owned(), false)
+                    }
+                    Some(_) => keyed(Entry::ToggleMark, label),
+                    None => item(Entry::ToggleMark, label, "no row".to_owned(), false),
+                },
                 item(
                     Entry::MarkVisible,
                     "Mark visible concrete rows",
@@ -5193,11 +5324,14 @@ fn activate_menu_entry(
     let row = selection.menu_target_row(&report.rows);
     let name = row.map(|row| names[&row.key].clone()).unwrap_or_default();
     let markable_rows = markable(visible_rows, &selection.context).count();
-    let line = menu_lines(menu, row, &name, session, markable_rows, &report.rows)
+    let chosen = available(row, session, &report.rows, markable_rows)
         .into_iter()
-        .filter(|line| line.entry.is_some())
+        .filter(|available| available.menu == menu)
         .nth(index)?;
-    let entry = line.entry.filter(|_| line.enabled)?;
+    if chosen.reason.is_some() {
+        return None;
+    }
+    let entry = chosen.entry;
     match entry {
         Entry::Open(menu) => {
             selection.menu.push((menu, 0));
@@ -5413,43 +5547,13 @@ fn run_direct(
     visible_rows: &[&model::InventoryRow],
     action: Action,
 ) -> Option<i32> {
-    let (menu, entry) = match action {
-        Action::Register => (Menu::Repository, Entry::Run(BatchAction::Register)),
-        Action::Unregister => (Menu::Repository, Entry::Run(BatchAction::Unregister)),
-        Action::Clone => (Menu::Repository, Entry::Run(BatchAction::Clone)),
-        Action::CloneRegister => (Menu::Repository, Entry::Run(BatchAction::CloneRegister)),
-        Action::Copy => (Menu::Root, Entry::Open(Menu::Copy)),
-        Action::Open => (Menu::Root, Entry::OpenOrigin),
-        Action::Remote => (Menu::Root, Entry::Open(Menu::Remote)),
-        Action::Retry => (Menu::Remote, Entry::RemoteRetry),
-        Action::Archives => (Menu::Remote, Entry::RemoteArchives),
-        Action::Rename => (Menu::Repository, Entry::Github(github::Act::Rename)),
-        Action::Archive => (Menu::Repository, Entry::Github(github::Act::Archive(true))),
-        Action::Visibility => (Menu::Repository, Entry::Open(Menu::Visibility)),
-        Action::DeleteRemote => (Menu::Repository, Entry::Github(github::Act::Delete)),
-        Action::Session => (Menu::Root, Entry::OpenSession),
-        Action::Lazygit => (Menu::Root, Entry::Lazygit),
-        _ => (Menu::Root, Entry::Github(github::Act::Create)),
-    };
-    // Archive and visibility entries name the state they lead to.
-    let kind = |entry: Entry| match entry {
-        Entry::Github(github::Act::Archive(_)) => Entry::Github(github::Act::Archive(true)),
-        Entry::Github(github::Act::Visibility(_)) => Entry::Open(Menu::Visibility),
-        entry => entry,
-    };
-    selection.open_menu(menu, visible_rows);
+    selection.open_menu(Menu::Root, visible_rows);
     let row = selection.menu_target_row(&report.rows);
-    let name = row
-        .map(|row| short_names(&report.rows)[&row.key].clone())
-        .unwrap_or_default();
     let markable_rows = markable(visible_rows, &selection.context).count();
-    let lines = menu_lines(menu, row, &name, session, markable_rows, &report.rows)
-        .into_iter()
-        .filter(|line| line.entry.is_some())
-        .collect::<Vec<_>>();
-    let Some(index) = lines
+    let list = available(row, session, &report.rows, markable_rows);
+    let Some(found) = list
         .iter()
-        .position(|line| line.entry.map(kind) == Some(entry))
+        .find(|available| available.action == Some(action))
     else {
         selection.menu.clear();
         session.message = Some(format!(
@@ -5465,21 +5569,23 @@ fn run_direct(
         ));
         return None;
     };
-    let line = &lines[index];
-    if !line.enabled {
+    if let Some(reason) = &found.reason {
         selection.menu.clear();
         session.message = Some(format!(
-            "{} unavailable: {}",
-            line.label.trim_end_matches('…'),
-            line.hint
+            "{} unavailable: {reason}",
+            found.label.trim_end_matches('…')
         ));
         return None;
     }
-    if let Some(Entry::Open(submenu)) = line.entry {
+    if let Entry::Open(submenu) = found.entry {
         selection.menu = vec![(submenu, 0)];
         return None;
     }
-    selection.menu = vec![(menu, index)];
+    let index = list
+        .iter()
+        .filter(|available| available.menu == found.menu)
+        .position(|available| available.entry == found.entry)?;
+    selection.menu = vec![(found.menu, index)];
     activate_menu_entry(session, selection, report, visible_rows)
 }
 
@@ -7114,8 +7220,8 @@ mod tests {
     use std::sync::mpsc;
 
     use super::{
-        Bindings, InventorySession, Selection, StartupError, TerminalRestore, enter_after_restore,
-        start_with_loading,
+        Action, Bindings, InventorySession, Selection, StartupError, TerminalRestore,
+        enter_after_restore, start_with_loading,
     };
     use crate::application::inventory::{
         CheckoutState, InventoryFilesystem, InventoryRow, LocalCheckout, LocalScan,
@@ -8020,5 +8126,46 @@ mod tests {
         assert!(matches!(result, Err(StartupError::Draw(error)) if error == "loading draw failed"));
         assert_eq!(&*events.borrow(), &["restored"]);
         assert!(!*scan_started.borrow());
+    }
+
+    #[test]
+    fn available_names_each_action_once_with_its_reason_and_normal_key() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = InventorySession::new(
+            Config {
+                root: "root".to_owned(),
+                providers: Default::default(),
+                repositories: Vec::new(),
+            },
+            temp.path().join("lager.toml"),
+            temp.path().to_path_buf(),
+            temp.path().join("root"),
+        );
+        let remapped = [(
+            "normal".to_owned(),
+            [("register".to_owned(), vec!["X".to_owned()])].into(),
+        )];
+        session.bindings = Bindings::load(remapped.into()).expect("the map loads");
+
+        let list = super::available(None, &session, &[], 0);
+        let find = |action| {
+            list.iter()
+                .find(|available| available.action == Some(action))
+                .unwrap_or_else(|| panic!("{action:?} is listed"))
+        };
+
+        // A direct key finds its entry by its action.
+        for action in list.iter().filter_map(|available| available.action) {
+            let count = list
+                .iter()
+                .filter(|available| available.action == Some(action))
+                .count();
+            assert_eq!(count, 1, "{action:?}");
+        }
+        assert_eq!(find(Action::Register).key.as_deref(), Some("X"));
+        assert_eq!(find(Action::Register).reason.as_deref(), Some("no row"));
+        assert_eq!(find(Action::Inspect).reason.as_deref(), Some("no row"));
+        assert_eq!(find(Action::Quit).reason, None);
+        assert_eq!(find(Action::Quit).key.as_deref(), Some("q"));
     }
 }

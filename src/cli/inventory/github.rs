@@ -15,7 +15,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 use super::keys::{Action, Mode};
 use super::text::TextInput;
 use super::{
-    Entry, InventorySession, Menu, MenuLine, POPUP, Selection, View, WIDE_POPUP, choice_line,
+    Available, Entry, InventorySession, Menu, POPUP, Selection, View, WIDE_POPUP, choice_line,
     cursor, dim, exact_field_lines, field_lines, first_key_hint, focus, home_relative, model,
     popup_body_width, refresh, start_batch, tint, warn,
 };
@@ -137,7 +137,7 @@ impl Interaction for Unattended {
 }
 
 /// The one GitHub repository a row stands for, when its host has a github provider.
-fn target(row: &model::InventoryRow, config: &Config) -> Option<RepositoryRef> {
+pub(super) fn target(row: &model::InventoryRow, config: &Config) -> Option<RepositoryRef> {
     let reference = RepositoryRef::parse(super::identity(row)?).ok()?;
     let github = config
         .providers
@@ -175,15 +175,6 @@ fn busy(session: &InventorySession) -> Option<String> {
     }
 }
 
-fn line(entry: Entry, label: &str, hint: &str, blocked: Option<String>) -> MenuLine {
-    MenuLine {
-        entry: Some(entry),
-        label: label.to_owned(),
-        enabled: blocked.is_none(),
-        hint: blocked.unwrap_or_else(|| hint.to_owned()),
-    }
-}
-
 /// Why `action` is unavailable on `reference`; a GitHub action targets one row, never the marks.
 fn blocked(
     session: &InventorySession,
@@ -209,12 +200,12 @@ fn visibility_of(session: &InventorySession, reference: &RepositoryRef) -> Optio
         .and_then(|(_, visibility)| *visibility)
 }
 
-/// The "On <host>" group of the Repository actions menu; empty for a row without one GitHub
-/// repository.
+/// The entries of the "On <host>" group of the Repository actions menu; empty for a row without
+/// one GitHub repository.
 pub(super) fn group(
     session: &InventorySession,
     row: Option<&model::InventoryRow>,
-) -> Vec<MenuLine> {
+) -> Vec<Available> {
     let Some((row, reference)) = row.and_then(|row| Some((row, target(row, &session.config)?)))
     else {
         return Vec::new();
@@ -222,15 +213,18 @@ pub(super) fn group(
     let known = session.github.known.get(&reference.identity());
     let archived = known.and_then(|(archived, _)| *archived).or(row.archived);
     let gate = |action| blocked(session, &reference, action);
-    let heading = |label: String| MenuLine {
-        entry: None,
-        label,
-        hint: String::new(),
-        enabled: false,
+    let line = |entry, label: &str, hint: &str, blocked| {
+        let note = Some(hint.to_owned());
+        Available::new(
+            &session.bindings,
+            Menu::Repository,
+            entry,
+            label,
+            note,
+            blocked,
+        )
     };
     vec![
-        heading(String::new()),
-        heading(format!("On {}", escape(&reference.host))),
         line(
             Entry::Github(Act::Rename),
             "Rename…",
@@ -289,35 +283,46 @@ pub(super) fn group(
 pub(super) fn visibility_lines(
     session: &InventorySession,
     row: Option<&model::InventoryRow>,
-) -> Vec<MenuLine> {
+) -> Vec<Available> {
     let gate = row
         .and_then(|row| target(row, &session.config))
         .map_or(Some("no GitHub repository".to_owned()), |reference| {
             blocked(session, &reference, RemoteAction::Visibility)
         });
+    let line = |entry, label: &str, blocked| {
+        let note = Some(String::new());
+        Available::new(
+            &session.bindings,
+            Menu::Visibility,
+            entry,
+            label,
+            note,
+            blocked,
+        )
+    };
     vec![
         line(
             Entry::Github(Act::Visibility(Visibility::Public)),
             "Make public…",
-            "",
             gate.clone(),
         ),
         line(
             Entry::Github(Act::Visibility(Visibility::Private)),
             "Make private…",
-            "",
             gate,
         ),
     ]
 }
 
 /// "New repository on GitHub…" while some github provider allows create.
-pub(super) fn create_line(session: &InventorySession) -> Option<MenuLine> {
+pub(super) fn create_line(session: &InventorySession) -> Option<Available> {
     (!create_hosts(&session.config).is_empty()).then(|| {
-        line(
+        Available::new(
+            &session.bindings,
+            Menu::Root,
             Entry::Github(Act::Create),
             "New repository on GitHub…",
-            "",
+            Some(String::new()),
             busy(session),
         )
     })
