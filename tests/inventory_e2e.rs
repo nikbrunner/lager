@@ -224,11 +224,8 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
         }
         for line in &lines[5..10] {
             let characters = line.chars().collect::<Vec<_>>();
-            let slot = characters[2..6].iter().collect::<String>();
             assert!(
-                characters[..2].iter().all(|character| *character == ' ')
-                    && slot == "[ ] "
-                    && characters[6] != ' ',
+                characters[..3].iter().all(|character| *character == ' ') && characters[3] != ' ',
                 "repository text must start after the row padding and mark slot:\n{screen}"
             );
             for start in &starts[1..] {
@@ -740,15 +737,15 @@ fn inventory_keeps_long_named_copies_and_cross_host_rows_distinct_in_the_narrow_
 
     let mut command = support::lager(&home, &config);
     command.arg("tui").env("NO_COLOR", "1");
-    // 66 columns leave the repository column 28 cells of text in the narrow grid.
+    // 63 columns leave the repository column 28 cells of text in the narrow grid.
     let transcript = run_inventory_pty_with_size(
         &mut command,
         &["NORMAL · 5 rows", "(copy 2)", "absent: Scanning"],
         b"q",
         24,
-        66,
+        63,
     );
-    let screen = screen_text(&transcript, 24, 66);
+    let screen = screen_text(&transcript, 24, 63);
     let rows = inventory_rows(&screen);
     assert_eq!(rows.len(), 5, "{screen}");
     for (index, row) in rows.iter().enumerate() {
@@ -4978,15 +4975,15 @@ fn inventory_marks_survive_filtering_and_refresh_and_report_vanished_entries() {
                 b"kk ".to_vec(),
             ),
             (
-                vec!["[x] alpha", "[ ] beta", "1 marked · 0 hidden"],
+                vec!["▌alpha", "   beta", "1 marked · 0 hidden"],
                 b"jj ".to_vec(),
             ),
             (
-                vec!["[x] gone", "2 marked · 0 hidden"],
+                vec!["▌gone", "2 marked · 0 hidden"],
                 b"/org/alpha\r".to_vec(),
             ),
             (
-                vec!["NORMAL · 1 row", "[x] alpha", "2 marked · 1 hidden"],
+                vec!["NORMAL · 1 row", "▌alpha", "2 marked · 1 hidden"],
                 vec![0x12],
             ),
             (
@@ -4994,13 +4991,13 @@ fn inventory_marks_survive_filtering_and_refresh_and_report_vanished_entries() {
                     "absent: Scanning",
                     "Removed 1 mark: its entry vanished",
                     "1 marked · 0 hidden",
-                    "[x] alpha",
+                    "▌alpha",
                     "/ org/alpha",
                 ],
                 vec![127],
             ),
             (
-                vec!["NORMAL · 2 rows", "absent: gone", "[x] alpha", "[ ] beta"],
+                vec!["NORMAL · 2 rows", "absent: gone", "▌alpha", "   beta"],
                 b"mjjjjjj\r".to_vec(),
             ),
             (
@@ -5014,13 +5011,13 @@ fn inventory_marks_survive_filtering_and_refresh_and_report_vanished_entries() {
             (
                 vec![
                     "Marked visible concrete rows",
-                    "[x] beta",
+                    "▌beta",
                     "2 marked · 0 hidden",
                 ],
                 b"mjjjjjj\rjj\r".to_vec(),
             ),
             (
-                vec!["Cleared 2 marks", "absent: marked ·", "absent: [x]"],
+                vec!["Cleared 2 marks", "absent: marked ·", "absent: ▌"],
                 b"q".to_vec(),
             ),
         ],
@@ -5031,6 +5028,181 @@ fn inventory_marks_survive_filtering_and_refresh_and_report_vanished_entries() {
                 fs::remove_dir_all(root.join("scratch")).unwrap();
             }
         },
+    );
+}
+
+/// `alpha` and `beta` under `org`; returns home and config.
+#[cfg(unix)]
+fn marks_fixture(temp: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let home = temp.join("home");
+    let root = home.join("repos");
+    let config = temp.join("config.toml");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    for name in ["alpha", "beta"] {
+        init_repo(
+            &root.join("org").join(name),
+            &format!("git@github.com:org/{name}.git"),
+            true,
+        );
+    }
+    (home, config)
+}
+
+/// The cells of the table row whose repository is `name`.
+#[cfg(unix)]
+fn row_cells(input: &str, rows: usize, cols: usize, name: &str) -> Vec<(char, bool, bool)> {
+    let name = name.chars().collect::<Vec<_>>();
+    styled_cells(input, rows, cols)
+        .into_iter()
+        .find(|line| {
+            line[3..]
+                .iter()
+                .zip(&name)
+                .all(|((character, _, _), expected)| character == expected)
+        })
+        .unwrap_or_else(|| panic!("no row {name:?}:\n{}", screen_text(input, rows, cols)))
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_marked_row_shows_a_gutter_marker_on_a_tinted_row_and_keeps_it_when_selected() {
+    let temp = temp_dir();
+    let (home, config) = marks_fixture(temp.path());
+    let mut frames = Vec::new();
+    run_inventory_pty_with_exit_observing(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 2 rows", "absent: Scanning", "absent: clear marks"],
+                b"kk j".to_vec(),
+            ),
+            (vec!["1 marked · 0 hidden", "selected: beta"], b"k".to_vec()),
+            (vec!["selected: alpha"], b"q".to_vec()),
+        ],
+        24,
+        132,
+        0,
+        |action, _, frame| {
+            if action > 0 {
+                frames.push(frame.to_owned());
+            }
+        },
+    );
+    let [marked, selected] = frames.as_slice() else {
+        panic!("expected two frames: {frames:?}");
+    };
+    let alpha = row_cells(marked, 24, 132, "alpha");
+    let beta = row_cells(marked, 24, 132, "beta");
+    let screen = screen_text(marked, 24, 132);
+    assert_eq!(
+        alpha[2].0, '▌',
+        "the marked row shows its marker:\n{screen}"
+    );
+    assert!(
+        alpha
+            .iter()
+            .enumerate()
+            .all(|(column, (_, reversed, tinted))| *tinted == (column != 2) && !reversed),
+        "the marked row is tinted across its width, its gutter cell aside:\n{screen}"
+    );
+    assert!(
+        screen
+            .lines()
+            .last()
+            .is_some_and(|footer| footer.starts_with("  Esc clear marks  ")),
+        "while marks exist the footer leads with the clear key:\n{screen}"
+    );
+    assert_eq!(
+        beta[2].0, ' ',
+        "an unmarked row has an empty gutter:\n{screen}"
+    );
+    assert!(
+        beta.iter()
+            .all(|(_, reversed, tinted)| *reversed && !tinted),
+        "the selected unmarked row stays reversed without a tint:\n{screen}"
+    );
+    let alpha = row_cells(selected, 24, 132, "alpha");
+    let screen = screen_text(selected, 24, 132);
+    assert_eq!(
+        alpha[2],
+        ('▌', true, false),
+        "the selected marked row keeps its marker:\n{screen}"
+    );
+    assert!(
+        alpha
+            .iter()
+            .all(|(_, reversed, tinted)| *reversed && !tinted),
+        "the selected marked row is reversed without a tint:\n{screen}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_marked_row_under_no_color_shows_only_the_marker() {
+    let temp = temp_dir();
+    let (home, config) = marks_fixture(temp.path());
+    let mut frames = Vec::new();
+    let transcript = run_inventory_pty_with_exit_observing(
+        support::lager(&home, &config)
+            .arg("tui")
+            .env("NO_COLOR", "1"),
+        &[
+            (
+                vec!["NORMAL · 2 rows", "absent: Scanning"],
+                b"kk j".to_vec(),
+            ),
+            (vec!["1 marked · 0 hidden", "selected: beta"], b"q".to_vec()),
+        ],
+        24,
+        132,
+        0,
+        |action, _, frame| {
+            if action == 1 {
+                frames.push(frame.to_owned());
+            }
+        },
+    );
+    let [marked] = frames.as_slice() else {
+        panic!("expected one frame: {frames:?}");
+    };
+    let alpha = row_cells(marked, 24, 132, "alpha");
+    let screen = screen_text(marked, 24, 132);
+    assert_eq!(alpha[2].0, '▌', "the marker carries the mark:\n{screen}");
+    assert!(
+        styled_cells(&transcript, 24, 132)
+            .iter()
+            .flatten()
+            .all(|(_, _, tinted)| !tinted),
+        "NO_COLOR draws no background:\n{screen}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_footer_leads_with_the_effective_clear_key_while_marks_exist() {
+    let temp = temp_dir();
+    let (home, config) = marks_fixture(temp.path());
+    fs::write(
+        &config,
+        "root = \"repos\"\n[inventory.keys.normal]\nclear = [\"x\"]\n",
+    )
+    .unwrap();
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 2 rows", "absent: Scanning", "absent: clear marks"],
+                b" ".to_vec(),
+            ),
+            (
+                vec!["1 marked · 0 hidden", "  x clear marks  "],
+                b"x".to_vec(),
+            ),
+            (vec!["Cleared 1 mark", "absent: clear marks"], b"q".to_vec()),
+        ],
+        24,
+        132,
     );
 }
 
@@ -11529,8 +11701,8 @@ impl Drop for FixtureProcesses {
     }
 }
 
-/// The mark slot before every repository name: unmarked, marked, or blank for patterns.
-const MARK_SLOTS: [&str; 3] = ["[ ] ", "[x] ", "    "];
+/// The mark gutter before every repository name: unmarked or marked.
+const MARK_SLOTS: [char; 2] = [' ', '▌'];
 
 /// The table's rows without the owner column, so a row reads repository, local, branch,
 /// status, registration at the full grid; hidden columns are missing from the row.
@@ -11573,14 +11745,11 @@ fn inventory_grid(screen: &str) -> (Vec<String>, Vec<Vec<String>>) {
     }
     let cell = |line: &str, column: usize| {
         let characters = line.chars().collect::<Vec<_>>();
-        if column == 0 && characters.len() > 6 {
-            let slot = characters[2..6].iter().collect::<String>();
-            assert!(
-                MARK_SLOTS.contains(&slot.as_str()),
-                "mark slot {slot:?}: {line}"
-            );
+        if column == 0 && characters.len() > 3 {
+            let slot = characters[2];
+            assert!(MARK_SLOTS.contains(&slot), "mark slot {slot:?}: {line}");
         }
-        let start = if column == 0 { 6 } else { offsets[column] };
+        let start = if column == 0 { 3 } else { offsets[column] };
         let end = offsets.get(column + 1).copied().unwrap_or(characters.len());
         characters[start.min(characters.len())..end.min(characters.len())]
             .iter()
@@ -11592,9 +11761,10 @@ fn inventory_grid(screen: &str) -> (Vec<String>, Vec<Vec<String>>) {
         .iter()
         .take_while(|line| {
             let characters = line.chars().collect::<Vec<_>>();
-            characters.len() > 6
-                && MARK_SLOTS.contains(&characters[2..6].iter().collect::<String>().as_str())
-                && characters[6..].iter().any(|character| *character != ' ')
+            characters.len() > 3
+                && characters[..2] == [' ', ' ']
+                && MARK_SLOTS.contains(&characters[2])
+                && characters[3..].iter().any(|character| *character != ' ')
                 && !line.contains(['│', '┌', '└', '├'])
         })
         .map(|line| {
@@ -11697,10 +11867,10 @@ fn highlighted_inventory_row(
                     .collect::<String>()
             };
             // The mark slot, then the session slot when sessions are shown.
-            let slot = [4, 6].into_iter().find(|&width| {
+            let slot = [1, 3].into_iter().find(|&width| {
                 start >= width
-                    && MARK_SLOTS.contains(&text(start - width, start - width + 4).as_str())
-                    && (width == 4 || ["  ", "● "].contains(&text(start - 2, start).as_str()))
+                    && MARK_SLOTS.contains(&line[start - width].0)
+                    && (width == 1 || ["  ", "● "].contains(&text(start - 2, start).as_str()))
             });
             let fixed_mark_slot = slot.is_some_and(|width| {
                 line[start - width..start]
@@ -11763,9 +11933,21 @@ fn reversed_runs(input: &str, rows: usize, cols: usize) -> Vec<String> {
 }
 
 fn styled_screen(input: &str, rows: usize, cols: usize) -> Vec<Vec<(char, bool)>> {
-    let mut screen = vec![vec![(' ', false); cols]; rows];
+    styled_cells(input, rows, cols)
+        .into_iter()
+        .map(|line| {
+            line.into_iter()
+                .map(|(character, reversed, _)| (character, reversed))
+                .collect()
+        })
+        .collect()
+}
+
+/// Each cell as its character, whether it is reversed and whether it has a background color.
+fn styled_cells(input: &str, rows: usize, cols: usize) -> Vec<Vec<(char, bool, bool)>> {
+    let mut screen = vec![vec![(' ', false, false); cols]; rows];
     let (mut row, mut col) = (0usize, 0usize);
-    let mut reversed = false;
+    let (mut reversed, mut background) = (false, false);
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch == '\u{1b}' && chars.peek() == Some(&'[') {
@@ -11798,21 +11980,31 @@ fn styled_screen(input: &str, rows: usize, cols: usize) -> Vec<Vec<(char, bool)>
                 }
                 'J' if args.ends_with('2') || args.is_empty() => {
                     for line in &mut screen {
-                        line.fill((' ', false));
+                        line.fill((' ', false, false));
                     }
                     row = 0;
                     col = 0;
                 }
                 'K' if row < rows => {
                     for cell in &mut screen[row][col..] {
-                        *cell = (' ', false);
+                        *cell = (' ', false, false);
                     }
                 }
                 'm' => {
-                    for code in args.split(';') {
-                        match code.parse().unwrap_or(0) {
-                            0 | 27 => reversed = false,
+                    let mut codes = args.split(';').map(|code| code.parse().unwrap_or(0));
+                    while let Some(code) = codes.next() {
+                        match code {
+                            0 => (reversed, background) = (false, false),
                             7 => reversed = true,
+                            27 => reversed = false,
+                            40..=47 | 100..=107 => background = true,
+                            49 => background = false,
+                            // An indexed or RGB color: its arguments are no codes of their own.
+                            38 | 48 => {
+                                let arguments = if codes.next() == Some(5) { 1 } else { 3 };
+                                codes.by_ref().take(arguments).for_each(drop);
+                                background |= code == 48;
+                            }
                             _ => {}
                         }
                     }
@@ -11825,7 +12017,7 @@ fn styled_screen(input: &str, rows: usize, cols: usize) -> Vec<Vec<(char, bool)>
         } else if ch == '\r' {
             col = 0;
         } else if !ch.is_control() && row < rows && col < cols {
-            screen[row][col] = (ch, reversed);
+            screen[row][col] = (ch, reversed, background);
             col = (col + 1).min(cols.saturating_sub(1));
         }
     }
@@ -16597,7 +16789,7 @@ fn inventory_nests_linked_worktrees_below_their_repository_and_refuses_repositor
         32,
         132,
     );
-    // The repository row keeps its mark slot and owner; a worktree row leaves both empty.
+    // The repository row keeps its owner; a worktree row leaves its mark gutter and owner empty.
     let screen = screen_text(&transcript, 32, 132);
     let line = |name: &str| {
         screen
@@ -16606,10 +16798,10 @@ fn inventory_nests_linked_worktrees_below_their_repository_and_refuses_repositor
             .unwrap_or_else(|| panic!("no {name} row:\n{screen}"))
             .to_owned()
     };
-    let (repository, worktree) = (line("[ ] core"), line("└ cold"));
+    let (repository, worktree) = (line("   core "), line("└ cold"));
     assert!(repository.contains(" org "), "{repository}");
     assert!(
-        !worktree.contains("[ ]") && !worktree.contains(" org "),
+        worktree.starts_with("   ") && !worktree.contains(" org "),
         "{worktree}"
     );
     let column = |line: &str, text: &str| line[..line.find(text).unwrap()].chars().count();

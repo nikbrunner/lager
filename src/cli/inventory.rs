@@ -2526,6 +2526,7 @@ impl TerminalSession {
                     area.width.saturating_sub(4),
                     !report.rows.is_empty(),
                     hosted.is_some(),
+                    marked > 0,
                 );
                 let footer_height = footer.line_count(area.width.saturating_sub(4)) as u16;
                 let [header, source, search, _, table, status_area, footer_area] =
@@ -3236,9 +3237,9 @@ impl View {
 
 const POPUP: u16 = 66;
 const WIDE_POPUP: u16 = 100;
-/// Reserved for the mark column; the repository text starts after it on every row.
-const MARK_SLOT: usize = 4;
-/// Reserved after the mark column for the open-session dot while sessions are shown.
+/// Reserved for the mark gutter; the repository text starts after it on every row.
+const MARK_SLOT: usize = 1;
+/// Reserved after the mark gutter for the open-session dot while sessions are shown.
 const SESSION_SLOT: usize = 2;
 const INSPECT_KEY_COLUMN: usize = 19;
 /// Reserved before a worktree row's name for its tree glyph.
@@ -3256,6 +3257,15 @@ fn tint(color: Color) -> Style {
         Style::default()
     } else {
         Style::default().fg(color)
+    }
+}
+
+/// The background of a marked row; the gutter marker carries the mark without color.
+fn marked_row() -> Style {
+    if no_color() {
+        Style::default()
+    } else {
+        Style::default().bg(Color::DarkGray)
     }
 }
 
@@ -3395,6 +3405,7 @@ fn footer_widget(
     width: u16,
     has_rows: bool,
     sessions: bool,
+    marked: bool,
 ) -> Paragraph<'static> {
     let first = |mode: Mode, action: Action| {
         bindings
@@ -3420,7 +3431,11 @@ fn footer_widget(
         .map(|(action, label)| (first(Mode::Normal, action), label))
         .to_vec(),
         View::Normal => {
-            let mut items = vec![(rows_hint(bindings, Mode::Normal), "rows")];
+            let mut items = Vec::new();
+            if marked {
+                items.push((first(Mode::Normal, Action::Clear), "clear marks"));
+            }
+            items.push((rows_hint(bindings, Mode::Normal), "rows"));
             items.extend(
                 [
                     (Action::Search, "search"),
@@ -3453,7 +3468,7 @@ fn footer_widget(
             .sum::<usize>()
             .saturating_sub(2)
     };
-    // Least needed first; exit, help, the menu and the palette always stay visible.
+    // Least needed first; exit, help, the menu, the palette and clear marks always stay visible.
     for dropped in [
         "session", "mark", "remove", "add", "rows", "refresh", "search", "inspect", "delete",
     ] {
@@ -7529,6 +7544,7 @@ fn repository_table(
         .into_iter()
         .enumerate()
         .map(|(index, cells)| {
+            let marked = marks.contains(&rows[index].key);
             Row::new(
                 cells
                     .into_iter()
@@ -7550,16 +7566,15 @@ fn repository_table(
                         };
                         let repository = columns[column] == Column::Repository;
                         let worktree = rows[index].worktree_of();
-                        let mark = match repository {
-                            true if worktree.is_some() => "    ",
-                            true if marks.contains(&rows[index].key) => "[x] ",
-                            true => "[ ] ",
-                            false => "",
-                        };
                         if !repository {
-                            return Cell::from(Span::styled(format!(" {mark}{text}"), style));
+                            return Cell::from(Span::styled(format!(" {text}"), style));
                         }
-                        let mut spans = vec![Span::styled(format!(" {mark}"), style)];
+                        let mut spans = vec![Span::styled(" ", style)];
+                        spans.push(match (marked, selected == Some(index)) {
+                            (false, _) => Span::raw(" "),
+                            (true, true) => Span::raw("▌"),
+                            (true, false) => Span::styled("▌", tint(Color::Blue).bg(Color::Reset)),
+                        });
                         if let Some(hosted) = hosted {
                             let open = rows[index]
                                 .observed_path
@@ -7588,6 +7603,11 @@ fn repository_table(
                     })
                     .collect::<Vec<_>>(),
             )
+            .style(if marked && selected != Some(index) {
+                marked_row()
+            } else {
+                Style::default()
+            })
         })
         .collect::<Vec<_>>();
     Table::new(table_rows, widths)

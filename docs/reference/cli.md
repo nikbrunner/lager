@@ -117,7 +117,7 @@ The proof covers what the remote-tracking refs held at the last fetch; Lager doe
 
 ## Inventory
 
-The screen reads top to bottom: a header bar with the mode, the visible row count with the visible worktree rows counted apart (`10 rows · 4 worktrees`) and, once one has occurred, the problem count; the source line; the search row; the unbordered table with a mark column; the status line, which shows the current state only; and the hint footer. The grid has the columns repository, owner, local, branch, status and registration. The owner is the first folder of the row's path below the root, so `~/repos/imfusion/cp/repo` shows `imfusion`; a path outside the root, or a repository directly in the root, shows `—`. Rows are ordered by owner, then by the repository name shown, both ignoring case, with rows that have no owner last; the order holds through refreshes and search narrows the ordered list. `status --json` keeps its row-key order. The grid shows the widest of three column sets that fits the terminal: all six columns from 113 columns, without registration from 99 columns, and below that repository, branch and status. A hidden column is not drawn, and Inspect still shows its value. The table shows short repository names and `~`-relative paths; Inspect shows the full values, the origin among them. A row is selected whole, without shifting its text, and there is no permanent detail pane or cell focus. Query, cursor and marks last for one run; the checkouts and the provider answers carry over to the next run through the inventory cache.
+The screen reads top to bottom: a header bar with the mode, the visible row count with the visible worktree rows counted apart (`10 rows · 4 worktrees`) and, once one has occurred, the problem count; the source line; the search row; the unbordered table with a mark gutter before each name; the status line, which shows the current state only; and the hint footer. The grid has the columns repository, owner, local, branch, status and registration. The owner is the first folder of the row's path below the root, so `~/repos/imfusion/cp/repo` shows `imfusion`; a path outside the root, or a repository directly in the root, shows `—`. Rows are ordered by owner, then by the repository name shown, both ignoring case, with rows that have no owner last; the order holds through refreshes and search narrows the ordered list. `status --json` keeps its row-key order. The grid shows the widest of three column sets that fits the terminal: all six columns from 113 columns, without registration from 99 columns, and below that repository, branch and status. A hidden column is not drawn, and Inspect still shows its value. The table shows short repository names and `~`-relative paths; Inspect shows the full values, the origin among them. A row is selected whole, without shifting its text, and there is no permanent detail pane or cell focus. Query, cursor and marks last for one run; the checkouts and the provider answers carry over to the next run through the inventory cache.
 
 `tui` starts from declarations and local
 Git roots beneath the configured root. It makes no provider request until remote
@@ -138,7 +138,7 @@ them; switched on while the discovery still runs, the status line reads
 shown; hidden, it neither counts in the header nor sets the exit status. Hiding the
 rows moves the cursor from a worktree row to its repository. A shown worktree row sits directly below the repository's row: an
 indented `├` or `└` and the worktree's directory name, then its path, branch and
-status, observed as a checkout's are. Owner, registration and the mark slot stay
+status, observed as a checkout's are. Owner, registration and the mark gutter stay
 empty; they belong to the repository. A worktree whose directory is gone has no
 row, and the Worktrees popup still lists it as `prunable`. With sessions a
 worktree row shows its own `●`. On a worktree row Enter opens the worktree's
@@ -205,6 +205,9 @@ word, a run of letters and digits. Typing inserts at the cursor. Backspace remov
 the character before it, Delete the one under it, Alt+Backspace or Ctrl+w the word
 before it, and Ctrl+u everything before it. A key that `[inventory.keys.search]` or
 `[inventory.keys.input]` binds to an action acts as that action instead of editing.
+A marked row shows `▌` in the gutter before its name and a tinted background; under
+`NO_COLOR` the `▌` alone shows the mark. The selected row stays reversed and keeps its `▌`.
+While marks exist the hint footer leads with the clear key, `Esc clear marks` by default.
 Marks survive search, filter and refresh while their exact target remains; the search
 row shows the marked and hidden-marked counts, and the status line reports marks
 removed with a vanished entry. Wildcard pattern rows and worktree rows cannot be marked.
@@ -517,7 +520,7 @@ Non-TTY use exits `2`; fatal startup/configuration errors exit `1`.
 
 #### Sessions in the inventory
 
-With a [`[session]` section](config.md#session) the inventory opens the session of a repository or a linked worktree. A `●` after the mark column shows that the row's own checkout has a live session: on a repository row its primary checkout, on a worktree row the worktree. Lager asks Rex for its sessions in the background when the inventory starts, on every refresh and after an open that failed. Marks and the `Enter session` hint appear once Rex has answered.
+With a [`[session]` section](config.md#session) the inventory opens the session of a repository or a linked worktree. A `●` after the mark gutter shows that the row's own checkout has a live session: on a repository row its primary checkout, on a worktree row the worktree. Lager asks Rex for its sessions in the background when the inventory starts, on every refresh and after an open that failed. The `●` dots and the `Enter session` hint appear once Rex has answered.
 
 Enter or Open session in the menu opens the session of the selected row, with the status `Opening session LABEL…`. Without the section Enter says `Open session unavailable: no [session] section in the configuration`. On a worktree row it is the worktree's session, as `s` in the Worktrees popup opens it. The table keeps answering keys while Rex works. When the session is open, the inventory closes with the exit status of a normal quit and prints one line after the terminal is restored:
 
