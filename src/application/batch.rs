@@ -23,6 +23,8 @@ pub enum BatchAction {
     CloneRegister,
     Remove,
     RemoveUnregister,
+    /// Unregisters each target registered at invocation and registers the others.
+    ToggleRegistration,
 }
 
 impl BatchAction {
@@ -34,6 +36,7 @@ impl BatchAction {
             Self::CloneRegister => "Clone + register",
             Self::Remove => "Remove only",
             Self::RemoveUnregister => "Remove + unregister",
+            Self::ToggleRegistration => "Toggle registration",
         }
     }
 
@@ -94,6 +97,11 @@ impl Registration {
         } else {
             "unregistered"
         }
+    }
+
+    /// Whether the label reads explicit or wildcard; toggling then unregisters the identity.
+    pub fn registered(&self) -> bool {
+        self.explicit || self.exclusions.iter().any(|excluded| !excluded)
     }
 
     fn noop(&self, action: BatchAction) -> Option<&'static str> {
@@ -769,6 +777,7 @@ impl Batch {
             ),
             // Remove only keeps registration.
             BatchAction::Remove => return TargetResult::new(Outcome::Noop, "", ""),
+            BatchAction::ToggleRegistration => (false, target.registration.registered()),
         };
         if noop {
             return TargetResult::new(
@@ -801,9 +810,15 @@ impl Batch {
             })
         };
         match written {
-            Ok(mutations) if mutations.contains(&Mutation::Changed) => {
-                TargetResult::new(Outcome::Succeeded, "updated", "")
-            }
+            Ok(mutations) if mutations.contains(&Mutation::Changed) => TargetResult::new(
+                Outcome::Succeeded,
+                match (self.action, unregisters) {
+                    (BatchAction::ToggleRegistration, true) => "unregistered",
+                    (BatchAction::ToggleRegistration, false) => "registered",
+                    _ => "updated",
+                },
+                "",
+            ),
             Ok(_) => changed(),
             Err(error) => TargetResult::new(Outcome::Failed, "write failed", error),
         }
@@ -1542,6 +1557,42 @@ mod tests {
         assert_eq!(batch.results[0].outcome, Outcome::Noop);
         assert_eq!(batch.results[0].reason, "already unregistered");
         assert!(store.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_toggle_unregisters_each_registered_target_and_registers_the_others() {
+        let (alpha, beta) = ("github.com/org/alpha", "github.com/org/beta");
+        let store = CountingStore(RefCell::default(), vec![alpha], false);
+        let mut batch = Batch::new(
+            BatchAction::ToggleRegistration,
+            vec![
+                BatchTarget {
+                    registration: Registration {
+                        explicit: true,
+                        exclusions: Vec::new(),
+                    },
+                    ..target("alpha", Some(alpha), None)
+                },
+                target("beta", Some(beta), None),
+            ],
+        );
+        while batch
+            .step(&store, &Origins(None), Path::new("config"))
+            .is_some()
+        {}
+        let outcomes = batch
+            .results
+            .iter()
+            .map(|result| (result.outcome, result.config.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            outcomes,
+            [
+                (Outcome::Succeeded, "unregistered"),
+                (Outcome::Succeeded, "registered")
+            ]
+        );
+        assert_eq!(store.0.borrow().as_slice(), [alpha, beta]);
     }
 
     #[test]

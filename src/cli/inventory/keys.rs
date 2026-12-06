@@ -68,6 +68,7 @@ pub(super) enum Action {
     Clear,
     Problems,
     ToggleDisplay,
+    ToggleRegistration,
 }
 
 impl Action {
@@ -120,6 +121,7 @@ impl Action {
             Self::Clear => "clear",
             Self::Problems => "problems",
             Self::ToggleDisplay => "toggle_display",
+            Self::ToggleRegistration => "toggle_registration",
         }
     }
 
@@ -164,6 +166,7 @@ impl Action {
                     | Self::Clear
                     | Self::Problems
                     | Self::ToggleDisplay
+                    | Self::ToggleRegistration
             ),
             Mode::Filter => matches!(
                 self,
@@ -343,6 +346,7 @@ impl Bindings {
                     (Palette, vec!["Ctrl+p"]),
                     (Problems, vec!["p"]),
                     (ToggleDisplay, vec!["t"]),
+                    (ToggleRegistration, vec!["R"]),
                 ]);
             } else {
                 defaults.extend([

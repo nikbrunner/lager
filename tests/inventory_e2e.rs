@@ -4176,9 +4176,13 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
                 ],
                 b"\x1b[6~".to_vec(),
             ),
-            // The keyless row actions follow both columns, a scroll away.
+            // The last Batch progress line and the keyless row actions follow, a scroll away.
             (
-                vec!["Keyboard / effective bindings", "pair: unbound Register,"],
+                vec![
+                    "Keyboard / effective bindings",
+                    "close when done",
+                    "pair: unbound Register,",
+                ],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL", "absent: Keyboard /"], b"q".to_vec()),
@@ -4204,7 +4208,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             .position(|line| line.starts_with(text))
             .unwrap_or_else(|| panic!("{text}:\n{screen}"))
     };
-    // The whole map shows at 132×32: Inventory beside This row, Every popup and Batch progress.
+    // At 132×32 Inventory sits beside This row, Every popup and Batch progress.
     let top = at("Inventory");
     let columns = body[top..]
         .iter()
@@ -4263,6 +4267,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "Enter         open session",
             "Space         mark",
             "i             inspect",
+            "R             register / unregister",
             "r             remove, keep registration",
             "y             yank …",
             "w             worktrees …",
@@ -4281,7 +4286,6 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "PageUp/PageDown        scroll",
             "Enter                  choose",
             "Esc/q                  return to browsing",
-            "Enter/Esc/q            close when done",
         ],
         "{screen}"
     );
@@ -4621,7 +4625,7 @@ fn inventory_dialog_overrides_refresh_atomically_and_keep_all_exit_routes_reacha
             "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n[inventory.keys.normal]\nrefresh = [\"{refresh}\"]\n[inventory.keys.menu]\naccept = [{menu_accept}]\ncancel = [\"Ctrl+e\"]\nhelp = [\"F1\"]\nquit = [\"Ctrl+q\"]\n[inventory.keys.inspection]\naccept = [\"{accept}\"]\ncancel = [\"Ctrl+e\"]\nhelp = [\"F1\"]\nquit = [\"Ctrl+q\"]\n"
         )
     };
-    fs::write(&config, settings("Ctrl+b", "\"Ctrl+a\"", "R")).unwrap();
+    fs::write(&config, settings("Ctrl+b", "\"Ctrl+a\"", "X")).unwrap();
     run_inventory_pty_with_exit(
         support::lager(&home, &config).arg("tui"),
         &[
@@ -4631,7 +4635,7 @@ fn inventory_dialog_overrides_refresh_atomically_and_keep_all_exit_routes_reacha
                 vec![b'j', 1],
             ),
             (vec!["Inspect / alpha", "pair: Ctrl+e close"], vec![2]),
-            (vec!["NORMAL", "absent: INSPECT"], b"R".to_vec()),
+            (vec!["NORMAL", "absent: INSPECT"], b"X".to_vec()),
             (vec!["NORMAL ·", "pair: o refreshes"], b"m\x1bOP".to_vec()),
             (
                 vec!["Keyboard / effective bindings", "pair: Ctrl+e close"],
@@ -6005,6 +6009,283 @@ fn inventory_registers_and_unregisters_the_current_row_without_touching_files() 
     assert_eq!(configs, [registered, &unregistered, &unregistered]);
     assert_eq!(fs::read_to_string(&config).unwrap(), unregistered);
     assert_eq!(checkout_tree(&root), tree);
+}
+
+/// The registration column of each named row on the inventory screen.
+#[cfg(unix)]
+fn registration_column(frame: &str, rows: u16, cols: u16, names: &[&str]) -> Vec<String> {
+    let table = inventory_rows(&screen_text(frame, rows.into(), cols.into()));
+    names
+        .iter()
+        .map(|name| {
+            table
+                .iter()
+                .find(|row| row[0] == *name)
+                .and_then(|row| row.last())
+                .cloned()
+                .unwrap_or_else(|| panic!("no row {name}"))
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_r_toggles_the_current_rows_registration_by_its_kind() {
+    let provider = "[providers.\"github.com\"]\npreset = \"github\"\n";
+    let register = ["register", "git@github.com:org/beta.git"];
+    let unregister = ["unregister", "github.com/org/beta"];
+    for (declarations, before, title, after, cli) in [
+        ("", "unregistered", "Batch / Register", "explicit", register),
+        (
+            "[[repositories]]\nurl = \"git@github.com:org/beta.git\"\n",
+            "explicit",
+            "Batch / Unregister",
+            "unregistered",
+            unregister,
+        ),
+        (
+            "[[repositories]]\nurl = \"github.com/org/*\"\n",
+            "wildcard",
+            "Batch / Unregister",
+            "excluded",
+            unregister,
+        ),
+        (
+            "[[repositories]]\nurl = \"github.com/org/*\"\nexclude = [\"beta\"]\n",
+            "excluded",
+            "Batch / Register",
+            "wildcard",
+            register,
+        ),
+        // The row reads explicit, so R removes the declaration and keeps the exclusion.
+        (
+            "[[repositories]]\nurl = \"git@github.com:org/beta.git\"\n\
+             [[repositories]]\nurl = \"github.com/org/*\"\nexclude = [\"beta\"]\n",
+            "explicit",
+            "Batch / Unregister",
+            "excluded",
+            unregister,
+        ),
+    ] {
+        let temp = temp_dir();
+        let home = temp.path().join("home");
+        let root = home.join("repos");
+        let config = temp.path().join("config.toml");
+        let original = format!("root = \"repos\"\n{provider}{declarations}");
+        fs::write(&config, &original).unwrap();
+        init_repo(&root.join("org/beta"), "git@github.com:org/beta.git", true);
+        let tree = checkout_tree(&root);
+        let mut seen = Vec::new();
+
+        run_inventory_pty_with_exit_observing(
+            support::lager(&home, &config).arg("tui"),
+            &[
+                (
+                    vec!["NORMAL · 1 row", "absent: Scanning", "selected: beta"],
+                    b"R".to_vec(),
+                ),
+                (vec![title, "pair: SUCCEEDED beta"], b"\x1b".to_vec()),
+                (
+                    vec!["NORMAL", "absent: Batch /", "absent: Scanning", after],
+                    b"q".to_vec(),
+                ),
+            ],
+            32,
+            132,
+            0,
+            |action, _, frame| {
+                if matches!(action, 0 | 2) {
+                    seen.push((
+                        registration_column(frame, 32, 132, &["beta"]).remove(0),
+                        fs::read_to_string(&config).unwrap(),
+                    ));
+                }
+            },
+        );
+
+        let expected = cli_config(&home, &original, &cli);
+        assert_ne!(expected, original);
+        assert_eq!(
+            seen,
+            [
+                (before.to_owned(), original.clone()),
+                (after.to_owned(), expected)
+            ],
+            "{before}"
+        );
+        assert_eq!(checkout_tree(&root), tree);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_r_toggles_every_marked_row_by_its_own_registration_in_one_batch() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    let original = "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n\
+                    [[repositories]]\nurl = \"git@github.com:solo/alpha.git\"\n\
+                    [[repositories]]\nurl = \"github.com/org/*\"\nexclude = [\"gamma\"]\n";
+    fs::write(&config, original).unwrap();
+    for (path, origin) in [
+        ("solo/alpha", "git@github.com:solo/alpha.git"),
+        ("org/beta", "git@github.com:org/beta.git"),
+        ("org/gamma", "git@github.com:org/gamma.git"),
+        ("other/delta", "git@github.com:other/delta.git"),
+    ] {
+        init_repo(&root.join(path), origin, true);
+    }
+    let tree = checkout_tree(&root);
+    let names = ["alpha", "beta", "gamma", "delta"];
+    let mut seen = Vec::new();
+
+    run_inventory_pty_with_exit_observing(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 4 rows", "absent: Scanning"],
+                b"kk j j j ".to_vec(),
+            ),
+            (vec!["4 marked"], b"R".to_vec()),
+            (
+                vec![
+                    "CONFIRM",
+                    "Toggle registration / preview",
+                    "github.com/solo/alpha · unregisters",
+                    "github.com/org/beta · unregisters",
+                    "github.com/org/gamma · registers",
+                    "github.com/other/delta · registers",
+                    "Toggle registration 4 targets",
+                ],
+                b"j\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Batch / Toggle registration",
+                    "pair: alpha unregistered",
+                    "pair: beta unregistered",
+                    "pair: gamma registered",
+                    "pair: delta registered",
+                    "Toggle registration: 4 succeeded",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        0,
+        |action, _, frame| {
+            if matches!(action, 0 | 4) {
+                seen.push((
+                    registration_column(frame, 32, 132, &names),
+                    fs::read_to_string(&config).unwrap(),
+                ));
+            }
+        },
+    );
+
+    let expected = [
+        ["unregister", "github.com/org/beta"],
+        ["register", "git@github.com:org/gamma.git"],
+        ["register", "git@github.com:other/delta.git"],
+        ["unregister", "github.com/solo/alpha"],
+    ]
+    .iter()
+    .fold(original.to_owned(), |before, args| {
+        cli_config(&home, &before, args)
+    });
+    assert_eq!(
+        seen,
+        [
+            (
+                vec!["explicit", "wildcard", "excluded", "unregistered"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+                original.to_owned()
+            ),
+            (
+                vec!["unregistered", "excluded", "wildcard", "explicit"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                expected
+            ),
+        ]
+    );
+    assert_eq!(checkout_tree(&root), tree);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_r_shows_in_help_and_the_palette_and_refuses_an_originless_row() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    let original = "root = \"repos\"\n";
+    fs::write(&config, original).unwrap();
+    init_repo(&root.join("org/beta"), "git@github.com:org/beta.git", true);
+    init_repo_without_origin(&root.join("scratch/local"));
+    let mut written = None;
+
+    run_inventory_pty_with_exit_observing(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 2 rows", "absent: Scanning", "selected: beta"],
+                b"?".to_vec(),
+            ),
+            (
+                vec!["Keyboard / effective bindings", "pair: R register"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "absent: Keyboard /"],
+                b"\x10register /".to_vec(),
+            ),
+            (
+                vec!["> register /█", "1 of", "pair: unregister R"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Batch / Register", "pair: SUCCEEDED beta"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "absent: Batch /", "explicit"],
+                b"jR".to_vec(),
+            ),
+            (
+                vec![
+                    "selected: local",
+                    "Register / unregister unavailable: no supported origin observed",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        0,
+        |action, _, _| {
+            if action == 5 {
+                written = Some(fs::read_to_string(&config).unwrap());
+            }
+        },
+    );
+
+    let registered = cli_config(
+        &home,
+        original,
+        &["register", "git@github.com:org/beta.git"],
+    );
+    assert_eq!(written.as_deref(), Some(registered.as_str()));
+    assert_eq!(fs::read_to_string(&config).unwrap(), registered);
 }
 
 #[cfg(unix)]

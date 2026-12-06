@@ -185,7 +185,7 @@ refresh; otherwise it returns `0`. Informational exclusions and deliberate
 cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
-mark the row, Enter for its session, `i` to inspect the selected repository, `y` to yank one of its values, `a` to add a repository by reference, `r` to remove the checkout and keep its registration, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems, `m` for the action menu,
+mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `a` to add a repository by reference, `r` to remove the checkout and keep its registration, `w` for the worktrees of the selected repository, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems, `m` for the action menu,
 Ctrl+p for the palette, and `?` for effective bindings. Esc clears every mark; with
 no mark it clears the search, and with neither it does nothing. Search ranks the rows by repository name and owner, and
 worktree rows by worktree name and branch, best
@@ -219,8 +219,8 @@ and Quit).
 Ctrl+p opens the palette, `Actions · <row>`: a text field over every action the
 menu offers for the selected row, each listed once, with Yank path, Yank remote,
 Yank identity and Yank branch, followed by Toggle display…,
-Only open sessions (with a `[session]` section), Only dirty rows and Clear marks,
-then search. The title counts the
+Only open sessions (with a `[session]` section), Only dirty rows, Clear marks,
+then search, and Register / unregister. The title counts the
 matching ones as `N of M`. Typing filters them with the fuzzy match of search,
 best match first. Up and Down, or Ctrl+p and Ctrl+n, select; Enter runs the
 selected action as its menu entry or its key does; Esc closes the palette. Each line shows
@@ -364,6 +364,16 @@ as done. Otherwise the target is blocked as stale (`stale: origin changed`,
 followed by `after preview`, or `since the action started` for the current row
 alone), nothing is written for it, and the other targets go on. Blocked and
 failed targets are problems; a cancelled preview is not.
+`R` toggles the registration of the current row by what its Registration column
+reads: an `explicit` or `wildcard` row is unregistered, so its declaration goes
+and every matching wildcard excludes it, and an `excluded` or `unregistered` row
+is registered, so it loses its exclusions or gains a declaration. It runs Register
+or Unregister on that row as above; a row without a registration to change, such
+as a path-identified row, reports `Register / unregister unavailable: …`. With
+marks, `R` toggles every marked row by its own registration in one batch titled
+Toggle registration: the preview names each target's change (`registers` or
+`unregisters`), and the config cell of each outcome reads `registered` or
+`unregistered`.
 Repository actions… → Clone only and Clone + register run through the same
 service as `add`, with the same targets, preview and outcomes as above. A clone
 lands at the identity's configured destination. A matching checkout there is a

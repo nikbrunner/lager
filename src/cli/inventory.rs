@@ -1720,6 +1720,16 @@ impl TerminalSession {
                             Some(Action::Add) if view == View::Normal => {
                                 open_add(session, &mut selection);
                             }
+                            Some(Action::ToggleRegistration) if view == View::Normal => {
+                                let row = selection.selected_row(&visible_rows);
+                                toggle_registration(
+                                    session,
+                                    &mut selection,
+                                    &report,
+                                    &visible_rows,
+                                    row,
+                                );
+                            }
                             Some(Action::Session)
                                 if view == View::Normal && session.session_layout.is_some() =>
                             {
@@ -4057,6 +4067,11 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
             row_entries.extend([
                 entry(single(Mark), "mark", &[Mark]),
                 entry(single(Inspect), "inspect", &[Inspect]),
+                entry(
+                    single(ToggleRegistration),
+                    "register / unregister",
+                    &[ToggleRegistration],
+                ),
                 entry(single(Remove), "remove, keep registration", &[Remove]),
                 entry(single(Copy), "yank …", &[Copy]),
                 entry(single(Worktrees), "worktrees …", &[Worktrees]),
@@ -5056,11 +5071,15 @@ fn palette_list(
             (Action::OpenSessions, "Only open sessions"),
             (Action::Dirty, "Only dirty rows"),
             (Action::Clear, "Clear marks, then search"),
+            (Action::ToggleRegistration, TOGGLE_LABEL),
         ]
         .into_iter()
         .filter(|(action, _)| *action != Action::OpenSessions || session.session_layout.is_some())
         .map(|(action, label)| {
             let reason = match (action, &session.hosted) {
+                (Action::ToggleRegistration, _) => {
+                    registration_toggle(row, session).err().map(str::to_owned)
+                }
                 (Action::OpenSessions, Some(Err(reason))) => Some(escape(reason)),
                 (Action::OpenSessions, None) => {
                     Some("the session list has not answered yet".to_owned())
@@ -5750,58 +5769,113 @@ fn activate_menu_entry(
             confirm_removal(session, selection, report, visible_rows, row, action);
             return None;
         }
-        (Entry::Run(action), _) => {
-            let keys = if session.marks.is_empty() {
-                row.map(|row| row.key.clone()).into_iter().collect()
-            } else {
-                session.marks.keys().cloned().collect::<Vec<_>>()
-            };
-            let targets = keys
-                .into_iter()
-                .map(|key| {
-                    let hidden = !visible_rows.iter().any(|row| row.key == key);
-                    match report.rows.iter().find(|row| row.key == key) {
-                        Some(row) if action.clones() => BatchTarget::freeze_clone(
-                            row,
-                            names[&row.key].clone(),
-                            hidden,
-                            action,
-                            &session.config,
-                            &session.root,
-                            &report.rows,
-                            session.complete,
-                            &LocalInventoryFilesystem,
-                        ),
-                        Some(row) => BatchTarget::freeze(
-                            row,
-                            names[&row.key].clone(),
-                            hidden,
-                            action,
-                            &session.config,
-                        ),
-                        None => unlisted_target(key, hidden, &session.home),
-                    }
-                })
-                .collect::<Vec<_>>();
-            // A clone that lands away from the found checkout is previewed even for one row.
-            let direct =
-                session.marks.is_empty() && targets.iter().all(|target| target.elsewhere.is_none());
-            let batch = Batch::new(action, targets);
-            if direct {
-                start_batch(session, selection, batch);
-            } else {
-                selection.preview = Some(batch);
-                selection.preview_fresh = true;
-                selection.preview_focus = 0;
-                selection.preview_scroll = 0;
-                selection.preview_seen = 0;
-            }
+        (Entry::Run(action), row) => {
+            start_or_preview(session, selection, report, visible_rows, row, action);
             None
         }
         _ => None,
     };
     None
 }
+
+/// Freezes `action` over the marks, else over `row`. One row starts at once; marks, and a
+/// clone that lands away from the found checkout, open the preview first.
+fn start_or_preview(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    report: &InventoryReport,
+    visible_rows: &[&model::InventoryRow],
+    row: Option<&model::InventoryRow>,
+    action: BatchAction,
+) {
+    let names = short_names(&report.rows);
+    let keys = if session.marks.is_empty() {
+        row.map(|row| row.key.clone()).into_iter().collect()
+    } else {
+        session.marks.keys().cloned().collect::<Vec<_>>()
+    };
+    let targets = keys
+        .into_iter()
+        .map(|key| {
+            let hidden = !visible_rows.iter().any(|row| row.key == key);
+            match report.rows.iter().find(|row| row.key == key) {
+                Some(row) if action.clones() => BatchTarget::freeze_clone(
+                    row,
+                    names[&row.key].clone(),
+                    hidden,
+                    action,
+                    &session.config,
+                    &session.root,
+                    &report.rows,
+                    session.complete,
+                    &LocalInventoryFilesystem,
+                ),
+                Some(row) => BatchTarget::freeze(
+                    row,
+                    names[&row.key].clone(),
+                    hidden,
+                    action,
+                    &session.config,
+                ),
+                None => unlisted_target(key, hidden, &session.home),
+            }
+        })
+        .collect::<Vec<_>>();
+    let direct =
+        session.marks.is_empty() && targets.iter().all(|target| target.elsewhere.is_none());
+    let batch = Batch::new(action, targets);
+    if direct {
+        start_batch(session, selection, batch);
+    } else {
+        selection.preview = Some(batch);
+        selection.preview_fresh = true;
+        selection.preview_focus = 0;
+        selection.preview_scroll = 0;
+        selection.preview_seen = 0;
+    }
+}
+
+/// What `R` runs: a toggle over every mark, else Unregister on a row that reads explicit or
+/// wildcard and Register on any other, or why the row has no registration to change.
+fn registration_toggle(
+    row: Option<&model::InventoryRow>,
+    session: &InventorySession,
+) -> Result<BatchAction, &'static str> {
+    if !session.marks.is_empty() {
+        return Ok(BatchAction::ToggleRegistration);
+    }
+    let row = row.ok_or("no row")?;
+    match batch::eligibility(row, BatchAction::Register, &session.config) {
+        Eligibility::Unavailable(reason) => Err(reason),
+        _ if matches!(
+            row.registration,
+            model::RegistrationState::Explicit | model::RegistrationState::Wildcard { .. }
+        ) =>
+        {
+            Ok(BatchAction::Unregister)
+        }
+        _ => Ok(BatchAction::Register),
+    }
+}
+
+fn toggle_registration(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    report: &InventoryReport,
+    visible_rows: &[&model::InventoryRow],
+    row: Option<&model::InventoryRow>,
+) {
+    session.message = match registration_toggle(row, session) {
+        Err(reason) => Some(format!("{TOGGLE_LABEL} unavailable: {reason}")),
+        Ok(_) if session.batch_blocked().is_some() => session.batch_blocked().map(str::to_owned),
+        Ok(action) => {
+            start_or_preview(session, selection, report, visible_rows, row, action);
+            None
+        }
+    };
+}
+
+const TOGGLE_LABEL: &str = "Register / unregister";
 
 /// Runs the menu entry of a direct key on the current row or the marks, with the entry's
 /// eligibility: a disabled entry reports its reason instead.
@@ -5946,7 +6020,11 @@ fn run_palette(
     if found.reason.is_none()
         && let Entry::Key(action) = found.entry
     {
-        root_key(session, selection, action);
+        if action == Action::ToggleRegistration {
+            toggle_registration(session, selection, report, visible_rows, row);
+        } else {
+            root_key(session, selection, action);
+        }
         return None;
     }
     let code = run_available(session, selection, report, visible_rows, &list, found);
@@ -6842,6 +6920,16 @@ fn preview_lines(batch: &Batch, home: &Path, width: u16) -> Vec<Line<'static>> {
                 .map_or_else(|| "no identity".to_owned(), escape),
         ];
         detail.extend(reason.map(escape));
+        if batch.action == BatchAction::ToggleRegistration && target.blocked.is_none() {
+            detail.push(
+                if target.registration.registered() {
+                    "unregisters"
+                } else {
+                    "registers"
+                }
+                .to_owned(),
+            );
+        }
         let lossy = batch.action.removes()
             && target.blocked.is_none()
             && target.found
