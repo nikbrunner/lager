@@ -11999,6 +11999,9 @@ fn run_inventory_pty_with_exit_observing(
                         .any(|run| run == under)
                 } else if let Some(absent) = text.strip_prefix("absent: ") {
                     !screen_text(completed_frame, rows as usize, cols as usize).contains(absent)
+                } else if let Some(printed) = text.strip_prefix("printed: ") {
+                    // Also what lager prints after it restored the terminal.
+                    transcript.contains(printed)
                 } else {
                     screen_text(completed_frame, rows as usize, cols as usize).contains(text)
                 }
@@ -17788,22 +17791,22 @@ fn inventory_quit_waits_for_a_running_github_action() {
     );
     let hold = fixture.state.join("hold");
     fs::write(&hold, "").unwrap();
-    let release = hold.clone();
     let transcript = run_inventory_pty_actions_with_hook(
         &mut fixture.command(),
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"A".to_vec()),
             (vec!["Archiving org/demo on github.com…"], b"q".to_vec()),
+            // The held action keeps quitting waiting until the test releases it.
+            (
+                vec!["printed: lager: waiting for the GitHub action on github.com/org/demo"],
+                Vec::new(),
+            ),
         ],
         32,
         132,
-        move |action| {
-            if action == 1 {
-                let release = release.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(500));
-                    fs::remove_file(release).unwrap();
-                });
+        |action| {
+            if action == 2 {
+                fs::remove_file(&hold).unwrap();
             }
         },
     );
@@ -20524,9 +20527,13 @@ fn inventory_without_a_session_section_shows_and_asks_nothing_about_sessions() {
         &mut command,
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"\r".to_vec()),
-            // Gives Enter time to act before the next frame is compared.
-            (vec!["NORMAL · 1 row"], Vec::new()),
-            (vec!["NORMAL · 1 row"], b"?".to_vec()),
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "Open session unavailable: no [session] section in the configuration",
+                ],
+                b"?".to_vec(),
+            ),
             (
                 vec![
                     "Keyboard / effective bindings",
@@ -20547,10 +20554,7 @@ fn inventory_without_a_session_section_shows_and_asks_nothing_about_sessions() {
         132,
         0,
         |action, _, frame| {
-            if action == 1 {
-                std::thread::sleep(Duration::from_millis(300));
-            }
-            if matches!(action, 0 | 2) {
+            if matches!(action, 0 | 1) {
                 frames.push(screen_text(frame, 32, 132));
             }
         },
@@ -21193,15 +21197,16 @@ fn inventory_quit_during_a_github_delete_still_closes_the_ticked_session() {
     steps.extend([
         (vec!["[x] Close session"], b"org/jqk\r".to_vec()),
         (vec!["Deleting org/jqk on github.com…"], b"q".to_vec()),
+        // The held delete keeps quitting waiting until the test releases it.
+        (
+            vec!["printed: lager: waiting for the GitHub action on github.com/org/jqk"],
+            Vec::new(),
+        ),
     ]);
 
     let transcript = run_inventory_pty_with_exit(&mut command, &steps, 32, 132, 0, |action| {
-        if action == 3 {
-            let release = hold.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(500));
-                fs::remove_file(release).unwrap();
-            });
+        if action == 4 {
+            fs::remove_file(&hold).unwrap();
         }
     });
     assert!(
@@ -22108,7 +22113,11 @@ fn inventory_kept_catalogs_show_at_once_on_a_remote_launch_and_never_fetch_with_
                 Vec::new(),
             ),
             (
-                vec!["NORMAL · 6 rows", "bitbucket.org: ready, 1 candidate"],
+                vec![
+                    "NORMAL · 6 rows",
+                    "bitbucket.org: ready, 1 candidate",
+                    "github.com: ready",
+                ],
                 b"q".to_vec(),
             ),
         ],
