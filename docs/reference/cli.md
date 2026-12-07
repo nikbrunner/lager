@@ -142,7 +142,7 @@ status, observed as a checkout's are. Owner, registration and the mark gutter st
 empty; they belong to the repository. A worktree whose directory is gone has no
 row, and the Worktrees popup still lists it as `prunable`. With sessions a
 worktree row shows its own `●`. On a worktree row Enter opens the worktree's
-session, `i` inspects the worktree, `g` starts lazygit in it, `y` yanks
+session, `s` opens the Session popup of the worktree's session, `i` inspects the worktree, `g` starts lazygit in it, `y` yanks
 its path, remote or branch, `d` opens the Delete popup with the worktree as
 its one place, and `w` and `b` open the worktrees and branches of its
 repository. Every other row action answers with one status line,
@@ -684,8 +684,8 @@ shows their count.
 Popup content scrolls independently of its title and effective action hints.
 A popup shows its hints inside its frame, and the hint bar at the bottom of the
 screen stays empty while it is open.
-In Inspect, Help, Toggle display, Yank, Remote, the batch preview, the removal confirmation and the Add preview, q or Esc closes
-the current popup (the Add preview returns to its reference);
+In Inspect, Help, Toggle display, Yank, Remote, the batch preview and the Add
+preview, q or Esc closes the current popup; closing the Add preview closes Add.
 Ctrl-Q quits the app. Normal-mode q quits.
 Configure shortcuts through [inventory key maps](config.md#inventory-key-maps).
 Clone only, Clone + register, Remove only, Remove + unregister, Open in browser,
@@ -732,7 +732,7 @@ The inventory stays open in these cases:
 
 Without an open session, `↵`, `m`, `y` and `d` read `no session open`. While a session opens, Create, Rename and Close read `a session is opening`, and Show takes the reasons of Enter in the table. Without the section `s` says `Session unavailable: no [session] section in the configuration` and opens nothing. A create, rename or close that Rex refuses reads `<Line> unavailable: REASON` while Rex is missing or stopped, and `! <Line> failed: REASON` as a problem when a call fails on a running Rex or the session record cannot be read or written.
 
-When Rex is missing or stopped, its first answer turns the status line into `Sessions unavailable: REASON` until the next refresh, and the marks and the `Enter session` hint stay hidden. A missing Rex does not change the exit status. A list that fails on a running Rex, or a record file that cannot be read, is a problem as well.
+When Rex is missing or stopped, its first answer turns the status line into `Sessions unavailable: REASON` until the next refresh, and the `●` dots and the `Enter session` hint stay hidden. A missing Rex does not change the exit status. A list that fails on a running Rex, or a record file that cannot be read, is a problem as well.
 
 An inventory that quits while a session opens restores the terminal, prints `lager: waiting for session LABEL to open…` on stderr and waits for Rex, so lager records the session. An open makes up to four Rex calls, each cut off after 10 seconds, and keys or signals do not end the wait. Then it prints the session line, or the status line of a failed open after `lager: `, and a failure on a running Rex makes it exit `1`. Without the section the inventory shows nothing about sessions and never calls Rex.
 
@@ -1030,7 +1030,7 @@ The worktree commands print `error:` and `hint:` lines, the session commands pri
 
 ## Sessions
 
-`lager session` opens a checkout as a terminal session in Rex with the tabs and panes of the configured layout. Every pane starts in the checkout. The commands need a [`[session]` section](config.md#session) in the configuration; without one they exit `1` with `error: sessions are not configured; add [session] to CONFIG` and call no Rex. Only `session open`, `--open-session`, `s` in the inventory or the Worktrees popup, and a worktree created from the popup with `[x] Open session` change what Rex shows. Every other call, `session create` and `--create-session` included, leaves Rex's view alone. The [sessions how-to](../how-to/sessions.md) walks through the setup.
+`lager session` opens a checkout as a terminal session in Rex with the tabs and panes of the configured layout. Every pane starts in the checkout. The commands need a [`[session]` section](config.md#session) in the configuration; without one they exit `1` with `error: sessions are not configured; add [session] to CONFIG` and call no Rex. Only `session open`, `--open-session`, Enter on a row of the inventory or the Worktrees popup, Show session in the `s` popup, and a worktree created from the popup with `[x] Open session` change what Rex shows. Every other call, `session create` and `--create-session` included, leaves Rex's view alone. The [sessions how-to](../how-to/sessions.md) walks through the setup.
 
 Lager keeps one session per checkout and finds it again through a record on this machine, never by its label. A session made by hand, or by another tool, is unknown to lager. Every command first asks Rex which sessions are live and forgets the records of the others, so a session closed in Rex is created again on the next `open` or `create`.
 
