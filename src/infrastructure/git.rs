@@ -433,6 +433,13 @@ pub fn inspect_removal(destination: &Path, expected_url: &str) -> Result<Vec<Str
     // The ref warning already names a branch whose commits no remote holds.
     let named = branch.is_ok_and(|branch| unpushed.contains(&format!("branch {}", branch.trim())));
     if git_output(destination, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_err() {
+        // A repository without a single ref holds no commit to lose; a broken ref makes
+        // for-each-ref fail, so it stays unsafe.
+        let empty = git_output(destination, &["for-each-ref", "--count=1"])
+            .is_ok_and(|refs| refs.trim().is_empty());
+        if empty {
+            return Ok(warnings);
+        }
         warnings.push("unsafe branch tip".to_owned());
     }
     if git_output(
@@ -1701,6 +1708,29 @@ mod tests {
         run_git(&clone, &["checkout", "-qb", "local-only"]);
         let no_upstream = super::inspect_removal(&clone, origin.trim()).unwrap();
         assert!(no_upstream.iter().any(|warning| warning == "no upstream"));
+    }
+
+    #[test]
+    fn empty_clone_loses_nothing_until_it_holds_work() {
+        let temp = tempfile::tempdir().unwrap();
+        let remote = temp.path().join("origin.git");
+        let clone = temp.path().join("clone");
+        run_git_args(&["init", "-q", "--bare", remote.to_str().unwrap()]);
+        run_git_args(&[
+            "clone",
+            "-q",
+            remote.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ]);
+        let origin = remote.to_str().unwrap();
+        assert_eq!(
+            super::inspect_removal(&clone, origin).unwrap(),
+            Vec::<String>::new()
+        );
+
+        fs::write(clone.join("new.txt"), "untracked\n").unwrap();
+        let untracked = super::inspect_removal(&clone, origin).unwrap();
+        assert_eq!(untracked, ["untracked files"]);
     }
 
     #[test]
