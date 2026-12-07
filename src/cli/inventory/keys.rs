@@ -247,9 +247,6 @@ impl Action {
     }
 }
 
-/// Defaults that yield to an explicit key of the same mode, as (mode, action, key).
-const LATE_DEFAULTS: [(Mode, Action, &str); 0] = [];
-
 /// The effective keys per mode and action, and the lists the configuration set explicitly.
 pub(super) struct Bindings(
     BTreeMap<Mode, BTreeMap<Action, Vec<(KeyEvent, String)>>>,
@@ -401,19 +398,6 @@ impl Bindings {
                     };
                     map.insert(action, keys.clone());
                     explicit.insert(action, keys.clone());
-                }
-            }
-            let taken = explicit
-                .values()
-                .flatten()
-                .filter_map(|key| parse_key(key).ok())
-                .collect::<Vec<_>>();
-            for (late_mode, action, key) in LATE_DEFAULTS {
-                if late_mode == mode && !explicit.contains_key(&action) {
-                    let event = parse_key(key).expect("late defaults parse");
-                    map.entry(action)
-                        .or_default()
-                        .retain(|default| default != key || !taken.contains(&event));
                 }
             }
             for required in if mode == Mode::Normal {
