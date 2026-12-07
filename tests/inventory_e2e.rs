@@ -5721,9 +5721,10 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 b"\x0e\r".to_vec(),
             ),
             (
-                vec!["Archived repositories included · applies when remote is on"],
-                entry(7),
+                vec!["Include archived unavailable: needs Remotes"],
+                b"\x1b".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Actions ·"], entry(7)),
             (
                 vec!["CREATE", "Create repository", "absent: Actions ·"],
                 b"\x1b".to_vec(),
@@ -6368,7 +6369,7 @@ fn inventory_direct_bindings_cover_marks_copy_open_and_remote_actions() {
             ),
             (
                 vec![
-                    "Archived repositories included · applies when remote is on",
+                    "Include archived unavailable: needs Remotes",
                     "absent: problem",
                 ],
                 b" ".to_vec(),

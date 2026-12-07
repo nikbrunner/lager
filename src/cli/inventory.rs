@@ -5002,7 +5002,7 @@ fn available(
             } else {
                 "[ ] Include archived"
             },
-            None,
+            toggles(session)[2].1.map(str::to_owned),
         ),
         item(
             Entry::ToggleMark,
@@ -5155,10 +5155,12 @@ fn run_entry(
     found: &Available,
 ) -> Option<i32> {
     if let Some(reason) = &found.reason {
-        session.message = Some(format!(
-            "{} unavailable: {reason}",
-            found.label.trim_end_matches('…').trim_end()
-        ));
+        let label = found.label.trim_end_matches('…').trim_end();
+        let label = ["[ ] ", "[x] "]
+            .into_iter()
+            .find_map(|tick| label.strip_prefix(tick))
+            .unwrap_or(label);
+        session.message = Some(format!("{label} unavailable: {reason}"));
         return None;
     }
     let name = row
@@ -5250,13 +5252,8 @@ fn run_entry(
             session.remote.set_include_archived(include);
             session.cached_report = None;
             Some(format!(
-                "Archived repositories {} · {}",
+                "Archived repositories {} · refetching",
                 if include { "included" } else { "hidden" },
-                if session.remote.enabled() {
-                    "refetching"
-                } else {
-                    "applies when remote is on"
-                }
             ))
         }
         (Entry::Copy(field), Some(row)) => {

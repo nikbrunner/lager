@@ -821,7 +821,7 @@ These keys and palette lines control remote discovery:
 | `t r` on | Fetches every configured provider. |
 | Retry failed providers | Fetches the failed providers again and no other. |
 | Ctrl+r | Fetches every provider again; the cached rows stay until the answers arrive. |
-| `t a`, Include archived | Switches the archive preference. While remote discovery is on, the running requests are dropped and every provider is fetched again. |
+| `t a`, Include archived | Switches the archive preference while remote discovery is on: the running requests are dropped and every provider is fetched again. While it is off, both answer `needs Remotes`. |
 | `t r` off | Drops the running requests, hides the rows the providers added and removes their marks, naming them in the status line once the popup closes. The answers and the archive preference stay for the next enable, and the source line reads `remote off · N cached, fetched WHEN`. |
 
 An answer to a request that was dropped by disabling, a refresh or the archive
