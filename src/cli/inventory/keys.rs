@@ -67,6 +67,7 @@ pub(super) enum Action {
     ToggleRegistration,
     Delete,
     Checkout,
+    SessionMenu,
 }
 
 impl Action {
@@ -119,6 +120,7 @@ impl Action {
             Self::ToggleRegistration => "toggle_registration",
             Self::Delete => "delete",
             Self::Checkout => "checkout",
+            Self::SessionMenu => "session_menu",
         }
     }
 
@@ -163,6 +165,7 @@ impl Action {
                     | Self::ToggleDisplay
                     | Self::ToggleRegistration
                     | Self::Delete
+                    | Self::SessionMenu
             ),
             Mode::Filter => matches!(
                 self,
@@ -325,6 +328,7 @@ impl Bindings {
                     (ToggleDisplay, vec!["t"]),
                     (ToggleRegistration, vec!["R"]),
                     (Delete, vec!["d"]),
+                    (SessionMenu, vec!["s"]),
                 ]);
             } else {
                 defaults.extend([

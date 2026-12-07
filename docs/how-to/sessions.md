@@ -50,6 +50,18 @@ A `●` between the mark and the name shows a repository whose primary checkout 
 
 When Rex is missing or not running, the inventory says `Sessions unavailable: …` once, and Enter repeats the reason. Everything else in the inventory keeps working. The [CLI reference](../reference/cli.md#sessions-in-the-inventory) lists every outcome.
 
+## Manage a session from the inventory
+
+Select a repository or a worktree row and press `s`. The Session popup acts on that checkout's session and says whether it is open:
+
+- `c` creates the session without leaving the inventory: `Created session project`.
+- Enter shows the open session, as Enter on the table does.
+- `m` renames it. Type the new label and press Enter; Rex and lager's record both take it: `Renamed session project to Project main`.
+- `y` copies its label.
+- `d` closes it: `Closed session project`.
+
+A line that does not fit stays in the popup with its reason, such as `already open` on `c` or `no session open` on the others. Without a `[session]` section, `s` says so and opens nothing. The palette lists the same lines as Create session, Show session, Rename session, Yank session label and Close session.
+
 ## Create a session for an agent
 
 `create` makes the session and leaves Rex showing what it shows:

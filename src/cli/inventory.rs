@@ -62,6 +62,7 @@ mod delete;
 mod filter;
 mod github;
 mod keys;
+mod session_menu;
 pub(super) mod status;
 mod text;
 mod worktrees;
@@ -259,6 +260,28 @@ type Lookup = (
 /// The providers of a configuration that passed validation.
 fn configured_providers(config: &crate::domain::config::Config) -> ConfiguredProviders {
     ConfiguredProviders::from_config(config).unwrap_or_default()
+}
+
+/// The canonical checkout of a session and its label, or why it has none: the linked worktree at
+/// `path` of the primary at `primary`, else the primary checkout of the repository at `path`.
+fn session_checkout(
+    primary: Option<&Path>,
+    path: &Path,
+) -> impl FnOnce() -> Result<(PathBuf, String), String> + Send + 'static {
+    let (primary, path) = (primary.map(Path::to_path_buf), path.to_path_buf());
+    move || match primary {
+        Some(_) if !path.is_dir() => Err("no checkout at the destination".to_owned()),
+        Some(primary) => Ok((
+            super::session::key(&path),
+            super::session::label(&primary, &path),
+        )),
+        None => {
+            let repository =
+                worktree_service::resolve_repository(&NativeGit, &Filesystem, &path, true)?;
+            let label = super::session::label(&repository.primary, &repository.primary);
+            Ok((repository.primary, label))
+        }
+    }
 }
 
 impl InventorySession {
@@ -553,24 +576,22 @@ impl InventorySession {
     /// UI loop, as the Worktrees popup does.
     fn open_worktree_session(&mut self, primary: &Path, path: &Path) {
         let label = super::session::label(primary, path);
-        let (path, named) = (path.to_path_buf(), label.clone());
-        self.open_checkout(label, None, move || {
-            if !path.is_dir() {
-                return Err("no checkout at the destination".to_owned());
-            }
-            Ok((super::session::key(&path), named))
-        });
+        self.open_checkout(label, None, session_checkout(Some(primary), path));
     }
 
     /// Opens the session of the primary checkout at `path` off the UI loop.
     fn open_session(&mut self, path: &Path) {
-        let path = path.to_path_buf();
-        self.open_checkout(super::session::label(&path, &path), None, move || {
-            let repository =
-                worktree_service::resolve_repository(&NativeGit, &Filesystem, &path, true)?;
-            let label = super::session::label(&repository.primary, &repository.primary);
-            Ok((repository.primary, label))
-        });
+        let label = super::session::label(path, path);
+        self.open_checkout(label, None, session_checkout(None, path));
+    }
+
+    /// Opens the session of `row`'s checkout off the UI loop.
+    fn open_row_session(&mut self, row: &model::InventoryRow) {
+        match (row.worktree_of(), model::working_tree(row)) {
+            (Some(primary), Ok(path)) => self.open_worktree_session(primary, path),
+            (None, Ok(path)) => self.open_session(path),
+            (_, Err(_)) => {}
+        }
     }
 
     /// Opens a session off the UI loop. `checkout` names the canonical checkout and its label,
@@ -1754,6 +1775,29 @@ impl TerminalSession {
                             {
                                 github::key(session, &mut selection, action, key);
                             }
+                            action
+                                if selection.session_rename.is_some()
+                                    && view != View::Help
+                                    && action != Some(Action::Help) =>
+                            {
+                                session_menu::rename_key(session, &mut selection, action, key);
+                            }
+                            Some(Action::SessionMenu) if view == View::Normal => {
+                                let row = selection.selected_row(&visible_rows);
+                                session_menu::open(session, &mut selection, row);
+                            }
+                            action @ (None
+                            | Some(
+                                Action::Cancel | Action::Up | Action::Down | Action::Accept,
+                            )) if view == View::Session => {
+                                session_menu::popup_key(
+                                    session,
+                                    &mut selection,
+                                    &report.rows,
+                                    action,
+                                    key,
+                                );
+                            }
                             Some(Action::Delete) if view == View::Normal => {
                                 let row = selection.selected_row(&visible_rows);
                                 delete::open(
@@ -2799,6 +2843,31 @@ impl TerminalSession {
                             above_status(frame.area(), below_help),
                         );
                     }
+                    View::Session => {
+                        let open = shown.session.as_ref().expect("the s menu is open");
+                        let row = report.rows.iter().find(|row| open.is(row));
+                        let name = row
+                            .map(|row| short_names(&report.rows)[&row.key].clone())
+                            .unwrap_or_default();
+                        session_menu::draw_popup(
+                            frame,
+                            open,
+                            session,
+                            row,
+                            &name,
+                            above_status(frame.area(), below_help),
+                        );
+                    }
+                    View::SessionRenameInput => {
+                        if let Some(dialog) = &shown.session_rename {
+                            session_menu::draw_rename(
+                                frame,
+                                dialog,
+                                session,
+                                above_status(frame.area(), below_help),
+                            );
+                        }
+                    }
                     View::Filter => draw_popup_in(
                         frame,
                         above_status(frame.area(), below_help),
@@ -3070,6 +3139,8 @@ enum View {
     Toggle,
     Yank,
     Remote,
+    Session,
+    SessionRenameInput,
     Filter,
     Problems,
     Preview,
@@ -3098,6 +3169,7 @@ impl View {
             Self::Toggle => "TOGGLE",
             Self::Yank => "YANK",
             Self::Remote => "REMOTE",
+            Self::Session => "SESSION",
             Self::Filter => "FILTER",
             Self::Problems => "PROBLEMS",
             Self::Preview | Self::WorktreePlan | Self::RemoteVisibilityConfirm => "CONFIRM",
@@ -3106,7 +3178,10 @@ impl View {
             Self::Worktrees | Self::WorktreeBlocked => "WORKTREES",
             Self::Batch => "RESULTS",
             Self::Help => "HELP",
-            Self::WorktreeInput | Self::RemoteCreateInput | Self::RemoteRenameInput => "INPUT",
+            Self::WorktreeInput
+            | Self::RemoteCreateInput
+            | Self::RemoteRenameInput
+            | Self::SessionRenameInput => "INPUT",
         }
     }
 
@@ -3115,7 +3190,7 @@ impl View {
             Self::Normal => Mode::Normal,
             Self::Search => Mode::Search,
             Self::Palette => Mode::Palette,
-            Self::Toggle | Self::Yank | Self::Remote | Self::Delete => Mode::Popup,
+            Self::Toggle | Self::Yank | Self::Remote | Self::Session | Self::Delete => Mode::Popup,
             Self::Filter => Mode::Filter,
             Self::Inspect | Self::Problems | Self::Batch | Self::Help | Self::WorktreeBlocked => {
                 Mode::Inspection
@@ -3129,6 +3204,7 @@ impl View {
             | Self::WorktreeInput
             | Self::RemoteCreateInput
             | Self::RemoteRenameInput
+            | Self::SessionRenameInput
             | Self::DeleteName => Mode::Input,
             Self::Worktrees => Mode::Worktrees,
         }
@@ -3893,6 +3969,11 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 entry(single(Copy), "yank …", &[Copy]),
                 entry(single(Remote), "remote …", &[Remote]),
                 entry(single(Lazygit), "lazygit", &[Lazygit]),
+            ]);
+            if sessions {
+                row_entries.push(entry(single(SessionMenu), "session …", &[SessionMenu]));
+            }
+            row_entries.extend([
                 entry(single(Worktrees), "worktrees & branches …", &[Worktrees]),
                 entry(single(Branches), "… on Local", &[Branches]),
             ]);
@@ -4713,6 +4794,8 @@ enum Entry {
     Key(Action),
     /// A line of the Remote popup; the palette runs it as its letter there does.
     Remote(github::Item),
+    /// A line of the Session menu; the palette runs it as its key there does.
+    Session(session_menu::Item),
 }
 
 /// One thing the row, or the marks, can do: whether it applies and why not, and the key that
@@ -4808,16 +4891,11 @@ fn available(
         ),
     ];
     list.extend(session.session_layout.as_ref().map(|_| {
-        let refused = match (row.map(model::working_tree), &session.hosted) {
-            (None, _) => Some("no row".to_owned()),
-            (Some(Err(reason)), _) => Some(reason.to_owned()),
-            (_, Some(Err(reason))) => Some(reason.clone()),
-            _ if session.opening.is_some() => Some("a session is opening".to_owned()),
-            _ if session.running() => Some("a batch is running".to_owned()),
-            _ if session.github.running() => Some("a GitHub action is running".to_owned()),
-            _ => None,
-        };
-        item(Entry::OpenSession, "Open session", refused)
+        item(
+            Entry::OpenSession,
+            "Open session",
+            open_refused(session, row),
+        )
     }));
     list.extend([
         item(Entry::Add, "Add …", None),
@@ -4948,6 +5026,19 @@ fn available(
     list
 }
 
+/// Why the session of `row` cannot be opened or shown now.
+fn open_refused(session: &InventorySession, row: Option<&model::InventoryRow>) -> Option<String> {
+    match (row.map(model::working_tree), &session.hosted) {
+        (None, _) => Some("no row".to_owned()),
+        (Some(Err(reason)), _) => Some(reason.to_owned()),
+        (_, Some(Err(reason))) => Some(reason.clone()),
+        _ if session.opening.is_some() => Some("a session is opening".to_owned()),
+        _ if session.running() => Some("a batch is running".to_owned()),
+        _ if session.github.running() => Some("a GitHub action is running".to_owned()),
+        _ => None,
+    }
+}
+
 /// What the palette lists: every entry, then the normal actions no entry stands for.
 fn palette_list(
     row: Option<&model::InventoryRow>,
@@ -4964,9 +5055,13 @@ fn palette_list(
             (Action::ToggleRegistration, TOGGLE_LABEL),
             (Action::Delete, "Delete …"),
             (Action::Remote, "Remote …"),
+            (Action::SessionMenu, "Session …"),
         ]
         .into_iter()
-        .filter(|(action, _)| *action != Action::OpenSessions || session.session_layout.is_some())
+        .filter(|(action, _)| {
+            !matches!(action, Action::OpenSessions | Action::SessionMenu)
+                || session.session_layout.is_some()
+        })
         .map(|(action, label)| {
             let reason = match (action, &session.hosted) {
                 (Action::ToggleRegistration, _) => {
@@ -4980,6 +5075,7 @@ fn palette_list(
                     }
                     Some(_) => None,
                 },
+                (Action::SessionMenu, _) => row.is_none().then(|| "no row".to_owned()),
                 (Action::OpenSessions, Some(Err(reason))) => Some(escape(reason)),
                 (Action::OpenSessions, None) => {
                     Some("the session list has not answered yet".to_owned())
@@ -5004,6 +5100,23 @@ fn palette_list(
                 available.key = remote
                     .first()
                     .map(|key| format!("{key} {}", line.item.letter()));
+                available
+            }),
+    );
+    // Each Session line once, as its key sequence in the s menu.
+    let menu = session.bindings.keys(Mode::Normal, Action::SessionMenu);
+    list.extend(
+        row.filter(|_| session.session_layout.is_some())
+            .into_iter()
+            .flat_map(|row| session_menu::lines(session, row))
+            .map(|(item, line)| {
+                let mut available = Available::new(
+                    &session.bindings,
+                    Entry::Session(item),
+                    item.palette_label(),
+                    line.err(),
+                );
+                available.key = menu.first().map(|key| format!("{key} {}", item.key()));
                 available
             }),
     );
@@ -5115,11 +5228,7 @@ fn run_entry(
             Err(_) => None,
         },
         (Entry::OpenSession, Some(row)) => {
-            match (row.worktree_of(), model::working_tree(row)) {
-                (Some(primary), Ok(path)) => session.open_worktree_session(primary, path),
-                (None, Ok(path)) => session.open_session(path),
-                (_, Err(_)) => {}
-            }
+            session.open_row_session(row);
             None
         }
         (Entry::Github(github::Act::Delete), row) => {
@@ -5197,6 +5306,14 @@ fn run_entry(
         }
         (Entry::Key(Action::Remote), row) => {
             github::open(session, selection, row);
+            return None;
+        }
+        (Entry::Session(item), row) => {
+            session_menu::run(session, selection, &report.rows, row, item);
+            return None;
+        }
+        (Entry::Key(Action::SessionMenu), row) => {
+            session_menu::open(session, selection, row);
             return None;
         }
         (Entry::Key(action), _) => {
@@ -6534,6 +6651,8 @@ struct Selection {
     toggle_notice: Option<String>,
     yank: Option<Yank>,
     remote: Option<github::Popup>,
+    session: Option<session_menu::Popup>,
+    session_rename: Option<session_menu::Rename>,
     /// The ticked filter values; they last for the run.
     filter: filter::Filter,
     /// The Filter popup is open; its cursor counts values, headings excluded.
@@ -6649,6 +6768,8 @@ impl Selection {
             popup.view()
         } else if let Some(dialog) = &self.github {
             dialog.view()
+        } else if self.session_rename.is_some() {
+            View::SessionRenameInput
         } else if self.filtering {
             View::Filter
         } else if self.palette.is_some() {
@@ -6659,6 +6780,8 @@ impl Selection {
             View::Yank
         } else if self.remote.is_some() {
             View::Remote
+        } else if self.session.is_some() {
+            View::Session
         } else if let Some(add) = &self.add {
             if add.preview.is_some() {
                 View::AddPreview

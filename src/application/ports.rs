@@ -93,6 +93,12 @@ pub trait SessionHost {
     fn show(&self, id: &str) -> Result<(), HostError>;
     /// A session that is already gone counts as closed.
     fn close(&self, id: &str) -> Result<(), HostError>;
+    /// Gives the session the label `label`.
+    fn rename(&self, _id: &str, _label: &str) -> Result<(), HostError> {
+        Err(HostError::Failed(
+            "this session host cannot rename sessions".to_owned(),
+        ))
+    }
 }
 
 /// The session lager created for a checkout, as it was created.

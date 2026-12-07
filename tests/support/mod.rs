@@ -117,10 +117,11 @@ pub fn install_fake_gh(dir: &Path) -> (PathBuf, PathBuf) {
 
 /// Logs its arguments per call to `$REX_ARGS_LOG`, keeps one file per session under
 /// `$REX_STATE/sessions` and the last create script in `$REX_STATE/script.lua`. Its replies,
-/// errors and exit codes follow captures from a real Rex, except `bad-list`'s invented `{}`. A
+/// errors and exit codes follow captures from a real Rex, except `bad-list`'s invented `{}` and
+/// the replies of `session rename`. A
 /// file in `$REX_STATE` switches a mode: `offline` (each refused call is also logged to
 /// `$REX_STATE/answered`), `create-fails`, `slow-create`, `hold-create` (create waits until a
-/// `release` file appears), `bad-list`, `destroy-fails`, `vanished` (destroy answers that the
+/// `release` file appears), `bad-list`, `destroy-fails`, `rename-fails`, `vanished` (destroy answers that the
 /// session is gone while the list still shows it), `no-app`.
 #[allow(dead_code)]
 pub const FAKE_REX: &str = r##"#!/bin/sh
@@ -202,6 +203,17 @@ case "$1 $2 $3" in
     printf ']}\n'
     ;;
   "api call client.perform") printf '{"performed_by":"client:app"}\n' ;;
+  "session rename --")
+    if [ -e "$REX_STATE/rename-fails" ]; then
+      printf '%s\n' 'Error: stream response "control-1" failed: internal error (status=500 code=internal)' >&2
+      exit 1
+    fi
+    if [ ! -e "$sessions/${4#session:}" ]; then
+      printf 'Error: stream response "control-1" failed: session %s not found (status=404 code=session_not_found)\n' "$4" >&2
+      exit 3
+    fi
+    printf 'Renamed %s\n' "$4"
+    ;;
   *) printf 'Error: unexpected rex call: %s\n' "$*" >&2; exit 2 ;;
 esac
 "##;

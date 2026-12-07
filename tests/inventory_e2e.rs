@@ -779,7 +779,7 @@ fn inventory_palette_uses_effective_hints_and_preserves_search_and_selection() {
     fs::create_dir_all(home.join("repos")).unwrap();
     fs::write(
         &config,
-        "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n[[repositories]]\nurl = \"github.com/org/beta\"\n\n[inventory.keys.normal]\npalette = [\"Ctrl+k\"]\nsearch = [\"s\"]\ninspect = [\"I\"]\n",
+        "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n[[repositories]]\nurl = \"github.com/org/beta\"\n\n[inventory.keys.normal]\npalette = [\"Ctrl+k\"]\nsearch = [\"s\"]\ninspect = [\"I\"]\nsession_menu = [\"Ctrl+o\"]\n",
     )
     .unwrap();
 
@@ -4280,6 +4280,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "y             yank …",
             "r             remote …",
             "g             lazygit",
+            "s             session …",
             "w             worktrees & branches …",
             "b             … on Local",
             "",
@@ -4294,7 +4295,6 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "Batch progress",
             "Esc           cancel",
             "Enter/Esc/q   close when done",
-            "",
         ],
         "{screen}"
     );
@@ -19550,7 +19550,9 @@ fn inventory_a_configured_s_searches_and_leaves_the_session_on_enter() {
     let temp = temp_dir();
     let (home, config, _) = worktree_fixture(
         temp.path(),
-        &format!("{SESSION_SECTION}\n[inventory.keys.normal]\nsearch = [\"s\"]\n"),
+        &format!(
+            "{SESSION_SECTION}\n[inventory.keys.normal]\nsearch = [\"s\"]\nsession_menu = [\"Ctrl+o\"]\n"
+        ),
     );
     let (mut command, state) = session_tui(temp.path(), &home, &config);
 
@@ -19578,6 +19580,535 @@ fn inventory_a_configured_s_searches_and_leaves_the_session_on_enter() {
         |_| {},
     );
     assert_eq!(rex_calls(&state, "do - --json"), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_configured_s_alone_collides_with_the_session_menu() {
+    let temp = temp_dir();
+    let (home, config, _) = worktree_fixture(
+        temp.path(),
+        &format!("{SESSION_SECTION}\n[inventory.keys.normal]\nsearch = [\"s\"]\n"),
+    );
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+
+    let transcript = run_inventory_pty_with_exit(&mut command, &[], 24, 80, 1, |_| {});
+    assert!(
+        transcript.contains("[inventory.keys.normal] binds s to search and to session_menu"),
+        "{transcript}"
+    );
+    assert!(!transcript.contains("\x1b[?1049h"), "{transcript}");
+    assert!(!state.join("args.log").exists());
+}
+
+/// The line of `screen` that holds `part`.
+#[cfg(unix)]
+fn line_of<'a>(screen: &'a str, part: &str) -> &'a str {
+    screen
+        .lines()
+        .find(|line| line.contains(part))
+        .unwrap_or_else(|| panic!("no {part:?} in {screen}"))
+}
+
+/// The focused line of `frame`, a reversed run, without its padding.
+#[cfg(unix)]
+fn focused_line(frame: &str, rows: usize, cols: usize) -> Vec<String> {
+    reversed_runs(frame, rows, cols)
+        .into_iter()
+        .map(|run| run.trim().to_owned())
+        .collect()
+}
+
+/// Clipboard stubs beside the fake `rex` that write what they are given to `copied`.
+#[cfg(unix)]
+fn session_clipboard(temp: &std::path::Path, copied: &std::path::Path) {
+    let bin = temp.join("rex/bin");
+    desktop_stubs(
+        &bin,
+        &["pbcopy", "wl-copy", "xclip", "xsel", "clip"],
+        &format!("exec cat > {}", shell_word(copied)),
+    );
+    warm_clipboard_stub(&bin);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_s_menu_creates_yanks_renames_and_closes_the_rows_session() {
+    let temp = temp_dir();
+    let (home, config, _) = worktree_fixture(temp.path(), SESSION_SECTION);
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+    let copied = temp.path().join("copied");
+    session_clipboard(temp.path(), &copied);
+    let records = temp.path().join("lager-test-cache/sessions.json");
+    let mut frames = Vec::new();
+    let mut yanked = Vec::new();
+
+    run_inventory_pty_with_exit_observing(
+        &mut command,
+        &[
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "absent: Scanning",
+                    "pair: Enter session",
+                    "absent: ●",
+                ],
+                b"s".to_vec(),
+            ),
+            (
+                vec![
+                    "SESSION · 1 row",
+                    "Session · core",
+                    "closed",
+                    "c Create session",
+                    "↵ Show session",
+                    "m Rename",
+                    "y Yank label",
+                    "d Close session",
+                    "j/k select · Esc close",
+                ],
+                b"m".to_vec(),
+            ),
+            (
+                vec!["Rename unavailable: no session open", "SESSION · 1 row"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Created session core", "NORMAL · 1 row", "pair: ● core"],
+                b"s".to_vec(),
+            ),
+            (
+                vec!["SESSION · 1 row", "Session · core", "open", "y Yank label"],
+                b"c".to_vec(),
+            ),
+            (
+                vec!["Create session unavailable: already open", "SESSION"],
+                b"y".to_vec(),
+            ),
+            (
+                vec!["Copied session label of core", "NORMAL · 1 row"],
+                b"sm".to_vec(),
+            ),
+            (vec!["Rename session", "INPUT"], b"\x15\r".to_vec()),
+            (
+                vec!["Rejected: a label needs a character"],
+                b"Core main\r".to_vec(),
+            ),
+            (
+                vec!["Renamed session core to Core main", "NORMAL · 1 row"],
+                b"s".to_vec(),
+            ),
+            (vec!["SESSION", "Core main"], b"d".to_vec()),
+            (
+                vec!["Closed session Core main", "NORMAL · 1 row", "absent: ●"],
+                b"s".to_vec(),
+            ),
+            (vec!["SESSION", "closed"], b"\x1b".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: SESSION"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        0,
+        |action, _, frame| {
+            if matches!(action, 1 | 4 | 10) {
+                frames.push((screen_text(frame, 32, 132), focused_line(frame, 32, 132)));
+            }
+            if action == 6 {
+                yanked.push(fs::read(&copied).unwrap());
+            }
+            if action == 10 {
+                let saved = fs::read_to_string(&records).unwrap();
+                assert!(saved.contains("\"label\": \"Core main\""), "{saved}");
+            }
+        },
+    );
+    let [(closed, closed_focus), (open, open_focus), (renamed, _)] = frames.as_slice() else {
+        panic!("expected three frames: {frames:?}");
+    };
+    assert!(
+        line_of(closed, "c Create session").ends_with('│'),
+        "{closed}"
+    );
+    assert!(!line_of(closed, "c Create session").contains("already open"));
+    for line in [
+        "↵ Show session",
+        "m Rename",
+        "y Yank label",
+        "d Close session",
+    ] {
+        assert!(
+            line_of(closed, line).contains("no session open"),
+            "{closed}"
+        );
+    }
+    assert!(
+        closed_focus.iter().any(|run| run == "c Create session"),
+        "{closed_focus:?}"
+    );
+    assert!(
+        line_of(open, "c Create session").contains("already open"),
+        "{open}"
+    );
+    assert!(line_of(open, "y Yank label").contains("core"), "{open}");
+    for line in ["↵ Show session", "m Rename", "d Close session"] {
+        assert!(!line_of(open, line).contains("no session open"), "{open}");
+    }
+    assert!(
+        open_focus.iter().any(|run| run == "↵ Show session"),
+        "{open_focus:?}"
+    );
+    assert!(
+        line_of(renamed, "y Yank label").contains("Core main"),
+        "{renamed}"
+    );
+    assert_eq!(yanked, [b"core".to_vec()]);
+    assert_eq!(rex_calls(&state, "do - --json"), 1);
+    assert_eq!(
+        rex_calls(&state, "session rename -- session:1 Core main"),
+        1
+    );
+    assert_eq!(rex_calls(&state, "session.destroy"), 1);
+    assert_eq!(rex_calls(&state, "client.perform"), 0);
+    let saved = fs::read_to_string(&records).unwrap();
+    assert!(!saved.contains("session:1"), "{saved}");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_s_menu_enter_shows_an_open_session_and_escapes_its_label() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), SESSION_SECTION);
+    create_sessions(temp.path(), &home, &config, &[&core]);
+    let records = temp.path().join("lager-test-cache/sessions.json");
+    let saved = fs::read_to_string(&records).unwrap();
+    fs::write(
+        &records,
+        saved.replace("\"label\": \"core\"", "\"label\": \"core\\u001b[2Jx\""),
+    )
+    .unwrap();
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+
+    let transcript = run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: ● core"],
+                b"?".to_vec(),
+            ),
+            (vec!["This row", "pair: s session"], b"\x1b".to_vec()),
+            (
+                vec!["NORMAL · 1 row", "absent: Keyboard /"],
+                b"\x10session".to_vec(),
+            ),
+            (
+                vec![
+                    "PALETTE",
+                    "Session …",
+                    "pair: s ↵",
+                    "pair: s m",
+                    "pair: s y",
+                    "pair: s d",
+                    "pair: already open",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: PALETTE"], b"s".to_vec()),
+            (
+                vec!["Session · core", "open", "core\\x1b[2Jx"],
+                b"\r".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        0,
+        |_| {},
+    );
+    assert!(
+        after_restore(&transcript)
+            .trim_end()
+            .ends_with("Switched to session core\\x1b[2Jx"),
+        "{transcript:?}"
+    );
+    assert_eq!(rex_calls(&state, "do - --json"), 1);
+    assert_eq!(rex_calls(&state, "client.perform"), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_s_menu_on_a_worktree_row_acts_on_that_worktrees_session() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), SESSION_SECTION);
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"twq".to_vec()),
+            (
+                vec!["NORMAL · 1 row · 2 worktrees", "absent: Toggle display"],
+                b"js".to_vec(),
+            ),
+            (vec!["SESSION", "Session · cold", "closed"], b"c".to_vec()),
+            (
+                vec!["Created session core · Cold", "● ├ cold", "absent: ● core"],
+                b"s".to_vec(),
+            ),
+            (vec!["SESSION", "open", "core · Cold"], b"d".to_vec()),
+            (
+                vec!["Closed session core · Cold", "absent: ●"],
+                b"ks".to_vec(),
+            ),
+            (
+                vec!["SESSION", "Session · core", "closed"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: SESSION"], b"q".to_vec()),
+        ],
+        32,
+        160,
+        0,
+        |action| {
+            if action == 4 {
+                let saved =
+                    fs::read_to_string(temp.path().join("lager-test-cache/sessions.json")).unwrap();
+                let cold =
+                    fs::canonicalize(core.parent().unwrap().join("core.worktrees/cold")).unwrap();
+                assert!(
+                    saved.contains(&format!("{:?}", cold.display().to_string())),
+                    "{saved}"
+                );
+            }
+        },
+    );
+    assert_eq!(rex_calls(&state, "do - --json"), 1);
+    assert_eq!(rex_calls(&state, "session.destroy"), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_s_menu_reports_failed_session_calls_and_keeps_the_record() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), SESSION_SECTION);
+    create_sessions(temp.path(), &home, &config, &[&core]);
+    let records = temp.path().join("lager-test-cache/sessions.json");
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+    let kept = |records: &std::path::Path| {
+        let saved = fs::read_to_string(records).unwrap();
+        assert!(saved.contains("\"label\": \"core\""), "{saved}");
+        assert!(saved.contains("session:1"), "{saved}");
+    };
+
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: ● core"],
+                b"sm".to_vec(),
+            ),
+            (vec!["Rename session core"], b"\x15Broken\r".to_vec()),
+            (
+                vec![
+                    "! Rename failed: stream response \"control-1\" failed: internal error",
+                    "1 problem",
+                ],
+                b"sm".to_vec(),
+            ),
+            (vec!["Rename session core"], b"\x15Gone\r".to_vec()),
+            (
+                vec!["Rename unavailable: no Rex server is running", "absent: ●"],
+                vec![0x12],
+            ),
+            (vec!["NORMAL · 1 row", "pair: ● core"], b"sd".to_vec()),
+            (
+                vec![
+                    "! Close session failed: stream response \"control-1\" failed: internal error",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        1,
+        |action| match action {
+            0 => fs::write(state.join("rename-fails"), "").unwrap(),
+            2 => {
+                kept(&records);
+                fs::remove_file(state.join("rename-fails")).unwrap();
+                fs::write(state.join("offline"), "").unwrap();
+            }
+            4 => {
+                kept(&records);
+                fs::remove_file(state.join("offline")).unwrap();
+            }
+            5 => fs::write(state.join("destroy-fails"), "").unwrap(),
+            6 => kept(&records),
+            _ => {}
+        },
+    );
+    assert_eq!(rex_calls(&state, "session rename -- session:1 Broken"), 1);
+    // Offline, the session list fails first, so the rename never reaches Rex.
+    assert_eq!(rex_calls(&state, "Gone"), 0);
+    assert_eq!(rex_calls(&state, "session.destroy"), 1);
+
+    // A create that Rex refuses records nothing.
+    let temp = temp_dir();
+    let (home, config, _) = worktree_fixture(temp.path(), SESSION_SECTION);
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+    fs::write(state.join("create-fails"), "").unwrap();
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: Enter session"],
+                b"sc".to_vec(),
+            ),
+            (
+                vec![
+                    "! Create session failed: stdin:4: session.create",
+                    "1 problem",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        1,
+        |_| {},
+    );
+    assert_eq!(rex_calls(&state, "do - --json"), 1);
+    let saved =
+        fs::read_to_string(temp.path().join("lager-test-cache/sessions.json")).unwrap_or_default();
+    assert!(!saved.contains("session:"), "{saved}");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_palette_runs_a_session_line() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), SESSION_SECTION);
+    create_sessions(temp.path(), &home, &config, &[&core]);
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: ● core"],
+                b"\x10rename session".to_vec(),
+            ),
+            (vec!["PALETTE", "pair: s m"], b"\r".to_vec()),
+            (
+                vec!["Rename session core", "INPUT", "absent: PALETTE"],
+                b"\x15Via palette\r".to_vec(),
+            ),
+            (
+                vec!["Renamed session core to Via palette", "NORMAL · 1 row"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        0,
+        |_| {},
+    );
+    assert_eq!(
+        rex_calls(&state, "session rename -- session:1 Via palette"),
+        1
+    );
+    let saved = fs::read_to_string(temp.path().join("lager-test-cache/sessions.json")).unwrap();
+    assert!(saved.contains("\"label\": \"Via palette\""), "{saved}");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_s_menu_renames_a_worktrees_session_and_esc_changes_nothing() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), SESSION_SECTION);
+    let cold = core.parent().unwrap().join("core.worktrees/cold");
+    create_sessions(temp.path(), &home, &config, &[&cold]);
+    let records = temp.path().join("lager-test-cache/sessions.json");
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"twq".to_vec()),
+            (
+                vec!["NORMAL · 1 row · 2 worktrees", "● ├ cold"],
+                b"jsm".to_vec(),
+            ),
+            (vec!["Rename session core · Cold", "INPUT"], b"x".to_vec()),
+            (vec!["core · Coldx"], b"\x1b".to_vec()),
+            (
+                vec!["Rename cancelled · nothing changed", "NORMAL"],
+                b"sm".to_vec(),
+            ),
+            (
+                vec!["Rename session core · Cold", "INPUT"],
+                b"\x15Cold fix\r".to_vec(),
+            ),
+            (
+                vec!["Renamed session core · Cold to Cold fix", "NORMAL"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        160,
+        0,
+        |action| {
+            if action == 4 {
+                assert_eq!(rex_calls(&state, "session rename"), 0);
+                let saved = fs::read_to_string(&records).unwrap();
+                assert!(saved.contains("\"label\": \"core · Cold\""), "{saved}");
+            }
+        },
+    );
+    assert_eq!(rex_calls(&state, "session rename"), 1);
+    assert_eq!(rex_calls(&state, "session rename -- session:1 Cold fix"), 1);
+    let saved = fs::read_to_string(&records).unwrap();
+    let key = fs::canonicalize(&cold).unwrap();
+    assert!(
+        saved.contains(&format!("{:?}", key.display().to_string())),
+        "{saved}"
+    );
+    assert!(saved.contains("\"label\": \"Cold fix\""), "{saved}");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_s_says_why_without_a_session_section() {
+    let temp = temp_dir();
+    let (home, config, _) = worktree_fixture(temp.path(), "");
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"s".to_vec()),
+            (
+                vec![
+                    "Session unavailable: no [session] section in the configuration",
+                    "NORMAL · 1 row",
+                ],
+                b"\x10".to_vec(),
+            ),
+            (
+                vec!["PALETTE", "absent: Create session", "absent: Session …"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: PALETTE"], b"?".to_vec()),
+            (
+                vec!["Keyboard / effective bindings", "absent: session …"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: Keyboard /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        0,
+        |_| {},
+    );
+    assert!(!state.join("args.log").exists());
 }
 
 #[cfg(unix)]

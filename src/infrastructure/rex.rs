@@ -142,6 +142,12 @@ impl SessionHost for Rex {
             Err(failure) => Err(failure.error),
         }
     }
+
+    fn rename(&self, id: &str, label: &str) -> Result<(), HostError> {
+        execute(&["session", "rename", "--", id, label], None)
+            .map(|_| ())
+            .map_err(|failure| failure.error)
+    }
 }
 
 fn node(panes: &Panes, cwd: &str) -> Value {
@@ -192,8 +198,21 @@ fn program() -> PathBuf {
 
 const SERVER_APP_REX: &str = "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex";
 
-/// Runs `rex` without starting a server. Exit 4 means no server answered.
+/// Runs `rex` and reads its reply as JSON.
 fn run(args: &[&str], stdin: Option<&str>) -> Result<Value, Failure> {
+    let stdout = execute(args, stdin)?;
+    if stdout.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&stdout).map_err(|error| Failure {
+        exit: None,
+        error: HostError::Failed(format!("rex: {error}")),
+    })
+}
+
+/// Runs `rex` without starting a server and returns its stdout. Exit 4 means no server
+/// answered.
+fn execute(args: &[&str], stdin: Option<&str>) -> Result<String, Failure> {
     let failed = |exit, reason: String| Failure {
         exit,
         error: HostError::Failed(reason),
@@ -259,9 +278,5 @@ fn run(args: &[&str], stdin: Option<&str>) -> Result<Value, Failure> {
             failed(exit, reason)
         });
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if stdout.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-    serde_json::from_str(&stdout).map_err(|error| failed(None, format!("rex: {error}")))
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }

@@ -185,7 +185,7 @@ refresh; otherwise it returns `0`. Informational exclusions and deliberate
 cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
-mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `r` for its remote actions, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees and branches of the selected repository, `b` for the same on its local branches, `g` for lazygit in its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems,
+mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `r` for its remote actions, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees and branches of the selected repository, `b` for the same on its local branches, `g` for lazygit in its checkout, `s` for the session of its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems,
 Ctrl+p for the palette, and `?` for effective bindings. Esc clears every mark; with
 no mark it clears the search, and with neither it does nothing. Search ranks the rows by repository name and owner, and
 worktree rows by worktree name and branch, best
@@ -220,13 +220,15 @@ Help / keybindings, Quit, Clone only, Clone + register,
 Remove only, Remove + unregister, Delete everywhere…, Yank path, Yank remote,
 Yank identity, Yank branch, Retry failed providers, Include archived, Mark this
 row, Toggle display…, Only open sessions (with a `[session]` section), Only
-dirty rows, Clear marks, then search, Register / unregister, Delete …, Remote …
-and the five lines of the Remote popup. The title counts the
+dirty rows, Clear marks, then search, Register / unregister, Delete …, Remote …,
+Session … (with a `[session]` section), the five lines of the Remote popup and,
+with a `[session]` section, the five lines of the Session menu as Create session,
+Show session, Rename session, Yank session label and Close session. The title counts the
 matching ones as `N of M`. Typing filters them with the fuzzy match of search,
 best match first. Up and Down, or Ctrl+p and Ctrl+n, select; Enter runs the
 selected action as its key does; Esc closes the palette. Each line shows
 the action's normal-mode key on the right, as the key map binds it, and nothing
-for an action without one; a yank or a Remote line shows its two keys, such as `y p` or `r o`. A disabled action stays in the list, dimmed, with
+for an action without one; a yank, a Remote or a Session line shows its two keys, such as `y p`, `r o` or `s c`. A disabled action stays in the list, dimmed, with
 its reason in place of the key; Enter on it reports the reason on the status
 line and the palette stays open.
 `f` or Filter… opens a popup that narrows the rows by property. Changes offers
@@ -667,7 +669,7 @@ Non-TTY use exits `2`; fatal startup/configuration errors exit `1`.
 
 #### Sessions in the inventory
 
-With a [`[session]` section](config.md#session) the inventory opens the session of a repository or a linked worktree. A `●` after the mark gutter shows that the row's own checkout has a live session: on a repository row its primary checkout, on a worktree row the worktree. Lager asks Rex for its sessions in the background when the inventory starts, on every refresh and after an open that failed. The `●` dots and the `Enter session` hint appear once Rex has answered.
+With a [`[session]` section](config.md#session) the inventory opens the session of a repository or a linked worktree. A `●` after the mark gutter shows that the row's own checkout has a live session: on a repository row its primary checkout, on a worktree row the worktree. Lager asks Rex for its sessions in the background when the inventory starts, on every refresh, after an open that failed and after a create, rename or close from the Session menu. The `●` dots and the `Enter session` hint appear once Rex has answered.
 
 Enter or Open session in the palette opens the session of the selected row, with the status `Opening session LABEL…`. Without the section Enter says `Open session unavailable: no [session] section in the configuration`. On a worktree row it is the worktree's session, as Enter in the Worktrees popup opens it. The table keeps answering keys while Rex works. When the session is open, the inventory closes with the exit status of a normal quit and prints one line after the terminal is restored:
 
@@ -685,6 +687,16 @@ The inventory stays open in these cases:
 | A batch or a GitHub action is running | `Open session unavailable: a batch is running` or `a GitHub action is running` | No |
 | Rex is missing or stopped | `Open session unavailable: REASON` | No |
 | A call fails on a running Rex, or the session record cannot be read or written | `! Open session failed: REASON` | Yes |
+
+`s` opens Session, `Session · <row>` with `open` or `closed` on the right: the session of the row's checkout, on a worktree row the worktree's. Its five lines each have a fixed key and show the reason they are refused, dimmed. The popup opens on its first line that applies; `j`/`k` select a line, Enter runs it, and Esc or `q` closes the popup. A letter runs its line; a refused line answers `<Line> unavailable: REASON` and the popup stays open. Every line needs the session list: before Rex has answered it reads `the session list has not answered yet`, and while Rex is missing or stopped it gives Rex's reason.
+
+- `c` Create session creates the session without showing it, as `lager session create` does, and reads `Created session LABEL`. While a session is open it reads `already open`.
+- `↵` Show session shows the open session as Enter in the table does: the inventory closes with `Switched to session LABEL`.
+- `m` Rename opens a field with the session's label. Enter renames the session in Rex (`rex session rename`) and in lager's session record and reads `Renamed session OLD to NEW`; Esc reads `Rename cancelled · nothing changed`. Control characters are dropped, and a label with no character left is rejected.
+- `y` Yank label shows the label and puts it on the clipboard: `Copied session label of <row>`.
+- `d` Close session closes the session, as `lager session close` does, and reads `Closed session LABEL`.
+
+Without an open session, `↵`, `m`, `y` and `d` read `no session open`. While a session opens, Create, Rename and Close read `a session is opening`, and Show takes the reasons of Enter in the table. Without the section `s` says `Session unavailable: no [session] section in the configuration` and opens nothing. A create, rename or close that Rex refuses reads `<Line> unavailable: REASON` while Rex is missing or stopped, and `! <Line> failed: REASON` as a problem when a call fails on a running Rex or the session record cannot be read or written.
 
 When Rex is missing or stopped, its first answer turns the status line into `Sessions unavailable: REASON` until the next refresh, and the marks and the `Enter session` hint stay hidden. A missing Rex does not change the exit status. A list that fails on a running Rex, or a record file that cannot be read, is a problem as well.
 

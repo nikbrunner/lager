@@ -55,6 +55,11 @@ pub fn label(repository: &str, worktree: Option<&str>) -> String {
             }
         }
     };
+    tidy(&label)
+}
+
+/// `label` without control characters, cut to the host's limit and trimmed.
+pub fn tidy(label: &str) -> String {
     let mut label: String = label.chars().filter(|c| !c.is_control()).collect();
     let mut end = label.len().min(LABEL_BYTES);
     while !label.is_char_boundary(end) {
@@ -170,6 +175,25 @@ pub fn close<H: SessionHost, R: SessionRecords>(
     Ok(Some(recorded))
 }
 
+/// Renames the session of `checkout` to `label` on the host and in its record; `None` when
+/// it has none. A failed rename leaves the record as it was.
+pub fn rename<H: SessionHost, R: SessionRecords>(
+    host: &H,
+    records: &R,
+    checkout: &Path,
+    label: &str,
+) -> Result<Option<Recorded>, SessionError> {
+    flatten(records.update(|records| {
+        prune(host, records)?;
+        let Some(recorded) = records.get_mut(checkout) else {
+            return Ok(None);
+        };
+        host.rename(&recorded.id, label)?;
+        recorded.label = label.to_owned();
+        Ok(Some(recorded.clone()))
+    }))
+}
+
 /// Every checkout with a live session.
 pub fn list<H: SessionHost, R: SessionRecords>(
     host: &H,
@@ -183,7 +207,93 @@ pub fn list<H: SessionHost, R: SessionRecords>(
 
 #[cfg(test)]
 mod tests {
-    use super::label;
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    use super::{SessionError, label, rename};
+    use crate::application::ports::{
+        HostError, HostSession, Recorded, SessionHost, SessionRecords,
+    };
+    use crate::domain::session::Layout;
+
+    /// A host with the one live session `s1` whose rename answers `answer`.
+    struct Host {
+        answer: Result<(), HostError>,
+    }
+
+    impl SessionHost for Host {
+        fn live(&self) -> Result<Vec<String>, HostError> {
+            Ok(vec!["s1".to_owned()])
+        }
+
+        fn create(&self, _: &str, _: &Path, _: &Layout) -> Result<HostSession, HostError> {
+            unreachable!("rename never creates")
+        }
+
+        fn show(&self, _: &str) -> Result<(), HostError> {
+            unreachable!("rename never shows")
+        }
+
+        fn close(&self, _: &str) -> Result<(), HostError> {
+            unreachable!("rename never closes")
+        }
+
+        fn rename(&self, id: &str, _: &str) -> Result<(), HostError> {
+            assert_eq!(id, "s1");
+            self.answer.clone()
+        }
+    }
+
+    struct Records(RefCell<BTreeMap<PathBuf, Recorded>>);
+
+    impl SessionRecords for Records {
+        fn update<T>(
+            &self,
+            change: impl FnOnce(&mut BTreeMap<PathBuf, Recorded>) -> T,
+        ) -> Result<T, String> {
+            Ok(change(&mut self.0.borrow_mut()))
+        }
+    }
+
+    fn records() -> Records {
+        let recorded = Recorded {
+            id: "s1".to_owned(),
+            label: "core".to_owned(),
+            tabs: Vec::new(),
+        };
+        Records(RefCell::new([(PathBuf::from("/core"), recorded)].into()))
+    }
+
+    #[test]
+    fn a_rename_updates_the_record_and_a_failed_one_leaves_it() {
+        let saved = records();
+        let renamed = rename(
+            &Host { answer: Ok(()) },
+            &saved,
+            Path::new("/core"),
+            "Core main",
+        )
+        .expect("the host renames");
+        assert_eq!(
+            renamed.map(|recorded| recorded.label),
+            Some("Core main".to_owned())
+        );
+        assert_eq!(saved.0.borrow()[Path::new("/core")].label, "Core main");
+
+        let saved = records();
+        let failed = Host {
+            answer: Err(HostError::Failed("refused".to_owned())),
+        };
+        assert_eq!(
+            rename(&failed, &saved, Path::new("/core"), "Core main"),
+            Err(SessionError::Host(HostError::Failed("refused".to_owned())))
+        );
+        assert_eq!(saved.0.borrow()[Path::new("/core")].label, "core");
+
+        let none = rename(&Host { answer: Ok(()) }, &saved, Path::new("/other"), "x");
+        assert_eq!(none, Ok(None));
+    }
 
     #[test]
     fn a_label_names_the_repository_and_the_worktree_in_words() {

@@ -1248,7 +1248,7 @@ pub(super) fn text_line(text: &TextInput, focused: bool, placeholder: &str) -> L
     }
 }
 
-fn rejected_line(rejected: &Option<String>) -> Option<Line<'static>> {
+pub(super) fn rejected_line(rejected: &Option<String>) -> Option<Line<'static>> {
     rejected
         .as_ref()
         .map(|reason| Line::styled(format!("Rejected: {}", escape(reason)), tint(Color::Red)))
