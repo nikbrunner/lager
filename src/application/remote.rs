@@ -1639,8 +1639,13 @@ mod tests {
         let next = settled("api two");
         remote.reconfigure(next.clone(), Vec::new());
         stub.answer(0, Ok(vec![member("a.example/org/late")]));
-        std::thread::sleep(Duration::from_millis(20));
-        assert_eq!(remote.poll(), (false, Vec::new()));
+        // Polls until the answer arrived, so the assertions see it dropped.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while remote.running > 0 {
+            assert_eq!(remote.poll(), (false, Vec::new()));
+            assert!(Instant::now() < deadline, "the answer did not arrive");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let provider = &remote.providers()["a.example"];
         assert_eq!(provider.phase, ProviderPhase::Idle);
         assert!(provider.config_changed);
