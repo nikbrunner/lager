@@ -208,7 +208,10 @@ before it, and Ctrl+u everything before it. A key that `[inventory.keys.search]`
 `[inventory.keys.input]` binds to an action acts as that action instead of editing.
 A marked row shows `▌` in the gutter before its name and a tinted background; under
 `NO_COLOR` the `▌` alone shows the mark. The selected row stays reversed and keeps its `▌`.
-While marks exist the hint footer leads with the clear key, `Esc clear marks` by default.
+While marks exist the hint footer leads with the clear key and lists the keys
+that act on marks, two spaces apart:
+`Esc clear marks  Space mark  R register  d delete  y yank  Ctrl+p palette  ? help  q quit`
+by default.
 Marks survive search, filter and refresh while their exact target remains; the search
 row shows the marked and hidden-marked counts, and the status line reports marks
 removed with a vanished entry. Wildcard pattern rows and worktree rows cannot be marked.

@@ -3405,12 +3405,21 @@ fn footer_widget(
         ]
         .map(|(action, label)| (first(Mode::Normal, action), label))
         .to_vec(),
+        // While marks exist the footer leads with the clear key and lists what acts on marks.
+        View::Normal if marked => [
+            (Action::Clear, "clear marks"),
+            (Action::Mark, "mark"),
+            (Action::ToggleRegistration, "register"),
+            (Action::Delete, "delete"),
+            (Action::Copy, "yank"),
+            (Action::Palette, "palette"),
+            (Action::Help, "help"),
+            (Action::Quit, "quit"),
+        ]
+        .map(|(action, label)| (first(Mode::Normal, action), label))
+        .to_vec(),
         View::Normal => {
-            let mut items = Vec::new();
-            if marked {
-                items.push((first(Mode::Normal, Action::Clear), "clear marks"));
-            }
-            items.push((rows_hint(bindings, Mode::Normal), "rows"));
+            let mut items = vec![(rows_hint(bindings, Mode::Normal), "rows")];
             items.extend(
                 [
                     (Action::Search, "search"),
@@ -3445,7 +3454,8 @@ fn footer_widget(
     };
     // Least needed first; exit, help, the palette and clear marks always stay visible.
     for dropped in [
-        "session", "mark", "delete", "yank", "add", "rows", "refresh", "search", "inspect",
+        "session", "mark", "register", "delete", "yank", "add", "rows", "refresh", "search",
+        "inspect",
     ] {
         if width_of(&items) <= usize::from(width) {
             break;

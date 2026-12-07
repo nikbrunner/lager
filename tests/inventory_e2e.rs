@@ -5107,12 +5107,12 @@ fn inventory_a_marked_row_shows_a_gutter_marker_on_a_tinted_row_and_keeps_it_whe
             .all(|(column, (_, reversed, tinted))| *tinted == (column != 2) && !reversed),
         "the marked row is tinted across its width, its gutter cell aside:\n{screen}"
     );
-    assert!(
-        screen
-            .lines()
-            .last()
-            .is_some_and(|footer| footer.starts_with("  Esc clear marks  ")),
-        "while marks exist the footer leads with the clear key:\n{screen}"
+    assert_eq!(
+        screen.lines().last().map(str::trim_end),
+        Some(
+            "  Esc clear marks  Space mark  R register  d delete  y yank  Ctrl+p palette  ? help  q quit"
+        ),
+        "while marks exist the footer leads with the clear key and lists what acts on marks:\n{screen}"
     );
     assert_eq!(
         beta[2].0, ' ',
