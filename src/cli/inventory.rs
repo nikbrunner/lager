@@ -6798,6 +6798,30 @@ impl Selection {
         }
     }
 
+    /// Closes every popup the batch view ranks below, so a batch that starts on its own shows
+    /// and takes the keys. What turning Remotes off hid goes to the status line.
+    fn close_popups(&mut self, session: &mut InventorySession) {
+        self.help = false;
+        self.delete = None;
+        self.worktrees = None;
+        self.github = None;
+        self.session_rename = None;
+        self.filtering = false;
+        self.palette = None;
+        self.toggle = None;
+        self.yank = None;
+        self.remote = None;
+        self.session = None;
+        self.add = None;
+        self.preview = None;
+        if let Some(notice) = self.toggle_notice.take() {
+            session.message = Some(match session.message.take() {
+                Some(message) => format!("{message} · {notice}"),
+                None => notice,
+            });
+        }
+    }
+
     fn palette_row<'a>(&self, rows: &'a [model::InventoryRow]) -> Option<&'a model::InventoryRow> {
         let key = self.palette.as_ref()?.target.as_ref()?;
         rows.iter().find(|row| &row.key == key)

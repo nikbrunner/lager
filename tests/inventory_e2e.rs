@@ -16428,6 +16428,66 @@ fn inventory_c_creates_a_github_repository_and_clones_it_into_a_new_row() {
     assert!(fixture.config_text().contains("org/demo"));
 }
 
+/// The batch view is modal: the clone that follows a finished create closes a popup opened
+/// while GitHub worked.
+#[cfg(unix)]
+#[test]
+fn inventory_c_clone_after_a_create_closes_a_popup_opened_meanwhile() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    let hold = fixture.state.join("hold-create");
+    fs::write(&hold, "").unwrap();
+    let remotes = fixture.temp.path().join("remotes");
+    let remote = remotes.join("org/demo.git");
+    fs::create_dir_all(&remote).unwrap();
+    run_git(&remote, &["init", "--bare", "-q"]);
+    let gitconfig = fixture.temp.path().join("gitconfig");
+    fs::write(
+        &gitconfig,
+        format!(
+            "[url \"file://{}/\"]\n    insteadOf = git@github.com:\n",
+            remotes.display()
+        ),
+    )
+    .unwrap();
+    let mut command = fixture.command();
+    command.env("GIT_CONFIG_GLOBAL", &gitconfig);
+    run_inventory_pty_actions_with_hook(
+        &mut command,
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (vec!["CREATE", "Create repository"], b"org\tdemo".to_vec()),
+            (vec!["demo█"], b"\r".to_vec()),
+            (
+                vec!["Creating org/demo on github.com…", "absent: CREATE"],
+                b"\x10".to_vec(),
+            ),
+            // GitHub answers while the palette is open.
+            (vec!["PALETTE"], b"x".to_vec()),
+            (
+                vec![
+                    "Batch / Clone + register",
+                    "pair: SUCCEEDED github.com/org/demo",
+                    "absent: PALETTE",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Batch /", "explicit"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        |index| {
+            if index == 4 {
+                fs::remove_file(&hold).unwrap();
+            }
+        },
+    );
+    assert!(fixture.home.join("repos/org/demo/.git").is_dir());
+    assert!(fixture.config_text().contains("org/demo"));
+}
+
 #[cfg(unix)]
 #[test]
 fn inventory_c_creates_a_local_only_repository_without_a_provider() {

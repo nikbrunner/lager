@@ -1109,6 +1109,7 @@ fn clone_created(
             } else {
                 preview.target(escape(identity))
             };
+            selection.close_popups(session);
             start_batch(
                 session,
                 selection,

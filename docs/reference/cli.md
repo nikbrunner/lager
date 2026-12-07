@@ -281,7 +281,8 @@ Remote creates the repository on the first host whose `github` provider has
 public; the title then reads `on GitHub`. Clone shows the checkout path, and
 Register declares the repository. With Remote ticked, Enter creates the
 repository on GitHub, then clones it, registers it, or both, through the batch
-Add uses; with neither ticked it only creates. Clone and Register need Remote
+Add uses; with neither ticked it only creates. That batch closes any popup
+opened while GitHub worked. Clone and Register need Remote
 and read `needs Remote` while it is off. Without Remote the title reads `local
 only`, and Enter runs `git init` at `<root>/<owner>/<name>`, which the form shows
 as `git init at PATH`; the status line reads `Created OWNER/NAME at PATH`. The

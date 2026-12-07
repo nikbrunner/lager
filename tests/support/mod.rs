@@ -56,6 +56,7 @@ case "$1 $2" in
   "repo unarchive") printf 'false' > "$GH_STATE/archived" ;;
   "repo edit") printf '%s' "$5" | tr 'a-z' 'A-Z' > "$GH_STATE/visibility" ;;
   "repo create")
+    while [ -e "$GH_STATE/hold-create" ]; do sleep 0.05; done
     # Stands in for --source DIR --remote origin --push.
     source=""; previous=""
     for arg in "$@"; do
