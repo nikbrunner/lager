@@ -20,7 +20,7 @@ Lager selects the configuration path in this order:
 | `register` | `register [REPOSITORY]... [--post-clone CMD] [--include-archived]` | Declares repositories or wildcards. A hook belongs to an explicit declaration. |
 | `unregister` | `unregister [REPOSITORY]... [--include-archived]` | Removes explicit declarations, or excludes concrete members from matching wildcards. |
 | `add` | `add [REPOSITORY]... [--register\|--no-register] [--post-clone CMD] [--include-archived]` | Creates local checkouts. A checkout already at the destination is a no-op that prints `Already cloned REPOSITORY` on stderr. `--post-clone` implies `--register`. |
-| `create` | `create <REPOSITORY> [--public] [--description TEXT] [--readme] [--gitignore TEMPLATE] [--license LICENSE] [--template OWNER/REPO] [--local] [--from DIR] [--register\|--no-register] [--post-clone CMD]` | Creates a repository on GitHub, or with `--local` on this machine only, and checks it out. See [`create`](#create). |
+| `create` | `create <REPOSITORY> [--public] [--description TEXT] [--readme] [--gitignore TEMPLATE] [--license LICENSE] [--template OWNER/REPO] [--no-clone] [--local] [--from DIR] [--register\|--no-register] [--post-clone CMD]` | Creates a repository on GitHub, or with `--local` on this machine only, and checks it out. See [`create`](#create). |
 | `remove` | `remove [REPOSITORY]... [--unregister\|--keep-registered] [--yes] [--force] [--close-session]` | Permanently deletes validated local checkouts. `--force` accepts local-state warnings only. `--close-session` closes each removed checkout's session; see [Sessions on `remove` of a checkout](#sessions-on-remove-of-a-checkout). |
 | `ensure` | `ensure [--include-archived]` | Creates missing effective declarations sequentially. It never pulls or resets an existing checkout. |
 | `hook` | `hook [REPOSITORY]...` | Runs hooks for explicit declarations. Without repositories, it selects explicit declarations. |
@@ -71,7 +71,7 @@ of embedding credentials. See [configuration](config.md) for loaded-config behav
 | `remove` without repositories | Uses `fzf` to select local checkouts that have an `origin`; guards run after selection. Outside a TTY, after the flag check, it exits `2` with `lager: remove requires a repository outside a TTY` and starts no `fzf`. |
 | Interactive `register` without `--post-clone` | Asks whether to add a hook for each repository, default no. |
 | Interactive `add` without a registration choice | Asks whether to register each successful checkout, default yes, then offers its hook. |
-| Interactive `create` without a registration choice | Asks whether to register the new repository, default yes, then offers its hook, before anything is created. |
+| Interactive `create` without a registration choice | Without `--local`, asks before anything is created whether to register the new repository, default yes, then offers its hook. With `--no-clone` it asks only whether to register. |
 | Interactive `remove` without `--yes` | Asks to remove each existing checkout, default no. |
 | Interactive `remove` without a registration choice | Asks whether to unregister after successful or absent disk removal, default yes. |
 | `status` without `--remote` | Reads configuration and disk only. Wildcard members appear only where a checkout exists. |
@@ -95,8 +95,8 @@ all-or-nothing clone batches.
 
 ```text
 lager create <REPOSITORY> [--public] [--description TEXT] [--readme] [--gitignore TEMPLATE]
-             [--license LICENSE] [--template OWNER/REPO] [--local] [--from DIR]
-             [--register|--no-register] [--post-clone CMD]
+             [--license LICENSE] [--template OWNER/REPO] [--no-clone] [--local]
+             [--from DIR] [--register|--no-register] [--post-clone CMD]
 ```
 
 `create` makes one repository. `REPOSITORY` is exactly one `owner/name` reference, parsed as every other command parses one; `owner/name` is on `github.com`. A wildcard, a name with more or fewer than two segments, or a leading `-` is refused.
@@ -111,6 +111,7 @@ On GitHub, `create` needs `create` in the provider's [`remote_actions`](config.m
 | `--gitignore TEMPLATE` | Starts the repository with the named `.gitignore` template, such as `Rust`. |
 | `--license LICENSE` | Starts the repository with the named license, such as `mit`. |
 | `--template OWNER/REPO` | Makes the repository from a template repository on the same host. |
+| `--no-clone` | Creates the repository on GitHub and does not clone it. `--register` still declares it, without a checkout. |
 | `--local` | Runs `git init` at `<root>/<owner>/<name>` and creates nothing on GitHub. |
 | `--from DIR` | Publishes the repository in `DIR` instead of creating an empty one. |
 | `--register`, `--no-register`, `--post-clone CMD` | As on `add`: declare the repository, do not, or declare it and run `CMD` in the new checkout. |
@@ -119,9 +120,11 @@ Each value reaches `gh` as one argument, such as `--gitignore=Rust`, so a value 
 
 `--template` conflicts with `--readme`, `--gitignore` and `--license`, because GitHub takes those from the template. Lager reads the template with `gh repo view` before it creates anything, and refuses a template it cannot read with `template OWNER/REPO not found or not readable on HOST`, exit `1`.
 
-`--from DIR` publishes the Git repository at `DIR`, which needs a commit and no remote. It sets `origin`, pushes, moves `DIR` into its checkout path and declares it as `--register` or `--post-clone` ask; it clones nothing. It takes `--public` and `--description`, and conflicts with `--local`, `--readme`, `--gitignore`, `--license` and `--template`. Output is `REPOSITORY: published`. A `DIR` that is not ready, such as one with no commit, with a remote, or inside the root, is refused before GitHub is touched.
+`--no-clone` creates the repository on GitHub and stops there: no checkout appears under the root. `--register` then declares the repository without a checkout and prints `added`; `--no-register` declares nothing. Outside a terminal one of the two is required, and in a terminal `create` asks whether to register. `--no-clone` conflicts with `--local`, `--from` and `--post-clone`, since there is no checkout to run a hook in.
 
-`--local` needs no provider and no `create` in `remote_actions`. It checks the reference and the destination as the other forms do, creates `<root>/<owner>/<name>` with `git init`, and prints `REPOSITORY: created PATH`. The repository has no origin and no declaration; a clone and a declaration need a remote. `--local` conflicts with `--public`, `--description`, `--readme`, `--gitignore`, `--license`, `--template`, `--from`, `--register`, `--no-register` and `--post-clone`. Outside a terminal it needs no registration flag.
+`--from DIR` publishes the Git repository at `DIR`, which needs a commit and no remote. It sets `origin`, pushes, moves `DIR` into its checkout path and declares it as `--register` or `--post-clone` ask; it clones nothing. It takes `--public` and `--description`, and conflicts with `--local`, `--readme`, `--gitignore`, `--license`, `--template` and `--no-clone`. Output is `REPOSITORY: published`. A `DIR` that is not ready, such as one with no commit, with a remote, or inside the root, is refused before GitHub is touched.
+
+`--local` needs no provider and no `create` in `remote_actions`. It checks the reference and the destination as the other forms do, creates `<root>/<owner>/<name>` with `git init`, and prints `REPOSITORY: created PATH`. The repository has no origin and no declaration; a clone and a declaration need a remote. `--local` conflicts with `--public`, `--description`, `--readme`, `--gitignore`, `--license`, `--template`, `--no-clone`, `--from`, `--register`, `--no-register` and `--post-clone`. Outside a terminal it needs no registration flag.
 
 Without `--local`, `create` asks in a terminal whether to register, default yes, before it touches GitHub, so cancelling creates nothing. Outside a terminal it requires exactly one of `--register` or `--no-register`, unless `--post-clone` supplies registration, and exits `2` without it. A clone that fails after the repository was created exits `1` and names the repository and the `lager add` command that finishes the job.
 

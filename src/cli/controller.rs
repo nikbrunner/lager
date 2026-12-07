@@ -400,15 +400,17 @@ fn add(
     }
 }
 
-/// The answers `create` would ask for after cloning: whether to register, and which post_clone.
+/// The answers `create` would ask for after cloning: whether to register, and with `hook` which
+/// post_clone.
 fn registration_before_create(
     interaction: &mut dyn Interaction,
     repository: &str,
+    hook: bool,
 ) -> Result<(bool, Option<String>), i32> {
     interaction
         .confirm(&format!("Register {repository}?"), true)
         .and_then(|register| {
-            if register {
+            if register && hook {
                 crate::application::registry::registration_choice(
                     repository,
                     None,
@@ -417,7 +419,7 @@ fn registration_before_create(
                 )
                 .map(|post_clone| (true, post_clone))
             } else {
-                Ok((false, None))
+                Ok((register, None))
             }
         })
         .map_err(|error| match error {
@@ -523,7 +525,7 @@ fn create_repository(
     };
     // Asked before GitHub is touched, so cancelling creates nothing.
     let (register, post_clone) = if interactive && unchosen {
-        match registration_before_create(interaction, &args.repository) {
+        match registration_before_create(interaction, &args.repository, !args.no_clone) {
             Ok(choice) => choice,
             Err(code) => return code,
         }
@@ -554,6 +556,34 @@ fn create_repository(
         return match result {
             Ok(()) => 0,
             Err(error) => report_remote(&args.repository, Err(error)),
+        };
+    }
+    if args.no_clone {
+        if !register {
+            return 0;
+        }
+        return match store.register(path, std::slice::from_ref(&args.repository), None) {
+            Ok(results) => {
+                for result in results {
+                    println!(
+                        "{}",
+                        match result {
+                            ports::Mutation::Changed => "added",
+                            ports::Mutation::Noop => "already managed",
+                        }
+                    );
+                }
+                0
+            }
+            Err(error) => {
+                eprintln!(
+                    "lager: {}",
+                    escape(format!(
+                        "created {identity}; could not persist declaration: {error}"
+                    ))
+                );
+                1
+            }
         };
     }
     let mut reporter = TerminalEnsureReporter::default();

@@ -356,7 +356,7 @@ pub struct CloneArgs {
 
 #[derive(Debug, ClapArgs)]
 #[command(
-    after_help = "Examples:\n  lager create github.com/org/new --register\n  lager create org/new --public --description 'A new tool' --no-register\n  lager create org/new --readme --gitignore Rust --license mit --register\n  lager create org/new --template org/starter --register\n  lager create org/new --local\n  lager create org/new --from ./new --register"
+    after_help = "Examples:\n  lager create github.com/org/new --register\n  lager create org/new --public --description 'A new tool' --no-register\n  lager create org/new --readme --gitignore Rust --license mit --register\n  lager create org/new --template org/starter --register\n  lager create org/new --no-clone --register\n  lager create org/new --local\n  lager create org/new --from ./new --register"
 )]
 pub struct CreateArgs {
     #[arg(value_name = "REPOSITORY", help = "Repository reference as owner/name")]
@@ -406,6 +406,12 @@ pub struct CreateArgs {
         help = "Run git init at <root>/<owner>/<name> and create nothing on GitHub"
     )]
     pub local: bool,
+    #[arg(
+        long = "no-clone",
+        conflicts_with_all = ["local", "from", "post_clone"],
+        help = "Create the repository on GitHub without cloning it; --register still declares it"
+    )]
+    pub no_clone: bool,
     #[arg(
         long,
         value_name = "DIR",

@@ -250,6 +250,24 @@ github_lager() { PATH="$SANDBOX/tools:$PATH" lager --config "$SANDBOX/github.tom
 - [ ] Run `github_lager tui --remote` and wait for `github.com: ready`. Select the `org/catalog` row, press `r` and compare with KeysRemote. Choose Move and compare the form, then press Esc. Press Ctrl+p, choose Delete everywhere… and compare with KeysDeleteRemote: expect `deleted permanently, with issues, pull requests and releases` and `Type org/catalog to confirm`. Type part of the name and press Enter; expect `! Delete: the typed name does not match yet`. Press Esc. Never type the full name. Press `c`, compare Create repository with KeysCreateRemote. Tab to Template and type `org/starter`; compare with KeysCreateTemplate. Shift+Tab back to Remote, press Space and compare with KeysCreateLocal, then press Esc. Repeat at the other size.
   - Agent check: NOT RUN. Needs eyes. `inventory_delete_stays_disabled_until_the_typed_name_matches`, `inventory_rename_form_holds_one_hint_row_over_an_empty_hint_bar_and_refuses_a_bad_name`, `inventory_c_creates_a_github_repository_and_clones_it_into_a_new_row`, `inventory_c_template_disables_readme_gitignore_and_license` and `inventory_c_creates_a_local_only_repository_without_a_provider` pin the text against a fake `gh`.
 
+For the `create` command, a second stub `gh` logs its arguments and finds no repository, so `create` may go ahead. It is a script of its own, because the first stub answers every call with a catalog.
+
+```sh
+mkdir -p "$SANDBOX/create-tools"
+cat > "$SANDBOX/create-tools/gh" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$GH_LOG"
+if [ "$1 $2" = "repo view" ]; then
+  echo "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2
+  exit 1
+fi
+SH
+chmod +x "$SANDBOX/create-tools/gh"
+```
+
+- [ ] Run `PATH="$SANDBOX/create-tools:$PATH" GH_LOG="$SANDBOX/gh.log" lager --config "$SANDBOX/github.toml" create org/new --readme --no-clone --no-register`. Expect exit 0, `org/new: created` on stdout, a last line `repo create org/new --private --add-readme` in `$SANDBOX/gh.log`, and no `repos/org/new` folder. Run `lager --config "$SANDBOX/github.toml" create org/new --local`: expect `org/new: created` followed by the path of a fresh repository under the root, and no new line in `gh.log`.
+  - Agent check: PASS on 2026-12-07 with this stub and config in a scratch HOME: exit 0, `org/new: created`, the log ended on `repo create org/new --private --add-readme`, no folder. `create_passes_readme_gitignore_and_license_to_gh_as_single_arguments`, the `create_no_clone_*` tests and `create_local_runs_git_init_at_the_checkout_path_without_a_provider_or_gh` pin the arguments, the message and the local form against the fake `gh`.
+
 ## Important edge cases
 
 - [ ] In the sandbox, run `lager init </dev/null`; expect usage exit 2 without a prompt. Create a dangling link using `ln -s missing.toml "$SANDBOX/dangling.toml"` and run `lager --config "$SANDBOX/dangling.toml" init --root another --create-root --no-github </dev/null`; expect exit 1, the link unchanged, no target file and no `another` root.

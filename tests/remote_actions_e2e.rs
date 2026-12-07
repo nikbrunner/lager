@@ -737,6 +737,161 @@ fn create_from_a_folder_refuses_what_only_a_new_repository_takes() {
 }
 
 #[test]
+fn create_no_clone_register_creates_and_declares_without_a_checkout() {
+    let (fixture, gitconfig) = create_fixture();
+    let output = run_create(
+        &fixture,
+        &gitconfig,
+        &["create", "org/demo", "--no-clone", "--register"],
+    );
+    assert_outcome(&output, 0, "org/demo: created\nadded\n");
+    assert_eq!(
+        fixture.calls(),
+        [
+            "github.com auth status --hostname github.com",
+            "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
+            "github.com repo create org/demo --private",
+        ]
+    );
+    assert!(!fixture.home.join("repos/org/demo").exists());
+    let config = std::fs::read_to_string(&fixture.config).unwrap();
+    assert!(config.contains("url = \"org/demo\""), "{config}");
+}
+
+#[test]
+fn create_no_clone_no_register_creates_and_declares_nothing() {
+    let (fixture, gitconfig) = create_fixture();
+    let output = run_create(
+        &fixture,
+        &gitconfig,
+        &["create", "org/demo", "--no-clone", "--no-register"],
+    );
+    assert_outcome(&output, 0, "org/demo: created\n");
+    assert!(created(&fixture));
+    assert!(!fixture.home.join("repos/org/demo").exists());
+    let config = std::fs::read_to_string(&fixture.config).unwrap();
+    assert!(!config.contains("[[repositories]]"), "{config}");
+}
+
+#[test]
+fn create_no_clone_in_a_terminal_asks_only_whether_to_register() {
+    use rustix_openpty::rustix::termios::{LocalModes, tcgetattr};
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let (fixture, gitconfig) = create_fixture();
+    let pty = rustix_openpty::openpty(None, None).unwrap();
+    let mut writer = std::fs::File::from(pty.controller);
+    let mut reader = writer.try_clone().unwrap();
+    let terminal = std::fs::File::from(pty.user);
+    let mut command = support::lager_with_path(&fixture.home, &fixture.config, Some(&fixture.bin));
+    command
+        .env("GH_ARGS_LOG", &fixture.log)
+        .env("GH_STATE", &fixture.state)
+        .env("GIT_CONFIG_GLOBAL", &gitconfig)
+        .env("TERM", "xterm")
+        .args(["create", "org/demo", "--no-clone"])
+        .stdin(Stdio::from(terminal.try_clone().unwrap()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(terminal));
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = [0; 4096];
+        while let Ok(length) = reader.read(&mut buffer) {
+            if length == 0 || sender.send(buffer[..length].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut transcript = String::new();
+    let mut answered = false;
+    let status = loop {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("PTY timed out: {transcript}");
+        }
+        if let Ok(bytes) = receiver.recv_timeout(Duration::from_millis(20)) {
+            transcript.push_str(&String::from_utf8_lossy(&bytes));
+        }
+        // The prompt can render before the terminal is ready for raw input.
+        if !answered
+            && transcript.contains("Register org/demo?")
+            && !tcgetattr(&writer)
+                .unwrap()
+                .local_modes
+                .intersects(LocalModes::ICANON | LocalModes::ISIG)
+        {
+            // Nothing is created while the question is open.
+            assert!(
+                fixture
+                    .calls()
+                    .iter()
+                    .all(|call| !call.contains("repo create"))
+            );
+            writer.write_all(b"y\r").unwrap();
+            writer.flush().unwrap();
+            answered = true;
+        }
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+    };
+    while let Ok(bytes) = receiver.try_recv() {
+        transcript.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    let mut stdout = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
+    assert!(answered, "{transcript}");
+    assert_eq!(status.code(), Some(0), "{transcript}");
+    assert_eq!(stdout, "org/demo: created\nadded\n", "{transcript}");
+    assert!(!transcript.to_lowercase().contains("hook"), "{transcript}");
+    assert!(created(&fixture));
+    assert!(!fixture.home.join("repos/org/demo").exists());
+    let config = std::fs::read_to_string(&fixture.config).unwrap();
+    assert!(config.contains("url = \"org/demo\""), "{config}");
+}
+
+#[test]
+fn create_no_clone_still_needs_a_registration_flag_outside_a_tty() {
+    let (fixture, gitconfig) = create_fixture();
+    let output = run_create(&fixture, &gitconfig, &["create", "org/demo", "--no-clone"]);
+    assert_outcome(&output, 2, "");
+    assert!(fixture.calls().is_empty());
+}
+
+#[test]
+fn create_no_clone_refuses_local_from_and_post_clone() {
+    let (fixture, gitconfig) = create_fixture();
+    for flags in [
+        &["--local"][..],
+        &["--from", "scratch", "--no-register"],
+        &["--post-clone", "true"],
+    ] {
+        let mut args = vec!["create", "org/demo", "--no-clone"];
+        args.extend_from_slice(flags);
+        let output = run_create(&fixture, &gitconfig, &args);
+        assert_outcome(&output, 2, "");
+        assert!(
+            text(&output.stderr).contains("cannot be used with"),
+            "{flags:?}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert!(fixture.calls().is_empty());
+}
+
+#[test]
 fn create_without_a_registration_flag_outside_a_tty_exits_2() {
     let (fixture, gitconfig) = create_fixture();
     let output = run_create(&fixture, &gitconfig, &["create", "org/demo"]);
