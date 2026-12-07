@@ -32,6 +32,8 @@ pub enum Command {
     Unregister(UnregisterArgs),
     #[command(about = "Create local checkouts and optionally declare them")]
     Add(CloneArgs),
+    #[command(about = "Create a repository on GitHub or locally, and check it out")]
+    Create(CreateArgs),
     #[command(about = "Permanently delete guarded local checkouts")]
     Remove(RemoveArgs),
     #[command(about = "Create missing declared checkouts sequentially")]
@@ -321,7 +323,7 @@ pub struct UnregisterArgs {
 
 #[derive(Debug, ClapArgs)]
 #[command(
-    after_help = "Examples:\n  lager add github.com/org/project --register\n  lager add github.com/org/project --no-register\n  lager add github.com/org/project --post-clone 'make setup'\n  lager add github.com/org/new --create --register\n  lager add github.com/org/new --create --from ./new --register"
+    after_help = "Examples:\n  lager add github.com/org/project --register\n  lager add github.com/org/project --no-register\n  lager add github.com/org/project --post-clone 'make setup'"
 )]
 pub struct CloneArgs {
     #[arg(
@@ -350,27 +352,86 @@ pub struct CloneArgs {
     pub post_clone: Option<String>,
     #[arg(long, help = "Include archived provider repositories")]
     pub include_archived: bool,
+}
+
+#[derive(Debug, ClapArgs)]
+#[command(
+    after_help = "Examples:\n  lager create github.com/org/new --register\n  lager create org/new --public --description 'A new tool' --no-register\n  lager create org/new --readme --gitignore Rust --license mit --register\n  lager create org/new --template org/starter --register\n  lager create org/new --local\n  lager create org/new --from ./new --register"
+)]
+pub struct CreateArgs {
+    #[arg(value_name = "REPOSITORY", help = "Repository reference as owner/name")]
+    pub repository: String,
     #[arg(
         long,
-        help = "Create the repository on GitHub first; private unless --public"
+        conflicts_with_all = ["local"],
+        help = "Create the repository as public; it is private otherwise"
     )]
-    pub create: bool,
-    #[arg(long, requires = "create", help = "Create the repository as public")]
     pub public: bool,
     #[arg(
         long,
         value_name = "TEXT",
-        requires = "create",
+        conflicts_with_all = ["local"],
         help = "Description of the created repository"
     )]
     pub description: Option<String>,
     #[arg(
         long,
+        conflicts_with_all = ["local", "from", "template"],
+        help = "Start the repository with a README"
+    )]
+    pub readme: bool,
+    #[arg(
+        long,
+        value_name = "TEMPLATE",
+        conflicts_with_all = ["local", "from", "template"],
+        help = "Start the repository with the named .gitignore template, such as Rust"
+    )]
+    pub gitignore: Option<String>,
+    #[arg(
+        long,
+        value_name = "LICENSE",
+        conflicts_with_all = ["local", "from", "template"],
+        help = "Start the repository with the named license, such as mit"
+    )]
+    pub license: Option<String>,
+    #[arg(
+        long,
+        value_name = "OWNER/REPO",
+        conflicts_with_all = ["local", "from", "readme", "gitignore", "license"],
+        help = "Make the repository from a template repository you can read"
+    )]
+    pub template: Option<String>,
+    #[arg(
+        long,
+        help = "Run git init at <root>/<owner>/<name> and create nothing on GitHub"
+    )]
+    pub local: bool,
+    #[arg(
+        long,
         value_name = "DIR",
-        requires = "create",
+        conflicts_with_all = ["local", "readme", "gitignore", "license", "template"],
         help = "Publish the local repository in DIR and move it into root"
     )]
     pub from: Option<PathBuf>,
+    #[arg(
+        long,
+        conflicts_with_all = ["no_register", "local"],
+        help = "Declare the repository after creating it"
+    )]
+    pub register: bool,
+    #[arg(
+        long = "no-register",
+        conflicts_with_all = ["register", "local"],
+        help = "Do not declare the repository"
+    )]
+    pub no_register: bool,
+    #[arg(
+        long,
+        value_name = "CMD",
+        conflicts_with_all = ["no_register", "local"],
+        help = "Run CMD in the new checkout; implies --register"
+    )]
+    pub post_clone: Option<String>,
 }
 
 #[derive(Debug, ClapArgs)]

@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use super::args::{
-    ArchiveArgs, Args, CloneArgs, Command, EnsureArgs, HookArgs, InitArgs, InventoryArgs,
-    RemoveArgs, RenameArgs, RepositoryArgs, UnregisterArgs, VisibilityArgs, VisibilityValue,
+    ArchiveArgs, Args, CloneArgs, Command, CreateArgs, EnsureArgs, HookArgs, InitArgs,
+    InventoryArgs, RemoveArgs, RenameArgs, RepositoryArgs, UnregisterArgs, VisibilityArgs,
+    VisibilityValue,
 };
 use super::interaction::{Interaction, InteractionError};
 use crate::application::ports::{
@@ -42,6 +43,7 @@ pub fn run(
         Command::Register(command) => command.repositories.as_slice(),
         Command::Unregister(command) => command.repositories.as_slice(),
         Command::Add(command) => command.repositories.as_slice(),
+        Command::Create(command) => std::slice::from_ref(&command.repository),
         Command::Remove(command) => command.repositories.as_slice(),
         Command::Hook(command) => command.repositories.as_slice(),
         Command::Archive(command) => std::slice::from_ref(&command.repository),
@@ -62,6 +64,9 @@ pub fn run(
         }
         Command::Unregister(command) => unregister(&config_path, command, selector, interactive),
         Command::Add(command) => add(&config_path, command, selector, interaction, interactive),
+        Command::Create(command) => {
+            create_repository(&config_path, command, interaction, interactive)
+        }
         Command::Remove(command) => {
             remove(&config_path, command, selector, interaction, interactive)
         }
@@ -273,56 +278,16 @@ fn add(
         eprintln!("lager: --post-clone conflicts with --no-register");
         return 2;
     }
-    let mut ask_registration =
+    let ask_registration =
         interactive && !args.register && !args.no_register && args.post_clone.is_none();
     if !interactive && !args.register && !args.no_register && args.post_clone.is_none() {
         eprintln!("lager: add requires exactly one of --register or --no-register outside a TTY");
         return 2;
     }
-    let mut register = args.register || args.post_clone.is_some();
-    let mut post_clone = args.post_clone.clone();
-    let target = if args.create {
-        match create_target(path, &args) {
-            Ok(target) => Some(target),
-            Err(code) => return code,
-        }
-    } else {
-        None
-    };
-    // Asked before GitHub is touched, so cancelling creates nothing.
-    if target.is_some() && ask_registration {
-        (register, post_clone) =
-            match registration_before_create(interaction, &args.repositories[0]) {
-                Ok(choice) => choice,
-                Err(code) => return code,
-            };
-        ask_registration = false;
-    }
+    let register = args.register || args.post_clone.is_some();
+    let post_clone = args.post_clone.clone();
     let store = CommandConfigStore::default();
     let home = home_dir();
-    let created = match target {
-        Some(target) => match create(&args, target, &home) {
-            Ok(created) => Some(created),
-            Err(code) => return code,
-        },
-        None => None,
-    };
-    if let (Some((_, destination)), Some(source)) = (&created, &args.from) {
-        let result = remote::settle_published(
-            &store,
-            &Shell,
-            path,
-            &args.repositories[0],
-            register,
-            post_clone.as_deref(),
-            source,
-            destination,
-        );
-        return match result {
-            Ok(()) => 0,
-            Err(error) => report_remote(&args.repositories[0], Err(error)),
-        };
-    }
     let selected = if args.repositories.is_empty() {
         match pick(
             &store,
@@ -415,14 +380,6 @@ fn add(
                     continue;
                 }
                 if let warehouse::OperationStatus::Failed(error) = &repository.status {
-                    let error = match &created {
-                        // clone_repository removes the destination when the clone fails.
-                        Some((identity, destination)) if !destination.exists() => format!(
-                            "created {identity}; clone failed: {error}; rerun `lager add {identity}` without --create"
-                        ),
-                        Some((identity, _)) => format!("created {identity}; {error}"),
-                        None => error.clone(),
-                    };
                     eprintln!(
                         "lager: {}: {}",
                         escape(&repository.reference),
@@ -437,17 +394,13 @@ fn add(
             }
         }
         Err(error) => {
-            let error = match &created {
-                Some((identity, _)) => format!("created {identity}; {error}"),
-                None => error,
-            };
             eprintln!("lager: {}", escape(error));
             1
         }
     }
 }
 
-/// The answers `add` would ask for after cloning: whether to register, and which post_clone.
+/// The answers `create` would ask for after cloning: whether to register, and which post_clone.
 fn registration_before_create(
     interaction: &mut dyn Interaction,
     repository: &str,
@@ -476,19 +429,15 @@ fn registration_before_create(
         })
 }
 
-/// The one repository `add --create` names, once its provider allows `create`; asks nothing of
-/// GitHub.
-fn create_target(path: &Path, args: &CloneArgs) -> Result<RemoteTarget, i32> {
-    let [repository] = args.repositories.as_slice() else {
-        eprintln!("lager: --create needs exactly one repository reference");
-        return Err(2);
-    };
-    let (config, providers, reference) = remote_target(path, repository).map_err(|error| {
-        eprintln!("lager: {}", escape(error));
-        1
-    })?;
+/// The repository `create` names, once its provider allows `create`; asks nothing of GitHub.
+fn create_target(path: &Path, args: &CreateArgs) -> Result<RemoteTarget, i32> {
+    let (config, providers, reference) =
+        remote_target(path, &args.repository).map_err(|error| {
+            eprintln!("lager: {}", escape(error));
+            1
+        })?;
     if reference.is_wildcard() {
-        eprintln!("lager: --create needs one repository, not a wildcard");
+        eprintln!("lager: create needs one repository, not a wildcard");
         return Err(2);
     }
     remote::eligible(
@@ -496,17 +445,16 @@ fn create_target(path: &Path, args: &CloneArgs) -> Result<RemoteTarget, i32> {
         &reference,
         crate::domain::config::RemoteAction::Create,
     )
-    .map_err(|error| report_remote(repository, Err(error.into())))?;
+    .map_err(|error| report_remote(&args.repository, Err(error.into())))?;
     Ok((config, providers, reference))
 }
 
 /// Creates the repository `create_target` checked; returns its identity and checkout path.
-fn create(
-    args: &CloneArgs,
+fn create_remote(
+    args: &CreateArgs,
     (config, providers, reference): RemoteTarget,
     home: &Path,
 ) -> Result<(String, PathBuf), i32> {
-    let repository = &args.repositories[0];
     let visibility = if args.public {
         ports::Visibility::Public
     } else {
@@ -524,27 +472,179 @@ fn create(
             source,
             home,
         ),
-        None => remote::create(
+        None => remote::create_with(
             &config,
             &providers,
             &NativeGit,
             &reference,
             visibility,
-            args.description.as_deref(),
+            &ports::CreateOptions {
+                description: args.description.clone(),
+                readme: args.readme,
+                gitignore: args.gitignore.clone(),
+                license: args.license.clone(),
+                template: args.template.clone(),
+            },
             home,
         ),
     };
     let destination = match result {
         Ok(destination) => destination,
-        Err(error) => return Err(report_remote(repository, Err(error))),
+        Err(error) => return Err(report_remote(&args.repository, Err(error))),
     };
     let outcome = if args.from.is_some() {
         "published"
     } else {
         "created"
     };
-    report_remote(repository, Ok(outcome.to_owned()));
+    report_remote(&args.repository, Ok(outcome.to_owned()));
     Ok((reference.identity(), destination))
+}
+
+fn create_repository(
+    path: &Path,
+    args: CreateArgs,
+    interaction: &mut dyn Interaction,
+    interactive: bool,
+) -> i32 {
+    if args.local {
+        return create_local(path, &args);
+    }
+    let unchosen = !args.register && !args.no_register && args.post_clone.is_none();
+    if !interactive && unchosen {
+        eprintln!(
+            "lager: create requires exactly one of --register or --no-register outside a TTY"
+        );
+        return 2;
+    }
+    let (config, providers, reference) = match create_target(path, &args) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    // Asked before GitHub is touched, so cancelling creates nothing.
+    let (register, post_clone) = if interactive && unchosen {
+        match registration_before_create(interaction, &args.repository) {
+            Ok(choice) => choice,
+            Err(code) => return code,
+        }
+    } else {
+        (
+            args.register || args.post_clone.is_some(),
+            args.post_clone.clone(),
+        )
+    };
+    let store = CommandConfigStore::default();
+    let home = home_dir();
+    let (identity, destination) = match create_remote(&args, (config, providers, reference), &home)
+    {
+        Ok(created) => created,
+        Err(code) => return code,
+    };
+    if let Some(source) = &args.from {
+        let result = remote::settle_published(
+            &store,
+            &Shell,
+            path,
+            &args.repository,
+            register,
+            post_clone.as_deref(),
+            source,
+            &destination,
+        );
+        return match result {
+            Ok(()) => 0,
+            Err(error) => report_remote(&args.repository, Err(error)),
+        };
+    }
+    let mut reporter = TerminalEnsureReporter::default();
+    let outcome = warehouse::clone_many_with_reporter(
+        &store,
+        &NativeGit,
+        &Shell,
+        path,
+        std::slice::from_ref(&args.repository),
+        register,
+        post_clone.as_deref(),
+        &home,
+        &mut reporter,
+    );
+    match outcome {
+        Ok(outcome) => {
+            for repository in &outcome.outcomes {
+                if let warehouse::OperationStatus::Failed(error) = &repository.status {
+                    let error = if destination.exists() {
+                        format!("created {identity}; {error}")
+                    } else {
+                        // clone_repository removes the destination when the clone fails.
+                        format!(
+                            "created {identity}; clone failed: {error}; rerun `lager add {identity}`"
+                        )
+                    };
+                    eprintln!(
+                        "lager: {}: {}",
+                        escape(&repository.reference),
+                        escape(error)
+                    );
+                }
+            }
+            if outcome.cancelled {
+                130
+            } else {
+                i32::from(outcome.failed())
+            }
+        }
+        Err(error) => {
+            eprintln!("lager: {}", escape(format!("created {identity}; {error}")));
+            1
+        }
+    }
+}
+
+/// `git init` at `<root>/<owner>/<name>`: needs no provider and no `create` in `remote_actions`.
+fn create_local(path: &Path, args: &CreateArgs) -> i32 {
+    let fail = |error: String| {
+        eprintln!("lager: {}", escape(error));
+        1
+    };
+    let reference = match RepositoryRef::parse(&args.repository) {
+        Ok(reference) => reference,
+        Err(error) => return fail(error.to_string()),
+    };
+    if reference.is_wildcard() {
+        eprintln!("lager: create needs one repository, not a wildcard");
+        return 2;
+    }
+    if let Err(error) = remote::check_shape(&reference, crate::domain::config::RemoteAction::Create)
+    {
+        return fail(error);
+    }
+    let config = match CommandConfigStore::default().load(path) {
+        Ok(config) => config,
+        Err(error) => return fail(error.to_string()),
+    };
+    let home = home_dir();
+    let root = match config.resolve_root(&home) {
+        Ok(root) => root,
+        Err(error) => return fail(error.to_string()),
+    };
+    let (owner, name) = reference
+        .path
+        .split_once('/')
+        .unwrap_or((&reference.path, ""));
+    match remote::create_local(&NativeGit, &home, &root, owner, name) {
+        Ok(destination) => {
+            println!(
+                "{}: created {}",
+                escape(&args.repository),
+                escape(destination.display())
+            );
+            0
+        }
+        Err(error) => fail(format!(
+            "{}: {error}",
+            displayed_reference(&args.repository)
+        )),
+    }
 }
 
 #[derive(Default)]
@@ -1276,7 +1376,7 @@ mod tests {
     }
 
     #[test]
-    fn add_create_refuses_a_disabled_create_before_asking_anything() {
+    fn create_refuses_a_disabled_create_before_asking_anything() {
         let temp = tempfile::tempdir().unwrap();
         let config = temp.path().join("config.toml");
         std::fs::write(
@@ -1288,9 +1388,8 @@ mod tests {
             "lager",
             "--config",
             config.to_str().unwrap(),
-            "add",
+            "create",
             "org/demo",
-            "--create",
         ]);
         let mut interaction = FakeInteraction::default();
         assert_eq!(

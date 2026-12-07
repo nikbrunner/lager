@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde::Deserialize;
 
-use crate::application::ports::{RemoteState, Visibility};
+use crate::application::ports::{CreateOptions, RemoteState, Visibility};
 use crate::domain::config::ProviderConfig;
 use crate::domain::repository::{RepositoryRef, RepositorySummary};
 use crate::infrastructure::inventory::{ProbeError, command_output};
@@ -286,11 +286,51 @@ impl Github {
         visibility: Visibility,
         description: Option<&str>,
     ) -> Result<(), String> {
+        let options = CreateOptions {
+            description: description.map(str::to_owned),
+            ..CreateOptions::default()
+        };
+        self.create_with(path, visibility, &options)
+    }
+
+    pub fn create_with(
+        &self,
+        path: &str,
+        visibility: Visibility,
+        options: &CreateOptions,
+    ) -> Result<(), String> {
+        options.check_combination()?;
         let visibility = format!("--{}", visibility.as_str());
-        // One argument, so a description starting with `-` stays a value.
-        let description = description.map(|text| format!("--description={text}"));
-        let mut args = vec!["repo", "create", path, &visibility];
-        args.extend(description.as_deref());
+        // One argument each, so a value starting with `-` stays a value.
+        let mut args = vec![
+            "repo".to_owned(),
+            "create".to_owned(),
+            path.to_owned(),
+            visibility,
+        ];
+        args.extend(
+            options
+                .description
+                .iter()
+                .map(|text| format!("--description={text}")),
+        );
+        if options.readme {
+            args.push("--add-readme".to_owned());
+        }
+        args.extend(
+            options
+                .gitignore
+                .iter()
+                .map(|name| format!("--gitignore={name}")),
+        );
+        args.extend(options.license.iter().map(|key| format!("--license={key}")));
+        args.extend(
+            options
+                .template
+                .iter()
+                .map(|template| format!("--template={template}")),
+        );
+        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
         self.gh(&args).map(drop).map_err(gh_error)
     }
 

@@ -7,8 +7,8 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use crate::application::ports::{
-    ProviderAnswer, ProviderCatalog, ProviderFailure, ProviderSource, RemoteRepositories,
-    RemoteState, Visibility,
+    CreateOptions, ProviderAnswer, ProviderCatalog, ProviderFailure, ProviderSource,
+    RemoteRepositories, RemoteState, Visibility,
 };
 use crate::domain::config::Config;
 use crate::domain::repository::{RepositoryRef, RepositorySummary};
@@ -95,6 +95,16 @@ impl RemoteRepositories for ConfiguredProviders {
     ) -> Result<(), String> {
         self.remote(&reference.host)?
             .create(&reference.path, visibility, description)
+    }
+
+    fn create_with(
+        &self,
+        reference: &RepositoryRef,
+        visibility: Visibility,
+        options: &CreateOptions,
+    ) -> Result<(), String> {
+        self.remote(&reference.host)?
+            .create_with(&reference.path, visibility, options)
     }
 
     fn publish(

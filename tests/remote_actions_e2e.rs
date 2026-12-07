@@ -386,9 +386,8 @@ fn create_makes_the_repository_then_clones_registers_and_runs_post_clone() {
         &fixture,
         &gitconfig,
         &[
-            "add",
+            "create",
             "org/demo",
-            "--create",
             "--description=-a demo",
             "--post-clone",
             "printf hooked > hooked.txt",
@@ -421,7 +420,7 @@ fn create_public_without_registering() {
     let output = run_create(
         &fixture,
         &gitconfig,
-        &["add", "org/demo", "--create", "--public", "--no-register"],
+        &["create", "org/demo", "--public", "--no-register"],
     );
     assert_outcome(&output, 0, "org/demo: created\n");
     assert_eq!(
@@ -440,7 +439,7 @@ fn create_refuses_an_existing_destination_before_touching_github() {
     let output = run_create(
         &fixture,
         &gitconfig,
-        &["add", "org/demo", "--create", "--no-register"],
+        &["create", "org/demo", "--no-register"],
     );
     assert_outcome(&output, 1, "");
     assert!(
@@ -458,7 +457,7 @@ fn create_refuses_a_taken_name() {
     let output = run_create(
         &fixture,
         &gitconfig,
-        &["add", "org/demo", "--create", "--no-register"],
+        &["create", "org/demo", "--no-register"],
     );
     assert_outcome(&output, 1, "");
     assert!(
@@ -481,7 +480,7 @@ fn create_needs_create_in_remote_actions() {
     let output = run_create(
         &fixture,
         &gitconfig,
-        &["add", "org/demo", "--create", "--no-register"],
+        &["create", "org/demo", "--no-register"],
     );
     assert_outcome(&output, 1, "");
     assert!(
@@ -495,16 +494,13 @@ fn create_needs_create_in_remote_actions() {
 #[test]
 fn a_clone_failing_after_create_says_what_happened_and_how_to_finish() {
     let (fixture, gitconfig) = create_fixture();
-    let output = run_create(
-        &fixture,
-        &gitconfig,
-        &["add", "org/demo", "--create", "--register"],
-    );
+    let output = run_create(&fixture, &gitconfig, &["create", "org/demo", "--register"]);
     assert_outcome(&output, 1, "org/demo: created\n");
     let stderr = text(&output.stderr);
     assert!(
         stderr.contains("created github.com/org/demo; clone failed:")
-            && stderr.contains("rerun `lager add github.com/org/demo` without --create"),
+            && stderr.contains("rerun `lager add github.com/org/demo`")
+            && !stderr.contains("--create"),
         "{stderr}"
     );
     assert!(created(&fixture));
@@ -517,12 +513,9 @@ fn a_clone_failing_after_create_says_what_happened_and_how_to_finish() {
 fn create_takes_exactly_one_explicit_repository() {
     let (fixture, gitconfig) = create_fixture();
     for args in [
-        &["add", "org/demo", "--public", "--no-register"][..],
-        &["add", "org/demo", "--description", "x", "--no-register"],
-        &["add", "--create", "--no-register"],
-        &["add", "org/one", "org/two", "--create", "--no-register"],
-        &["add", "org/*", "--create", "--no-register"],
-        &["add", "org/demo", "--from", "scratch", "--no-register"],
+        &["create", "--no-register"][..],
+        &["create", "org/one", "org/two", "--no-register"],
+        &["create", "org/*", "--no-register"],
     ] {
         let output = run_create(&fixture, &gitconfig, args);
         assert_eq!(
@@ -542,7 +535,7 @@ fn a_post_clone_failing_after_create_reports_the_creation_without_a_rerun_hint()
     let output = run_create(
         &fixture,
         &gitconfig,
-        &["add", "org/demo", "--create", "--post-clone", "exit 3"],
+        &["create", "org/demo", "--post-clone", "exit 3"],
     );
     assert_outcome(&output, 1, "org/demo: created\n");
     let stderr = text(&output.stderr);
@@ -551,6 +544,291 @@ fn a_post_clone_failing_after_create_reports_the_creation_without_a_rerun_hint()
         "{stderr}"
     );
     assert!(fixture.home.join("repos/org/demo/.git").is_dir());
+}
+
+#[test]
+fn create_passes_readme_gitignore_and_license_to_gh_as_single_arguments() {
+    let (fixture, gitconfig) = create_fixture();
+    remote_repository(&fixture, "demo");
+    let output = run_create(
+        &fixture,
+        &gitconfig,
+        &[
+            "create",
+            "org/demo",
+            "--readme",
+            "--gitignore=-Rust",
+            "--license",
+            "mit",
+            "--description",
+            "a demo",
+            "--no-register",
+        ],
+    );
+    assert_outcome(&output, 0, "org/demo: created\n");
+    assert_eq!(
+        fixture.calls(),
+        [
+            "github.com auth status --hostname github.com",
+            "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
+            "github.com repo create org/demo --private --description=a demo --add-readme --gitignore=-Rust --license=mit",
+        ]
+    );
+    assert!(fixture.home.join("repos/org/demo/.git").is_dir());
+}
+
+#[test]
+fn create_from_a_template_reads_it_first_and_passes_it_to_gh() {
+    let (fixture, gitconfig) = create_fixture();
+    remote_repository(&fixture, "demo");
+    fixture.set("readable", "org/starter\n");
+    let output = run_create(
+        &fixture,
+        &gitconfig,
+        &[
+            "create",
+            "org/demo",
+            "--template",
+            "org/starter",
+            "--no-register",
+        ],
+    );
+    assert_outcome(&output, 0, "org/demo: created\n");
+    assert_eq!(
+        fixture.calls(),
+        [
+            "github.com auth status --hostname github.com",
+            "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
+            "github.com repo view org/starter --json nameWithOwner,isArchived,visibility",
+            "github.com repo create org/demo --private --template=org/starter",
+        ]
+    );
+    assert!(fixture.home.join("repos/org/demo/.git").is_dir());
+}
+
+#[test]
+fn create_refuses_a_template_with_a_readme_a_gitignore_or_a_license_before_gh() {
+    let (fixture, gitconfig) = create_fixture();
+    for flags in [
+        &["--readme"][..],
+        &["--gitignore", "Rust"],
+        &["--license", "mit"],
+    ] {
+        let mut args = vec![
+            "create",
+            "org/demo",
+            "--template",
+            "org/starter",
+            "--no-register",
+        ];
+        args.extend_from_slice(flags);
+        let output = run_create(&fixture, &gitconfig, &args);
+        assert_outcome(&output, 2, "");
+        assert!(
+            text(&output.stderr).contains("cannot be used with"),
+            "{flags:?}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert!(fixture.calls().is_empty());
+}
+
+#[test]
+fn create_refuses_an_unreadable_template_before_creating() {
+    let (fixture, gitconfig) = create_fixture();
+    let output = run_create(
+        &fixture,
+        &gitconfig,
+        &[
+            "create",
+            "org/demo",
+            "--template",
+            "org/starter",
+            "--no-register",
+        ],
+    );
+    assert_outcome(&output, 1, "");
+    assert!(
+        text(&output.stderr)
+            .contains("org/demo: template org/starter not found or not readable on github.com"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(
+        fixture
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("github.com repo view org/starter")),
+        "{:?}",
+        fixture.calls()
+    );
+    assert!(!created(&fixture));
+    assert!(!fixture.home.join("repos/org/demo").exists());
+}
+
+#[test]
+fn create_refuses_a_template_that_is_not_owner_and_name() {
+    let (fixture, gitconfig) = create_fixture();
+    for template in ["starter", "org/starter/extra", "org/*"] {
+        let output = run_create(
+            &fixture,
+            &gitconfig,
+            &[
+                "create",
+                "org/demo",
+                "--template",
+                template,
+                "--no-register",
+            ],
+        );
+        assert_outcome(&output, 1, "");
+        assert!(
+            text(&output.stderr).contains("template: use owner/name"),
+            "{template}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert!(fixture.calls().is_empty(), "{:?}", fixture.calls());
+}
+
+#[test]
+fn create_from_a_folder_refuses_what_only_a_new_repository_takes() {
+    let (fixture, gitconfig) = create_fixture();
+    for flags in [
+        &["--template", "org/starter"][..],
+        &["--readme"],
+        &["--gitignore", "Rust"],
+        &["--license", "mit"],
+    ] {
+        let mut args = vec!["create", "org/demo", "--from", "scratch", "--no-register"];
+        args.extend_from_slice(flags);
+        let output = run_create(&fixture, &gitconfig, &args);
+        assert_outcome(&output, 2, "");
+        assert!(
+            text(&output.stderr).contains("cannot be used with"),
+            "{flags:?}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert!(fixture.calls().is_empty());
+}
+
+#[test]
+fn create_without_a_registration_flag_outside_a_tty_exits_2() {
+    let (fixture, gitconfig) = create_fixture();
+    let output = run_create(&fixture, &gitconfig, &["create", "org/demo"]);
+    assert_outcome(&output, 2, "");
+    assert!(
+        text(&output.stderr)
+            .contains("create requires exactly one of --register or --no-register outside a TTY"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(fixture.calls().is_empty());
+}
+
+#[test]
+fn create_local_runs_git_init_at_the_checkout_path_without_a_provider_or_gh() {
+    let fixture = Fixture::new("");
+    let output = run_create(
+        &fixture,
+        &fixture.home.join("gitconfig"),
+        &["create", "org/demo", "--local"],
+    );
+    let checkout = fixture.home.join("repos/org/demo");
+    assert_outcome(
+        &output,
+        0,
+        &format!("org/demo: created {}\n", checkout.display()),
+    );
+    assert!(checkout.join(".git").is_dir());
+    assert!(fixture.calls().is_empty());
+    let config = std::fs::read_to_string(&fixture.config).unwrap();
+    assert!(!config.contains("[[repositories]]"), "{config}");
+}
+
+#[test]
+fn create_local_needs_no_create_in_remote_actions() {
+    let fixture = Fixture::github("\"archive\"");
+    let output = run_create(
+        &fixture,
+        &fixture.home.join("gitconfig"),
+        &["create", "org/demo", "--local"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(fixture.home.join("repos/org/demo/.git").is_dir());
+    assert!(fixture.calls().is_empty());
+}
+
+#[test]
+fn create_local_refuses_what_needs_a_remote() {
+    let fixture = Fixture::github("\"create\"");
+    for flags in [
+        &["--public"][..],
+        &["--description", "x"],
+        &["--readme"],
+        &["--gitignore", "Rust"],
+        &["--license", "mit"],
+        &["--template", "org/starter"],
+        &["--from", "scratch"],
+        &["--register"],
+        &["--no-register"],
+        &["--post-clone", "true"],
+    ] {
+        let mut args = vec!["create", "org/demo", "--local"];
+        args.extend_from_slice(flags);
+        let output = run_create(&fixture, &fixture.home.join("gitconfig"), &args);
+        assert_outcome(&output, 2, "");
+        assert!(
+            text(&output.stderr).contains("cannot be used with"),
+            "{flags:?}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert!(!fixture.home.join("repos").exists());
+    assert!(fixture.calls().is_empty());
+}
+
+#[test]
+fn create_local_still_checks_the_reference_and_the_destination() {
+    let fixture = Fixture::github("\"create\"");
+    let gitconfig = fixture.home.join("gitconfig");
+    let wildcard = run_create(&fixture, &gitconfig, &["create", "org/*", "--local"]);
+    assert_outcome(&wildcard, 2, "");
+    let weird = run_create(&fixture, &gitconfig, &["create", "org/we?rd", "--local"]);
+    assert_outcome(&weird, 1, "");
+    assert!(!fixture.home.join("repos").exists());
+    std::fs::create_dir_all(fixture.home.join("repos/org/demo")).unwrap();
+    let taken = run_create(&fixture, &gitconfig, &["create", "org/demo", "--local"]);
+    assert_outcome(&taken, 1, "");
+    assert!(
+        text(&taken.stderr).contains("destination already exists"),
+        "{}",
+        text(&taken.stderr)
+    );
+    assert!(fixture.calls().is_empty());
+}
+
+#[test]
+fn add_takes_none_of_the_create_flags() {
+    let (fixture, gitconfig) = create_fixture();
+    for flags in [
+        &["--create"][..],
+        &["--public"],
+        &["--description", "x"],
+        &["--from", "scratch"],
+    ] {
+        let mut args = vec!["add", "org/demo", "--no-register"];
+        args.extend_from_slice(flags);
+        let output = run_create(&fixture, &gitconfig, &args);
+        assert_outcome(&output, 2, "");
+        assert!(
+            text(&output.stderr).contains(&format!("unexpected argument '{}'", flags[0])),
+            "{flags:?}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert!(fixture.calls().is_empty());
 }
 
 fn git(fixture: &Fixture, directory: &Path, args: &[&str]) -> String {
@@ -601,9 +879,8 @@ fn publish_pushes_the_folder_moves_it_into_root_and_registers_it() {
         &fixture,
         &gitconfig,
         &[
-            "add",
+            "create",
             "org/demo",
-            "--create",
             "--from",
             source.to_str().unwrap(),
             "--description=-a demo",
@@ -703,9 +980,8 @@ fn publish_refuses_an_unready_folder_before_touching_github() {
             &fixture,
             &gitconfig,
             &[
-                "add",
+                "create",
                 "org/demo",
-                "--create",
                 "--from",
                 from.to_str().unwrap(),
                 "--no-register",
@@ -746,9 +1022,8 @@ fn a_move_failing_after_publish_says_what_was_published_and_leaves_the_folder() 
         &fixture,
         &gitconfig,
         &[
-            "add",
+            "create",
             "org/demo",
-            "--create",
             "--from",
             source.to_str().unwrap(),
             "--register",
@@ -781,9 +1056,8 @@ fn a_push_failing_after_gh_created_the_repository_says_it_was_created() {
         &fixture,
         &gitconfig,
         &[
-            "add",
+            "create",
             "org/demo",
-            "--create",
             "--from",
             source.to_str().unwrap(),
             "--no-register",
@@ -812,9 +1086,8 @@ fn a_post_clone_failing_after_the_move_says_what_was_done() {
         &fixture,
         &gitconfig,
         &[
-            "add",
+            "create",
             "org/demo",
-            "--create",
             "--from",
             source.to_str().unwrap(),
             "--post-clone",

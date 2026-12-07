@@ -32,6 +32,7 @@ Declare and clone a first repository with `lager add org/project --register`, th
 | See every repository, its checkout, branch and changes | `lager status --json` (offline; `--remote` also expands wildcards through providers) |
 | Declare a repository | `lager register org/project` |
 | Clone a repository | `lager add org/project --register` (`--no-register` keeps it undeclared) |
+| Create a repository on GitHub and clone it | `lager create org/project --register` (`--no-register` keeps it undeclared; `--public`, `--description`, `--readme`, `--gitignore`, `--license` or `--template` shape it; `--local` runs `git init` under the root and needs no GitHub) |
 | Clone every declared repository that is missing | `lager ensure` |
 | Delete a checkout | `lager remove org/project --unregister --yes` (`--keep-registered` keeps the declaration) |
 | List the worktrees of a repository | `lager worktree list [REPOSITORY] --json` |

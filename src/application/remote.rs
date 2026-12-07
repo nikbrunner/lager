@@ -12,9 +12,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::application::git_dir;
 use crate::application::ports::{
-    ConfigStore, GitInit, GitRemoval, GitState, HookRunner, Interaction, InteractionError,
-    Mutation, PathKind, ProviderAnswer, ProviderFailure, ProviderSource, RemoteRepositories,
-    RemoteState, RemovalFilesystem, RenamingStore, Visibility, WorktreeFilesystem, WorktreeGit,
+    ConfigStore, CreateOptions, GitInit, GitRemoval, GitState, HookRunner, Interaction,
+    InteractionError, Mutation, PathKind, ProviderAnswer, ProviderFailure, ProviderSource,
+    RemoteRepositories, RemoteState, RemovalFilesystem, RenamingStore, Visibility,
+    WorktreeFilesystem, WorktreeGit,
 };
 use crate::application::warehouse::{self, ExactRemovalError};
 use crate::domain::config::{Config, RemoteAction};
@@ -546,6 +547,13 @@ pub fn eligible(
     reference: &RepositoryRef,
     action: RemoteAction,
 ) -> Result<(), String> {
+    check_shape(reference, action)?;
+    allowed(config, reference, action)
+}
+
+/// Refuses a reference that is not one `owner/name` repository; asks nothing of the provider
+/// or the configuration.
+pub fn check_shape(reference: &RepositoryRef, action: RemoteAction) -> Result<(), String> {
     // A leading dash would reach gh as a flag.
     if reference.is_wildcard()
         || reference.path.split('/').count() != 2
@@ -556,7 +564,7 @@ pub fn eligible(
             action.as_str()
         ));
     }
-    allowed(config, reference, action)
+    Ok(())
 }
 
 /// Creates `reference` on its provider once neither its checkout path nor its name is taken,
@@ -570,6 +578,31 @@ pub fn create(
     description: Option<&str>,
     home: &Path,
 ) -> Result<PathBuf, ActionError> {
+    let options = CreateOptions {
+        description: description.map(str::to_owned),
+        ..CreateOptions::default()
+    };
+    create_with(config, remote, git, reference, visibility, &options, home)
+}
+
+/// Creates `reference` on its provider with `options` as `create` does. A template is refused
+/// with a README, a `.gitignore` or a license, and when the provider cannot read it; every
+/// refusal happens before anything is created.
+pub fn create_with(
+    config: &Config,
+    remote: &dyn RemoteRepositories,
+    git: &dyn GitState,
+    reference: &RepositoryRef,
+    visibility: Visibility,
+    options: &CreateOptions,
+    home: &Path,
+) -> Result<PathBuf, ActionError> {
+    options.check_combination()?;
+    let template = options
+        .template
+        .as_deref()
+        .map(|template| template_reference(reference, template))
+        .transpose()?;
     ready(config, remote, reference, RemoteAction::Create)?;
     let destination = warehouse::destination(config, reference, home)?;
     if git.classify_destination(&destination, &reference.clone_url) != LocalState::Missing {
@@ -578,8 +611,26 @@ pub fn create(
     if remote.state(reference)?.is_some() {
         return Err(format!("already exists on {}", reference.host).into());
     }
-    remote.create(reference, visibility, description)?;
+    if let Some(template) = template
+        && remote.state(&template)?.is_none()
+    {
+        return Err(format!(
+            "template {} not found or not readable on {}",
+            template.path, template.host
+        )
+        .into());
+    }
+    remote.create_with(reference, visibility, options)?;
     Ok(destination)
+}
+
+/// The template `owner/name` as a repository on the host of `reference`.
+fn template_reference(reference: &RepositoryRef, template: &str) -> Result<RepositoryRef, String> {
+    let parsed = RepositoryRef::parse(&format!("{}/{template}", reference.host))
+        .map_err(|error| format!("template: {error}"))?;
+    check_shape(&parsed, RemoteAction::Create)
+        .map_err(|_| "template: use owner/name".to_owned())?;
+    Ok(parsed)
 }
 
 /// Creates an empty repository without a remote at `<root>/<owner>/<name>`, where publishing
@@ -1343,6 +1394,144 @@ mod tests {
             *git.0.lock().unwrap(),
             [PathBuf::from("/home/me/repos/org/demo")]
         );
+    }
+
+    /// A provider that knows only `create`: it records what reaches it.
+    #[derive(Default)]
+    struct CreateOnly(Mutex<Vec<String>>);
+
+    impl RemoteRepositories for CreateOnly {
+        fn check(&self, _: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push("check".to_owned());
+            Ok(())
+        }
+        fn state(&self, _: &RepositoryRef) -> Result<Option<RemoteState>, String> {
+            self.0.lock().unwrap().push("state".to_owned());
+            Ok(None)
+        }
+        fn archive(&self, _: &RepositoryRef, _: bool) -> Result<(), String> {
+            unreachable!()
+        }
+        fn set_visibility(&self, _: &RepositoryRef, _: Visibility) -> Result<(), String> {
+            unreachable!()
+        }
+        fn create(
+            &self,
+            _: &RepositoryRef,
+            _: Visibility,
+            description: Option<&str>,
+        ) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("create {description:?}"));
+            Ok(())
+        }
+        fn publish(
+            &self,
+            _: &RepositoryRef,
+            _: Visibility,
+            _: Option<&str>,
+            _: &Path,
+        ) -> Result<(), String> {
+            unreachable!()
+        }
+        fn check_delete_scope(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        fn delete(&self, _: &RepositoryRef) -> Result<(), String> {
+            unreachable!()
+        }
+        fn rename(&self, _: &RepositoryRef, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn create_with_refuses_a_template_with_a_readme_before_the_provider_is_asked() {
+        let config: Config = toml_edit::de::from_str(
+            "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+        )
+        .unwrap();
+        let reference = RepositoryRef::parse("org/demo").unwrap();
+        let remote = CreateOnly::default();
+        for options in [
+            CreateOptions {
+                readme: true,
+                template: Some("org/starter".to_owned()),
+                ..CreateOptions::default()
+            },
+            CreateOptions {
+                gitignore: Some("Rust".to_owned()),
+                template: Some("org/starter".to_owned()),
+                ..CreateOptions::default()
+            },
+            CreateOptions {
+                license: Some("mit".to_owned()),
+                template: Some("org/starter".to_owned()),
+                ..CreateOptions::default()
+            },
+        ] {
+            assert_eq!(
+                create_with(
+                    &config,
+                    &remote,
+                    &crate::infrastructure::git::NativeGit,
+                    &reference,
+                    Visibility::Private,
+                    &options,
+                    Path::new("/nonexistent/home"),
+                ),
+                Err(ActionError::Failed(
+                    "a template cannot be combined with a README, a .gitignore or a license"
+                        .to_owned()
+                ))
+            );
+        }
+        assert!(remote.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_default_create_with_refuses_options_the_provider_does_not_know() {
+        let reference = RepositoryRef::parse("org/demo").unwrap();
+        let remote = CreateOnly::default();
+        for options in [
+            CreateOptions {
+                readme: true,
+                ..CreateOptions::default()
+            },
+            CreateOptions {
+                gitignore: Some("Rust".to_owned()),
+                ..CreateOptions::default()
+            },
+            CreateOptions {
+                license: Some("mit".to_owned()),
+                ..CreateOptions::default()
+            },
+            CreateOptions {
+                template: Some("org/starter".to_owned()),
+                ..CreateOptions::default()
+            },
+        ] {
+            assert!(
+                remote
+                    .create_with(&reference, Visibility::Private, &options)
+                    .is_err(),
+                "{options:?}"
+            );
+        }
+        assert!(remote.0.lock().unwrap().is_empty());
+        remote
+            .create_with(
+                &reference,
+                Visibility::Private,
+                &CreateOptions {
+                    description: Some("demo".to_owned()),
+                    ..CreateOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(*remote.0.lock().unwrap(), ["create Some(\"demo\")"]);
     }
 
     /// A provider source whose answers the test releases one by one.

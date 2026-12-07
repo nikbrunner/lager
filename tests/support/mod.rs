@@ -30,7 +30,8 @@ case "$1 $2" in
       printf '%s\n' "HTTP 502: Bad Gateway (https://api.github.com/graphql)" >&2
       exit 1
     fi
-    if [ -e "$GH_STATE/missing" ] && [ ! -e "$GH_STATE/created" ]; then
+    # A path listed in readable answers even while `missing` makes every other path not found.
+    if [ -e "$GH_STATE/missing" ] && [ ! -e "$GH_STATE/created" ] && ! { [ -e "$GH_STATE/readable" ] && grep -qx -- "$3" "$GH_STATE/readable"; }; then
       printf '%s\n' "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2
       exit 1
     fi

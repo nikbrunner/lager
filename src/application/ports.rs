@@ -384,6 +384,41 @@ pub struct RemoteState {
     pub visibility: Visibility,
 }
 
+/// What a provider adds to a new repository besides its name and visibility.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CreateOptions {
+    pub description: Option<String>,
+    /// An initial README.
+    pub readme: bool,
+    /// The name of a `.gitignore` template.
+    pub gitignore: Option<String>,
+    /// The key of a license.
+    pub license: Option<String>,
+    /// `owner/name` of a template repository the new one is made from.
+    pub template: Option<String>,
+}
+
+impl CreateOptions {
+    /// Whether any option beyond the description is set.
+    pub fn has_additions(&self) -> bool {
+        self.readme || self.gitignore.is_some() || self.license.is_some() || self.template.is_some()
+    }
+
+    /// Refuses a template together with a README, a `.gitignore` or a license: the provider
+    /// takes those from the template.
+    pub fn check_combination(&self) -> Result<(), String> {
+        if self.template.is_some()
+            && (self.readme || self.gitignore.is_some() || self.license.is_some())
+        {
+            return Err(
+                "a template cannot be combined with a README, a .gitignore or a license".to_owned(),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// Changes to repositories on their provider. Every call blocks until the provider answered.
 pub trait RemoteRepositories {
     /// Whether the provider's CLI is installed and logged in for `host`; the error names the fix.
@@ -403,6 +438,23 @@ pub trait RemoteRepositories {
         visibility: Visibility,
         description: Option<&str>,
     ) -> Result<(), String>;
+    /// Creates `reference` with `options`. The default refuses every option beyond the
+    /// description, so a provider that knows only `create` never makes a repository without the
+    /// asked README, `.gitignore`, license or template.
+    fn create_with(
+        &self,
+        reference: &RepositoryRef,
+        visibility: Visibility,
+        options: &CreateOptions,
+    ) -> Result<(), String> {
+        if options.has_additions() {
+            return Err(
+                "this provider cannot add a README, a .gitignore, a license or a template"
+                    .to_owned(),
+            );
+        }
+        self.create(reference, visibility, options.description.as_deref())
+    }
     /// Creates `reference` from the local repository at `source`, sets it as origin and pushes.
     fn publish(
         &self,

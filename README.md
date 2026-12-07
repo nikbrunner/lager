@@ -97,6 +97,7 @@ See the [configuration reference](docs/reference/config.md) for every field, def
 | `register` | Declares repositories for management. | `--post-clone`, `--include-archived` |
 | `unregister` | Removes repository declarations or wildcard members. | `--include-archived` |
 | `add` | Creates local checkouts. | `--register`, `--post-clone`, `--include-archived` |
+| `create` | Creates a repository on GitHub and checks it out, or with `--local` runs `git init` under the root. | `--public`, `--description`, `--readme`, `--gitignore`, `--license`, `--template`, `--local`, `--from`, `--register`, `--post-clone` |
 | `remove` | Permanently deletes guarded local checkouts. | `--unregister`, `--keep-registered`, `--yes`, `--force`, `--close-session` |
 | `ensure` | Creates missing declared checkouts. | `--include-archived` |
 | `hook` | Runs a declared repository's post-clone hook again. | — |
