@@ -1806,7 +1806,14 @@ mod tests {
     fn branch_fixture(temp: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
         let remote = temp.join("remote.git");
         let work = temp.join("work");
-        run_git_args(&["init", "-q", "--bare", remote.to_str().unwrap()]);
+        run_git_args(&[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            remote.to_str().unwrap(),
+        ]);
         run_git_args(&["init", "-q", "-b", "main", work.to_str().unwrap()]);
         run_git(&work, &["config", "user.email", "lager@example.invalid"]);
         run_git(&work, &["config", "user.name", "lager"]);
