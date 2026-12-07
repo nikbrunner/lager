@@ -17827,6 +17827,8 @@ fn inventory_make_private_asks_first_with_its_consequences() {
          [[repositories]]\nurl = \"github.com/org/demo\"\n",
     );
     fs::write(fixture.state.join("visibility"), "PUBLIC").unwrap();
+    // With remote off, a row with a checkout takes no lookup, so its visibility stays unknown.
+    fixture.checkout("demo");
     run_inventory_pty_actions(
         &mut fixture.command(),
         &[
