@@ -3,7 +3,7 @@
 Lager is a stable Rust CLI and library for declarative local Git repositories.
 
 - Keep domain and application services independent of terminal UI and subprocess details.
-- Keep CLI and future TUI adapters on the same application services.
+- Keep CLI and TUI adapters on the same application services. Every inventory action is a CLI command first, and its popup offers the command's flags (ADR 0002).
 - Use native Git and shell processes where the product contract requires native output.
 - Persist portable TOML through the symlink-aware config store; never persist machine-specific absolute paths.
 - Keep Git, filesystem, providers and config storage behind explicit boundaries. Add no generic plugin or workflow framework, and keep the public Rust library contract.
