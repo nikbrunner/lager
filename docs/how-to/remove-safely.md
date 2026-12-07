@@ -47,4 +47,14 @@ Each target is checked again immediately before deletion. A changed origin, a pa
 
 A running batch stops before its next target when you press Esc in its progress popup. Completed deletions are not rolled back.
 
+## Close the checkout's session too
+
+With a `[session]` section, `--close-session` closes the checkout's Rex session once the checkout is removed, also with `--remote`:
+
+```sh
+lager remove github.com/my-org/project --keep-registered --yes --close-session
+```
+
+A skipped, blocked or failed removal leaves the session running. In the inventory, the Delete popup of a single row whose checkout has a live session adds `[ ] Close session` with the session's label. Tick it to close the session once the checkout is gone; it goes with Checkout, so Enter refuses it while Checkout is not ticked.
+
 See the [CLI reference](../reference/cli.md) for exit status and non-interactive rules.

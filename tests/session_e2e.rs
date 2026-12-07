@@ -640,6 +640,109 @@ fn a_removed_worktree_cannot_be_opened_but_its_session_closes() {
     assert!(output.status.success());
 }
 
+/// Gives `core` an origin its branch is level with, so `lager remove` loses nothing.
+fn removable(fixture: &Fixture) {
+    for args in [
+        &["remote", "add", "origin", "git@github.com:acme/core.git"][..],
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        &["branch", "--set-upstream-to=origin/main"],
+    ] {
+        git(&fixture.primary, args);
+    }
+}
+
+const REMOVE_CLOSING: [&str; 5] = [
+    "remove",
+    "acme/core",
+    "--keep-registered",
+    "--yes",
+    "--close-session",
+];
+
+fn destroys(fixture: &Fixture) -> Vec<String> {
+    fixture
+        .calls()
+        .into_iter()
+        .filter(|call| call.contains("session.destroy"))
+        .collect()
+}
+
+#[test]
+fn remove_close_session_closes_the_checkouts_session_after_the_removal() {
+    let fixture = Fixture::new();
+    removable(&fixture);
+    assert!(fixture.session(&["create", "acme/core"]).status.success());
+
+    let output = fixture.run_in(&fixture.base, &REMOVE_CLOSING);
+    assert_eq!(stderr(&output), "");
+    assert_eq!(stdout(&output), "acme/core: removed\nClosed session core\n");
+    assert!(output.status.success());
+    assert!(!fixture.primary.exists());
+    assert_eq!(
+        destroys(&fixture),
+        ["api call session.destroy {\"session_id\":\"session:1\"}"]
+    );
+    assert_eq!(stdout(&fixture.session(&["list"])), "");
+}
+
+#[test]
+fn remove_close_session_without_a_session_closes_nothing() {
+    let fixture = Fixture::new();
+    removable(&fixture);
+
+    let output = fixture.run_in(&fixture.base, &REMOVE_CLOSING);
+    assert_eq!(stderr(&output), "");
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "acme/core: removed\nNo session for {}\n",
+            fixture.primary.display()
+        )
+    );
+    assert!(output.status.success());
+    assert!(!fixture.primary.exists());
+    assert!(destroys(&fixture).is_empty());
+}
+
+#[test]
+fn remove_close_session_reports_a_failed_close_and_keeps_the_removal() {
+    let fixture = Fixture::new();
+    removable(&fixture);
+    assert!(fixture.session(&["create", "acme/core"]).status.success());
+    fixture.mode("destroy-fails");
+
+    let output = fixture.run_in(&fixture.base, &REMOVE_CLOSING);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "acme/core: removed\n");
+    assert_eq!(
+        stderr(&output),
+        "lager: acme/core: checkout removed, session not closed: session host failed: stream response \"control-1\" failed: internal error (status=500 code=internal)\n"
+    );
+    assert!(!fixture.primary.exists());
+    fs::remove_file(fixture.state.join("destroy-fails")).unwrap();
+    let listed = fixture.session(&["list"]);
+    assert!(stdout(&listed).starts_with("core  "), "{listed:?}");
+}
+
+#[test]
+fn remove_close_session_without_a_session_section_removes_nothing() {
+    let fixture = Fixture::with_config("root = \"repos\"\n");
+    removable(&fixture);
+
+    let output = fixture.run_in(&fixture.base, &REMOVE_CLOSING);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "lager: sessions are not configured; add [session] to {}\n",
+            fixture.config.display()
+        )
+    );
+    assert!(fixture.primary.join("README").is_file());
+    assert!(fixture.calls().is_empty());
+}
+
 #[test]
 fn a_worktree_removed_through_git_closes_its_session_by_path() {
     let fixture = Fixture::new();

@@ -20974,6 +20974,244 @@ fn inventory_d_on_a_worktree_row_removes_it_and_closes_its_session_only_when_tic
     assert_eq!(rex_calls(&state, "session.destroy"), 1);
 }
 
+#[cfg(unix)]
+#[test]
+fn inventory_d_on_a_repository_row_closes_its_session_with_the_checkout_when_ticked() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), SESSION_SECTION);
+    let spare = home.join("repos/org/spare");
+    tracked_repo(&spare, "git@github.com:org/spare.git");
+    create_sessions(temp.path(), &home, &config, &[&core, &spare]);
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                vec![
+                    "NORMAL · 2 rows",
+                    "absent: Scanning",
+                    "pair: ● core",
+                    "pair: ● spare",
+                ],
+                b"j".to_vec(),
+            ),
+            (vec!["selected: spare"], b"d".to_vec()),
+            (
+                vec!["Delete · spare", "[x] Checkout", "[ ] Close session"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Batch / Remove only",
+                    "pair: SUCCEEDED spare",
+                    "Batch done · 1 succeeded",
+                    "absent: Closed session",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "selected: core", "absent: Batch /"],
+                b"d".to_vec(),
+            ),
+            (
+                vec![
+                    "Delete · core",
+                    "[x] Checkout",
+                    "~/repos/org/core",
+                    "[ ] Close session",
+                    "absent: Accept losing",
+                    "Space tick · Enter delete · Esc cancel",
+                ],
+                b" j \r".to_vec(),
+            ),
+            (
+                vec![
+                    "! Delete: Close session goes with the checkout",
+                    "[ ] Checkout",
+                    "[x] Close session",
+                ],
+                b"k \r".to_vec(),
+            ),
+            (
+                vec![
+                    "Batch / Remove only",
+                    "pair: SUCCEEDED core",
+                    "Batch done · 1 succeeded · Closed session core",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        0,
+        |action| {
+            if action == 3 {
+                assert!(!spare.exists());
+                assert_eq!(rex_calls(&state, "session.destroy"), 0);
+            }
+            if action == 6 {
+                assert!(core.exists());
+                assert_eq!(rex_calls(&state, "session.destroy"), 0);
+            }
+        },
+    );
+    assert!(!core.exists());
+    assert_eq!(rex_calls(&state, "session.destroy"), 1);
+    let (mut list, _) = session_lager(temp.path(), &home, &config);
+    let listed = list.args(["session", "list"]).output().unwrap();
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert!(listed.starts_with("spare  "), "{listed}");
+    assert!(!listed.contains("core"), "{listed}");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_on_a_repository_row_reports_a_failed_close_and_keeps_the_removal() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), SESSION_SECTION);
+    create_sessions(temp.path(), &home, &config, &[&core]);
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+    fs::write(state.join("destroy-fails"), "").unwrap();
+
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                [&POPUP_READY[..], &["pair: ● core"]].concat(),
+                b"d".to_vec(),
+            ),
+            (vec!["Delete · core", "[ ] Close session"], b"j \r".to_vec()),
+            (
+                vec![
+                    "! Batch done · 1 succeeded · Close session failed:",
+                    "pair: SUCCEEDED core",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        1,
+        |_| {},
+    );
+    assert!(!core.exists());
+    assert_eq!(rex_calls(&state, "session.destroy"), 1);
+}
+
+/// org/jqk declared and checked out, GitHub allowing `delete`, and the fake `rex` beside the
+/// fake `gh` with a session open for the checkout. Returns the fixture, the checkout, the
+/// fake's state and the inventory command.
+#[cfg(unix)]
+fn github_session_fixture() -> (GhFixture, std::path::PathBuf, std::path::PathBuf, Command) {
+    let fixture = GhFixture::new(&format!(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/jqk\"\n{SESSION_SECTION}",
+    ));
+    fs::write(fixture.state.join("scopes"), "repo, delete_repo").unwrap();
+    let checkout = fixture.checkout("jqk");
+    let base = fixture.temp.path().to_path_buf();
+    let (rex, rex_state) = support::install_fake_rex(&base.join("rex"));
+    std::os::unix::fs::symlink(rex.join("rex"), fixture.bin.join("rex")).unwrap();
+    let with_rex = |mut command: Command| {
+        command
+            .env("REX_ARGS_LOG", rex_state.join("args.log"))
+            .env("REX_STATE", &rex_state)
+            .env(
+                "REX_SERVER",
+                format!("unix://{}", base.join("none.sock").display()),
+            )
+            .env("REX_RUNTIME_DIR", base.join("rex-runtime"));
+        command
+    };
+    let created = with_rex(support::lager_with_path(
+        &fixture.home,
+        &fixture.config,
+        Some(&fixture.bin),
+    ))
+    .args(["session", "create"])
+    .arg(&checkout)
+    .output()
+    .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let command = with_rex(fixture.command());
+    (fixture, checkout, rex_state, command)
+}
+
+/// Opens Delete everywhere… on jqk and ticks Close session; the name is typed next.
+#[cfg(unix)]
+fn github_close_steps() -> Vec<(Vec<&'static str>, Vec<u8>)> {
+    vec![
+        (
+            vec!["NORMAL · 1 row", "absent: Scanning", "pair: ● jqk"],
+            b"\x10everywhere\r".to_vec(),
+        ),
+        (
+            vec![
+                "Delete · jqk",
+                "[x] GitHub",
+                "[ ] Close session",
+                "Type org/jqk to confirm",
+            ],
+            b"\x1b[B\x1b[B\x1b[B ".to_vec(),
+        ),
+    ]
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_github_delete_closes_the_checkouts_session_when_ticked() {
+    let (_fixture, checkout, rex_state, mut command) = github_session_fixture();
+    let mut steps = github_close_steps();
+    steps.extend([
+        (vec!["[x] Close session"], b"org/jqk\r".to_vec()),
+        (
+            vec![
+                "org/jqk: deleted remote, removed, unregistered · Closed session jqk",
+                "absent: Delete ·",
+            ],
+            b"q".to_vec(),
+        ),
+    ]);
+
+    run_inventory_pty_with_exit(&mut command, &steps, 32, 132, 0, |_| {});
+    assert!(!checkout.exists());
+    assert_eq!(rex_calls(&rex_state, "session.destroy"), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_quit_during_a_github_delete_still_closes_the_ticked_session() {
+    let (fixture, checkout, rex_state, mut command) = github_session_fixture();
+    let hold = fixture.state.join("hold");
+    fs::write(&hold, "").unwrap();
+    let mut steps = github_close_steps();
+    steps.extend([
+        (vec!["[x] Close session"], b"org/jqk\r".to_vec()),
+        (vec!["Deleting org/jqk on github.com…"], b"q".to_vec()),
+    ]);
+
+    let transcript = run_inventory_pty_with_exit(&mut command, &steps, 32, 132, 0, |action| {
+        if action == 3 {
+            let release = hold.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(500));
+                fs::remove_file(release).unwrap();
+            });
+        }
+    });
+    assert!(
+        transcript.contains(
+            "lager: github.com/org/jqk: deleted remote, removed, unregistered · Closed session jqk"
+        ),
+        "{transcript}"
+    );
+    assert!(!checkout.exists());
+    assert_eq!(rex_calls(&rex_state, "session.destroy"), 1);
+}
+
 /// A direct key refuses where the palette refuses the same action, with the same reason.
 #[cfg(unix)]
 #[test]

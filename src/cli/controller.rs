@@ -9,13 +9,15 @@ use crate::application::ports::{
     ConfigStore, EnsureEvent, EnsureReporter, RepositorySelector, SelectionError, ToolInspector,
 };
 use crate::application::remote::ActionError;
-use crate::application::{configuration, ports, remote, warehouse};
+use crate::application::{configuration, ports, remote, sessions, warehouse};
 use crate::domain::repository::RepositoryRef;
 use crate::infrastructure::{
     config::{CommandConfigStore, FileConfigStore},
     filesystem::Filesystem,
     git::NativeGit,
     providers::ConfiguredProviders,
+    rex::Rex,
+    session_record::SessionFile,
     shell::Shell,
 };
 use crate::presentation::escape;
@@ -974,6 +976,9 @@ fn remove(
         eprintln!("lager: remove requires a repository outside a TTY");
         return 2;
     }
+    if let Some(code) = sessions_unconfigured(path, args.close_session) {
+        return code;
+    }
     let unregister = if args.unregister || args.keep_registered {
         Some(args.unregister)
     } else {
@@ -1009,6 +1014,26 @@ fn remove(
     if selected.as_ref().is_some_and(Vec::is_empty) {
         return 0;
     }
+    // Read before the removal, while each checkout still resolves to its canonical path.
+    let checkouts: Vec<Option<PathBuf>> = match (&selected, args.close_session) {
+        (_, false) => Vec::new(),
+        (Some(selections), true) => selections
+            .iter()
+            .map(|selection| selection.exact_path.as_deref().map(super::session::key))
+            .collect(),
+        (None, true) => {
+            let config = store.load(path).ok();
+            args.repositories
+                .iter()
+                .map(|repository| {
+                    let reference = RepositoryRef::parse(repository).ok()?;
+                    let destination =
+                        warehouse::destination(config.as_ref()?, &reference, &home).ok()?;
+                    Some(super::session::key(&destination))
+                })
+                .collect()
+        }
+    };
     let outcome = if let Some(selections) = selected {
         warehouse::remove_selected_many(
             &store,
@@ -1040,7 +1065,8 @@ fn remove(
     };
     match outcome {
         Ok(outcome) => {
-            for repository in &outcome.outcomes {
+            let mut closed = true;
+            for (index, repository) in outcome.outcomes.iter().enumerate() {
                 match &repository.status {
                     warehouse::RemovalStatus::Failed(error) => {
                         eprintln!(
@@ -1050,7 +1076,10 @@ fn remove(
                         )
                     }
                     warehouse::RemovalStatus::Removed => {
-                        println!("{}: removed", escape(&repository.reference))
+                        println!("{}: removed", escape(&repository.reference));
+                        if let Some(Some(checkout)) = checkouts.get(index) {
+                            closed &= close_session(&repository.reference, checkout);
+                        }
                     }
                     warehouse::RemovalStatus::Absent => {
                         println!("{}: absent", escape(&repository.reference))
@@ -1063,7 +1092,7 @@ fn remove(
             if outcome.cancelled {
                 130
             } else {
-                i32::from(outcome.failed())
+                i32::from(outcome.failed() || !closed)
             }
         }
         Err(error) => {
@@ -1088,6 +1117,9 @@ fn delete(
         eprintln!("lager: remove --remote requires --yes outside a TTY");
         return 2;
     }
+    if let Some(code) = sessions_unconfigured(path, args.close_session) {
+        return code;
+    }
     let (config, providers, reference) = match remote_target(path, repository) {
         Ok(target) => target,
         Err(error) => {
@@ -1095,6 +1127,11 @@ fn delete(
             return 1;
         }
     };
+    let checkout = args
+        .close_session
+        .then(|| warehouse::destination(&config, &reference, &home_dir()).ok())
+        .flatten()
+        .map(|destination| super::session::key(&destination));
     let result = remote::delete(
         &config,
         &providers,
@@ -1107,9 +1144,50 @@ fn delete(
         args.yes,
         args.force,
         &home_dir(),
-    )
-    .map(|deleted| remote::Done::Deleted(deleted).outcome());
-    report_remote(repository, result)
+    );
+    let removed = matches!(&result, Ok(deleted) if deleted.removed);
+    let code = report_remote(
+        repository,
+        result.map(|deleted| remote::Done::Deleted(deleted).outcome()),
+    );
+    if let Some(checkout) = checkout.filter(|_| removed)
+        && !close_session(repository, &checkout)
+    {
+        return 1;
+    }
+    code
+}
+
+/// With `close_session`, the exit code when `[session]` is missing, after saying so.
+fn sessions_unconfigured(path: &Path, close_session: bool) -> Option<i32> {
+    if !close_session {
+        return None;
+    }
+    let message = super::session::layout(path).err()?;
+    eprintln!("lager: {}", escape(message));
+    Some(1)
+}
+
+/// Closes the session of the removed `checkout`, saying so; false when closing failed.
+fn close_session(repository: &str, checkout: &Path) -> bool {
+    match sessions::close(&Rex, &SessionFile, checkout) {
+        Ok(Some(recorded)) => {
+            println!("Closed session {}", escape(&recorded.label));
+            true
+        }
+        Ok(None) => {
+            println!("No session for {}", escape(checkout.display()));
+            true
+        }
+        Err(failure) => {
+            eprintln!(
+                "lager: {}: checkout removed, session not closed: {}",
+                displayed_reference(repository),
+                escape(super::session::reason(failure))
+            );
+            false
+        }
+    }
 }
 
 #[cfg(test)]

@@ -91,6 +91,8 @@ pub(super) struct Delete {
     worktree_path: String,
     /// The label of the worktree's live session.
     session: Option<String>,
+    /// The session record of the checkout, which Close session closes once it is removed.
+    checkout_session: Option<PathBuf>,
     accepted: bool,
     scroll: u16,
     /// The furthest the losses were scrolled; accepting them needs all of them seen.
@@ -258,6 +260,17 @@ pub(super) fn places(
     Ok(ticks)
 }
 
+/// The session record of `row`'s checkout and the label of its live session.
+fn live_session(
+    session: &InventorySession,
+    row: &model::InventoryRow,
+) -> Option<(PathBuf, String)> {
+    let hosted = session.hosted.as_ref()?.as_ref().ok()?;
+    let checkout = crate::cli::session::key(row.observed_path.as_deref()?);
+    let label = hosted.get(&checkout)?.clone();
+    Some((checkout, label))
+}
+
 /// Unregistering changes every checkout of an identity; all of them must be known.
 fn scanning(session: &InventorySession, report: &InventoryReport) -> bool {
     !session.complete || report.incomplete
@@ -353,6 +366,13 @@ pub(super) fn open(
         open_worktree(session, selection, names[&row.key].clone(), inspection);
         return;
     }
+    // Close session goes with the checkout, of one row only.
+    let live = row
+        .filter(|_| ticks.iter().any(|tick| tick.place == Place::Checkout))
+        .and_then(|row| live_session(session, row));
+    if let Some((_, label)) = &live {
+        ticks.push(tick(Place::CloseSession, "Close session", escape(label)));
+    }
     let (title, case) = match row {
         Some(row) => {
             let has = |place| ticks.iter().any(|tick: &Tick| tick.place == place);
@@ -438,6 +458,7 @@ pub(super) fn open(
         worktree: None,
         worktree_path: String::new(),
         session: None,
+        checkout_session: live.map(|(checkout, _)| checkout),
         accepted: false,
         scroll: 0,
         seen: 0,
@@ -475,6 +496,7 @@ pub(super) fn open_branch(
         worktree: None,
         worktree_path: String::new(),
         session: None,
+        checkout_session: None,
         accepted: false,
         scroll: 0,
         seen: 0,
@@ -546,6 +568,7 @@ pub(super) fn open_worktree(
         worktree: Some(inspection),
         worktree_path,
         session: live,
+        checkout_session: None,
         accepted: false,
         scroll: 0,
         seen: 0,
@@ -703,10 +726,16 @@ fn accept(
         .as_ref()
         .and_then(|batch| batch.targets.first())
         .filter(|_| !open.marked);
+    // Close session goes with the place whose removal it follows.
+    let (partner, name) = if open.worktree.is_some() {
+        (Place::Worktree, "worktree")
+    } else {
+        (Place::Checkout, "checkout")
+    };
     let refused = if !open.ticks.iter().any(|tick| tick.ticked) {
         refuse("nothing is ticked")
-    } else if open.ticked(Place::CloseSession) && !open.ticked(Place::Worktree) {
-        refuse("Close session goes with the worktree")
+    } else if open.ticked(Place::CloseSession) && !open.ticked(partner) {
+        refuse(&format!("Close session goes with the {name}"))
     } else if let Some(reason) = session.batch_blocked() {
         Some(reason.to_owned())
     } else if let Some((reference, checkout)) = open.github.as_ref().filter(|_| open.naming()) {
@@ -742,8 +771,12 @@ fn accept(
         return None;
     }
     let open = selection.delete.take()?;
+    let close = open
+        .checkout_session
+        .clone()
+        .filter(|_| open.ticked(Place::CloseSession));
     if let Some((reference, _)) = open.github.clone().filter(|_| open.naming()) {
-        github::delete(session, reference);
+        github::delete(session, reference, close);
         return None;
     }
     if let Some(inspection) = open
@@ -784,6 +817,7 @@ fn accept(
         Some(Batch::new(BatchAction::Unregister, targets))
     };
     if let Some(batch) = batch {
+        session.close_after = close;
         start_batch(
             session,
             selection,

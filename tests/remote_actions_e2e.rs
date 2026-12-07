@@ -949,6 +949,93 @@ fn delete_refuses_local_work_before_touching_github_unless_forced() {
 }
 
 #[test]
+fn delete_with_close_session_closes_the_checkouts_session_after_the_delete() {
+    let (fixture, rex_state) = delete_fixture_with_session();
+    let checkout = declared_checkout(&fixture);
+    let run = |args: &[&str]| run_with_rex(&fixture, &rex_state, args);
+    assert_outcome(
+        &run(&["session", "create", "org/demo"]),
+        0,
+        "Created session demo\n",
+    );
+
+    let output = run(&["remove", "org/demo", "--remote", "--yes", "--close-session"]);
+    assert_outcome(
+        &output,
+        0,
+        "org/demo: deleted remote, removed, unregistered\nClosed session demo\n",
+    );
+    assert_eq!(text(&output.stderr), "");
+    assert!(deleted(&fixture));
+    assert!(!checkout.exists());
+    let destroys = std::fs::read_to_string(rex_state.join("args.log"))
+        .unwrap()
+        .matches("session.destroy")
+        .count();
+    assert_eq!(destroys, 1);
+    assert_outcome(&run(&["session", "list"]), 0, "");
+}
+
+#[test]
+fn delete_with_close_session_reports_a_failed_close_and_keeps_the_delete() {
+    let (fixture, rex_state) = delete_fixture_with_session();
+    let checkout = declared_checkout(&fixture);
+    let run = |args: &[&str]| run_with_rex(&fixture, &rex_state, args);
+    assert_outcome(
+        &run(&["session", "create", "org/demo"]),
+        0,
+        "Created session demo\n",
+    );
+    std::fs::write(rex_state.join("destroy-fails"), "").unwrap();
+
+    let output = run(&["remove", "org/demo", "--remote", "--yes", "--close-session"]);
+    assert_outcome(
+        &output,
+        1,
+        "org/demo: deleted remote, removed, unregistered\n",
+    );
+    assert_eq!(
+        text(&output.stderr),
+        "lager: org/demo: checkout removed, session not closed: session host failed: stream response \"control-1\" failed: internal error (status=500 code=internal)\n"
+    );
+    assert!(deleted(&fixture));
+    assert!(!checkout.exists());
+    assert!(!declared(&fixture));
+}
+
+/// `delete_fixture` with a `[session]` section and the fake `rex` beside the fake `gh`;
+/// returns the fixture and the fake's state directory.
+fn delete_fixture_with_session() -> (Fixture, PathBuf) {
+    let fixture = delete_fixture();
+    let mut config = std::fs::read_to_string(&fixture.config).unwrap();
+    config.push_str(
+        "\n[session]\nhost = \"rex\"\n\n[session.layouts.default.tabs.Shells]\nroot = { pane = \"Shell I\" }\n",
+    );
+    std::fs::write(&fixture.config, config).unwrap();
+    let base = fixture.home.parent().unwrap();
+    let (rex, rex_state) = support::install_fake_rex(&base.join("rex"));
+    std::os::unix::fs::symlink(rex.join("rex"), fixture.bin.join("rex")).unwrap();
+    (fixture, rex_state)
+}
+
+fn run_with_rex(fixture: &Fixture, rex_state: &Path, args: &[&str]) -> Output {
+    let base = fixture.home.parent().unwrap();
+    support::lager_with_path(&fixture.home, &fixture.config, Some(&fixture.bin))
+        .env("GH_ARGS_LOG", &fixture.log)
+        .env("GH_STATE", &fixture.state)
+        .env("REX_ARGS_LOG", rex_state.join("args.log"))
+        .env("REX_STATE", rex_state)
+        .env(
+            "REX_SERVER",
+            format!("unix://{}", base.join("none.sock").display()),
+        )
+        .env("REX_RUNTIME_DIR", base.join("rex-runtime"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
 fn delete_without_the_delete_repo_scope_names_the_refresh_command() {
     let fixture = delete_fixture();
     fixture.set("scopes", "repo, read:org");

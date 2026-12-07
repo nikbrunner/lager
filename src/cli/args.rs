@@ -375,7 +375,7 @@ pub struct CloneArgs {
 
 #[derive(Debug, ClapArgs)]
 #[command(
-    after_help = "Examples:\n  lager remove github.com/org/project --unregister --yes --force\n  lager remove github.com/org/project --remote --yes\n\n--force bypasses local-state warnings only; root, symlink, and origin checks remain active."
+    after_help = "Examples:\n  lager remove github.com/org/project --unregister --yes --force\n  lager remove github.com/org/project --remote --yes\n  lager remove github.com/org/project --keep-registered --yes --close-session\n\n--force bypasses local-state warnings only; root, symlink, and origin checks remain active."
 )]
 pub struct RemoveArgs {
     #[arg(
@@ -405,6 +405,11 @@ pub struct RemoveArgs {
         help = "Delete the repository on GitHub too; implies --unregister"
     )]
     pub remote: bool,
+    #[arg(
+        long = "close-session",
+        help = "Close each checkout's session once it is removed"
+    )]
+    pub close_session: bool,
 }
 
 #[derive(Debug, ClapArgs)]

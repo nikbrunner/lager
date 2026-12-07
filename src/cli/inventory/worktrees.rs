@@ -27,7 +27,6 @@ use crate::application::branches::{
     self, BranchDeletion, CheckOutError, CheckedOut, DeleteError, DeletionError,
 };
 use crate::application::ports::Desktop;
-use crate::application::sessions;
 use crate::application::worktrees::{
     self, AddPlan, AddRequest, Blocker, Branch, BranchChoice, BranchState, Placement,
     RemovalInspection, RemoveError, Repository, WorktreeRecord, short_id,
@@ -40,8 +39,6 @@ use crate::infrastructure::config::load_worktrees;
 use crate::infrastructure::desktop::NativeDesktop;
 use crate::infrastructure::filesystem::Filesystem;
 use crate::infrastructure::git::NativeGit;
-use crate::infrastructure::rex::Rex;
-use crate::infrastructure::session_record::SessionFile;
 use crate::presentation::escape;
 
 const GIT: NativeGit = NativeGit;
@@ -1337,27 +1334,7 @@ pub(super) fn run(
                     let removed = format!("Removed worktree {shown} · {}", escape(kept));
                     session.message = Some(match close {
                         // The record is keyed by the canonical path read before the removal.
-                        Some((_, true)) => {
-                            match sessions::close(&Rex, &SessionFile, &inspection.path) {
-                                Ok(Some(recorded)) => {
-                                    format!(
-                                        "{removed} · Closed session {}",
-                                        escape(&recorded.label)
-                                    )
-                                }
-                                Ok(None) => removed,
-                                Err(error) => match session.host_error(error) {
-                                    Ok(reason) => {
-                                        format!("{removed} · Close session unavailable: {reason}")
-                                    }
-                                    Err(reason) => {
-                                        let failed = format!("Close session failed: {reason}");
-                                        session.problems.record("session", failed.clone());
-                                        format!("! {removed} · {failed}")
-                                    }
-                                },
-                            }
-                        }
+                        Some((_, true)) => session.close_removed(removed, &inspection.path),
                         _ => removed,
                     });
                     None

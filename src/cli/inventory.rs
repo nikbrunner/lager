@@ -215,6 +215,9 @@ struct InventorySession {
     /// Checkouts a batch removed, left out of every save until a scan started after the
     /// removal finishes.
     removed: Vec<PathBuf>,
+    /// The session record of the checkout the running removal batch deletes, closed once it
+    /// is removed.
+    close_after: Option<PathBuf>,
 }
 
 /// What a session worker reports back.
@@ -314,6 +317,7 @@ impl InventorySession {
             confirming: false,
             scanned: false,
             removed: Vec::new(),
+            close_after: None,
             remote,
             remote_rows: Vec::new(),
             remote_cached: 0,
@@ -689,6 +693,23 @@ impl InventorySession {
             SessionError::Host(HostError::Failed(reason)) | SessionError::Records(reason) => {
                 Err(escape(model::problem_reason(&reason)))
             }
+        }
+    }
+
+    /// `done` with how closing the session of the removed `checkout` went, as the worktree
+    /// removal says it.
+    fn close_removed(&mut self, done: String, checkout: &Path) -> String {
+        match sessions::close(&Rex, &SessionFile, checkout) {
+            Ok(Some(recorded)) => format!("{done} · Closed session {}", escape(&recorded.label)),
+            Ok(None) => done,
+            Err(error) => match self.host_error(error) {
+                Ok(reason) => format!("{done} · Close session unavailable: {reason}"),
+                Err(reason) => {
+                    let failed = format!("Close session failed: {reason}");
+                    self.problems.record("session", failed.clone());
+                    format!("! {done} · {failed}")
+                }
+            },
         }
     }
 
@@ -1134,7 +1155,13 @@ impl InventorySession {
                 .filter(|(_, result)| action.removes() && result.outcome == Outcome::Succeeded)
                 .filter_map(|(target, _)| target.path.clone())
                 .collect::<Vec<_>>();
-            self.message = Some(format!("Batch done · {}", counts.join(" · ")));
+            let mut done = format!("Batch done · {}", counts.join(" · "));
+            if let Some(checkout) = self.close_after.take()
+                && !removed.is_empty()
+            {
+                done = self.close_removed(done, &checkout);
+            }
+            self.message = Some(done);
             self.removed.extend(removed);
             refresh(self);
             self.save_cache();
@@ -1163,6 +1190,7 @@ impl InventorySession {
             return;
         };
         batch.cancel();
+        self.close_after = None;
         self.message = Some(format!(
             "Batch cancelled · {} unattempted · completed changes remain",
             batch.targets.len() - batch.processed()
@@ -7526,6 +7554,7 @@ mod tests {
             confirming: false,
             scanned: false,
             removed: Vec::new(),
+            close_after: None,
         };
 
         session.receive_events();

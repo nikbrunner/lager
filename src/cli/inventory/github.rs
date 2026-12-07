@@ -121,6 +121,8 @@ struct Job {
     publish: bool,
     /// A create that clones what it created.
     clone: bool,
+    /// The session record of the checkout a delete removes, closed once it is removed.
+    close: Option<PathBuf>,
 }
 
 enum Op {
@@ -794,7 +796,9 @@ pub(super) fn activate(
         return;
     };
     match act {
-        Act::Archive(archived) => start(session, reference, Op::Archive(archived), None),
+        Act::Archive(archived) => {
+            start(session, reference, Op::Archive(archived), None);
+        }
         Act::Visibility(target) => {
             selection.preview_fresh = true;
             selection.github = Some(Dialog::Visibility {
@@ -853,9 +857,18 @@ pub(super) fn checkout(
     }
 }
 
-/// Deletes `reference` on GitHub, then its checkout and declaration, never forced.
-pub(super) fn delete(session: &mut InventorySession, reference: RepositoryRef) {
-    start(session, reference, Op::Delete, None);
+/// Deletes `reference` on GitHub, then its checkout and declaration, never forced. With
+/// `close`, the session recorded there closes once the checkout is removed.
+pub(super) fn delete(
+    session: &mut InventorySession,
+    reference: RepositoryRef,
+    close: Option<PathBuf>,
+) {
+    if start(session, reference, Op::Delete, None)
+        && let Some(job) = session.github.job.as_mut()
+    {
+        job.close = close;
+    }
 }
 
 fn verb(op: &Op) -> &'static str {
@@ -872,10 +885,16 @@ fn verb(op: &Op) -> &'static str {
 }
 
 /// Runs `op` off the UI loop; the status line shows it until `poll` reports the outcome.
-fn start(session: &mut InventorySession, reference: RepositoryRef, op: Op, dialog: Option<Dialog>) {
+/// Returns whether it started.
+fn start(
+    session: &mut InventorySession,
+    reference: RepositoryRef,
+    op: Op,
+    dialog: Option<Dialog>,
+) -> bool {
     if let Some(reason) = busy(session) {
         session.message = Some(format!("GitHub action unavailable: {reason}"));
-        return;
+        return false;
     }
     let identity = reference.identity();
     let status = format!(
@@ -980,7 +999,9 @@ fn start(session: &mut InventorySession, reference: RepositoryRef, op: Op, dialo
         dialog,
         publish,
         clone,
+        close: None,
     });
+    true
 }
 
 /// The status line of the running action.
@@ -1025,7 +1046,7 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
         Ok(Done::Visibility(visibility, _)) => known.1 = Some(*visibility),
         _ => {}
     }
-    session.message = Some(match (&result, job.dialog) {
+    let mut message = match (&result, job.dialog) {
         // A refused form comes back with what was typed and the whole reason.
         (Err(ActionError::Failed(error)), Some(mut dialog)) if selection.github.is_none() => {
             if let Dialog::Repository(Form { rejected, .. })
@@ -1048,7 +1069,11 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
             )
         }
         _ => report(&job.identity, &result, job.publish),
-    });
+    };
+    if let Some(checkout) = removed(&job.close, &result) {
+        message = session.close_removed(message, checkout);
+    }
+    session.message = Some(message);
     // A failure can follow a change on GitHub, so the rows are read again either way.
     refresh(session);
     if session.remote.enabled() {
@@ -1146,7 +1171,20 @@ pub(super) fn finish(session: &mut InventorySession) {
         .handle
         .join()
         .unwrap_or_else(|_| Err(ActionError::Failed("the action panicked".to_owned())));
-    eprintln!("lager: {}", report(&job.identity, &result, job.publish));
+    let mut message = report(&job.identity, &result, job.publish);
+    if let Some(checkout) = removed(&job.close, &result) {
+        message = session.close_removed(message, checkout);
+    }
+    // The status line marks a failure with `!`; on stderr the `lager:` prefix stands alone.
+    let message = message.strip_prefix("! ").unwrap_or(&message);
+    eprintln!("lager: {message}");
+}
+
+/// The session record to close once a delete has removed its checkout.
+fn removed<'a>(close: &'a Option<PathBuf>, result: &Result<Done, ActionError>) -> Option<&'a Path> {
+    close
+        .as_deref()
+        .filter(|_| matches!(result, Ok(Done::Deleted(deleted)) if deleted.removed))
 }
 
 /// Applies one key to the open dialog.

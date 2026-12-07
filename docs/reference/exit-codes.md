@@ -16,7 +16,7 @@ fails to load automatically do not count as failures. A
 cancelled confirmation and a cancelled batch do not count either; blocked and
 failed batch targets do. A session that fails to open on a running Rex counts, as do a list of
 sessions that fails on a running Rex, a session that fails to close on a running
-Rex after its worktree was removed, and a session record file that cannot be
+Rex after its worktree or checkout was removed, and a session record file that cannot be
 read or written; a missing or stopped Rex does not. When Enter or Show session in the `s` popup has opened a session, the inventory closes with
 the status of a normal quit. Non-TTY
 use and invalid flags exit `2` before raw mode;
@@ -42,6 +42,8 @@ branch names, a `--branch` whose last segment gives no valid `NAME` when none is
 repository without a target, `worktree_path` placement with `{relative}` of a
 primary checkout outside `root` without `--path`, and `worktree remove` without `--yes` outside a
 terminal. Declining the removal question exits `0`; Ctrl-C at it exits `130`.
+
+For `remove --close-session`, `1` also covers a missing `[session]` section, before anything is removed, and a session that fails to close after its checkout was removed, including Rex that is missing or stopped, even when no session was recorded for the checkout; the other repositories are still removed. A removed checkout without a session exits `0`.
 
 For `session`, `0` covers a created, existing, opened or closed session, a `close` that finds no session, and a picker with nothing to offer. `1` covers a missing `[session]` section, an invalid configuration, Rex that is not installed or not running, a Rex call that fails, a missing checkout, a `NAME` that matches no linked worktree or several, a record file that cannot be locked, read or written, an `fzf` that is missing or fails, and a root the `open` picker cannot resolve or walk. `2` covers invalid arguments, `open` or `close` without `REPOSITORY` outside a terminal, and more than one picked checkout. `130` covers a cancelled picker.
 

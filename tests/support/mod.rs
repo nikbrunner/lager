@@ -83,6 +83,7 @@ case "$1 $2" in
     printf '\r\n{"login":"org"}\n'
     ;;
   "repo delete")
+    while [ -e "$GH_STATE/hold" ]; do sleep 0.05; done
     : > "$GH_STATE/deleted"
     # Stands in for work arriving in the checkout while GitHub deletes.
     if [ -e "$GH_STATE/dirty-on-delete" ]; then : > "$(cat "$GH_STATE/dirty-on-delete")"; fi

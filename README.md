@@ -97,7 +97,7 @@ See the [configuration reference](docs/reference/config.md) for every field, def
 | `register` | Declares repositories for management. | `--post-clone`, `--include-archived` |
 | `unregister` | Removes repository declarations or wildcard members. | `--include-archived` |
 | `add` | Creates local checkouts. | `--register`, `--post-clone`, `--include-archived` |
-| `remove` | Permanently deletes guarded local checkouts. | `--unregister`, `--keep-registered`, `--yes`, `--force` |
+| `remove` | Permanently deletes guarded local checkouts. | `--unregister`, `--keep-registered`, `--yes`, `--force`, `--close-session` |
 | `ensure` | Creates missing declared checkouts. | `--include-archived` |
 | `hook` | Runs a declared repository's post-clone hook again. | — |
 | `status`, `list`, `ls` | Prints the rows `tui` shows: declarations, checkouts and their state. With `--remote`, `tui` adds unregistered and excluded candidates that `status` omits. | `--remote`, `--include-archived`, `--registered`, `--json` |

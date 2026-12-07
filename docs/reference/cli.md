@@ -20,7 +20,7 @@ Lager selects the configuration path in this order:
 | `register` | `register [REPOSITORY]... [--post-clone CMD] [--include-archived]` | Declares repositories or wildcards. A hook belongs to an explicit declaration. |
 | `unregister` | `unregister [REPOSITORY]... [--include-archived]` | Removes explicit declarations, or excludes concrete members from matching wildcards. |
 | `add` | `add [REPOSITORY]... [--register\|--no-register] [--post-clone CMD] [--include-archived]` | Creates local checkouts. A checkout already at the destination is a no-op that prints `Already cloned REPOSITORY` on stderr. `--post-clone` implies `--register`. |
-| `remove` | `remove [REPOSITORY]... [--unregister\|--keep-registered] [--yes] [--force]` | Permanently deletes validated local checkouts. `--force` accepts local-state warnings only. |
+| `remove` | `remove [REPOSITORY]... [--unregister\|--keep-registered] [--yes] [--force] [--close-session]` | Permanently deletes validated local checkouts. `--force` accepts local-state warnings only. `--close-session` closes each removed checkout's session; see [Sessions on `remove` of a checkout](#sessions-on-remove-of-a-checkout). |
 | `ensure` | `ensure [--include-archived]` | Creates missing effective declarations sequentially. It never pulls or resets an existing checkout. |
 | `hook` | `hook [REPOSITORY]...` | Runs hooks for explicit declarations. Without repositories, it selects explicit declarations. |
 | `status`, `list`, `ls` | `status [--remote] [--include-archived] [--registered] [--worktrees] [--json]` | Prints the rows `tui` shows, once its scan has finished: a table, or one JSON document with `--json`. `--remote` expands wildcards through providers; `tui` with remote discovery on shows those rows and adds the providers' unregistered and excluded repositories as candidates. `--registered` keeps declared repositories and wildcard patterns. The rows are repositories only and no linked worktree is observed; `--worktrees` observes each checkout's linked worktrees and lists each below its repository (`├ NAME` or `└ NAME`, with path, branch and status), and a failed worktree observation is then a problem that exits `1`. |
@@ -114,6 +114,12 @@ The commits part reads the real objects, without replacement refs or grafts, so 
 Two inspections of the same checkout give the same warnings, word for word. The inventory lists them as the losses of a target.
 
 The proof covers what the remote-tracking refs held at the last fetch; Lager does not contact the remote, so a branch deleted there after the last fetch still counts as pushed. Commits that only a reflog reaches, the names of local branches and tags whose commits a remote holds, local configuration, and the files inside `info/`, `logs/`, `hooks/` and `lfs/` (custom hooks, notes in `info/`, LFS objects never uploaded) go with the checkout unnamed: of the Git directory only the top-level entries are read.
+
+### Sessions on `remove` of a checkout
+
+`--close-session` closes the [session](#sessions) of each checkout once `remove` has removed it, with or without `--remote`. After the `REPOSITORY: removed` line, or `REPOSITORY: deleted remote, removed, …` with `--remote`, comes `Closed session LABEL`, or `No session for PATH` when the checkout has no live session. A skipped, blocked or failed removal leaves the session running. Closing a session ends every program in its panes.
+
+A `--close-session` without a `[session]` section exits `1` with `lager: sessions are not configured; add [session] to CONFIG` before lager inspects or removes anything. When the checkout is removed and closing fails, the command prints `lager: REPOSITORY: checkout removed, session not closed: REASON`, goes on with the other repositories and exits `1`; the session keeps running and stays in `lager session list`. `lager session close PATH` closes it by the checkout's path. Lager asks Rex for its live sessions before it closes one, so while Rex is missing or stopped every removed checkout gets that line with `session host unavailable: REASON`, whether a session was recorded for it or not, and the command exits `1`.
 
 ## Inventory
 
@@ -523,12 +529,14 @@ candidate` or `worktree of REPOSITORY`. It lists each place the repository
 exists as a line to tick with Space: Checkout with its path, Registration with
 its kind (`explicit` or `wildcard`), and GitHub with the repository and its
 visibility when the host's `github` provider allows `delete` in
-`remote_actions`. A worktree row lists Worktree with its path instead, and
-`Close session` with the session's label when one is open. The row decides the
+`remote_actions`. A row whose checkout has a live session adds `Close session`
+with the session's label, unticked. A worktree row lists Worktree with its path
+instead, and `Close session` with the session's label when one is open. The row decides the
 first tick: Checkout on a cloned row, Registration on a registered row without a
 checkout, GitHub on a remote candidate, and Worktree on a worktree row. With
 marks the popup is titled `Delete · N marked`, applies to every marked row,
-hidden ones included, and lists Checkout and Registration only. Enter deletes
+hidden ones included, and lists Checkout and Registration only, without
+`Close session`. Enter deletes
 what is ticked, Esc reads `Delete cancelled · nothing changed`, and a row
 without a place, or with a checkout that is not observed yet, reports `Delete
 unavailable: REASON` and opens nothing. The palette lists `Delete …` with its
@@ -579,6 +587,11 @@ the worktree as that command does, its branch kept; a worktree with losses needs
 Accept losing ticked, and a blocker reports `Delete unavailable: REASON`. `Close
 session` closes the worktree's session after the removal, as `--close-session`
 does.
+On a repository row `Close session` goes with Checkout: it closes the
+checkout's session once the checkout is removed, by the batch or by the GitHub
+delete, as `remove --close-session` does, and Enter with Close session ticked
+and Checkout not is refused with `! Delete: Close session goes with the
+checkout`.
 Immediately before a checkout deletion the target is checked again: the
 configuration must still declare the identity as it did, the checkout must
 still be at its exact path with the same origin, and every guard must pass
@@ -773,6 +786,8 @@ When the close fails, the worktree stays removed:
 | A call fails on a running Rex, or the session record cannot be read or written | `! Removed worktree PATH · branch BRANCH kept · Close session failed: REASON` | Yes, listed as `Close session failed: REASON` |
 
 A blocked removal keeps the session open. Its blocker view shows `session  LABEL · open` beside the blockers. A removal refused after the Delete popup, because the worktree changed or would lose more than listed, closes nothing either, and its status line ends in `· the session stays open` when the close was ticked.
+
+The Delete popup of a repository row whose checkout has a live session adds the same tick beside Checkout. Ticked, lager closes the session once the checkout is removed, and the status line reads `Batch done · 1 succeeded · Closed session LABEL`, or `REPOSITORY: deleted remote, removed, unregistered · Closed session LABEL` after the GitHub delete. When the close fails, the checkout stays removed and the status line follows the table above: it ends in `· Close session unavailable: REASON` while Rex is missing or stopped, and starts with `!` and ends in `· Close session failed: REASON`, listed as a problem, when a call fails on a running Rex or the session record cannot be read or written. A target that is blocked, stale or failed closes nothing.
 
 Closing the session the inventory runs in ends the inventory too. Lager saves its record before it asks Rex to close the session, so the record stays correct.
 
