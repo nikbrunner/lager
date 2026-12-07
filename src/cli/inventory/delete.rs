@@ -654,7 +654,8 @@ fn toggle(
             tick.ticked = ticked;
         }
     }
-    // Registration decides whether the frozen removal unregisters too.
+    // Registration decides whether the frozen removal unregisters too. A tick covers only the
+    // losses the user saw, so a new freeze clears it.
     let action = if open.ticked(Place::Registration) {
         BatchAction::RemoveUnregister
     } else {
@@ -667,6 +668,9 @@ fn toggle(
     {
         let batch = freeze(session, report, visible_rows, &open.keys, action);
         open.batch = Some(batch);
+        open.accepted = false;
+        open.seen = 0;
+        open.scroll = 0;
     }
     open.cursor = open.cursor.min(open.last());
 }

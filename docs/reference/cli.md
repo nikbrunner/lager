@@ -531,7 +531,8 @@ and Registration alone runs Unregister. These delete exact checkouts through the
 same guards as `remove`. Opening the popup runs the guards once on every
 target's exact found path, never on the configured destination of a checkout
 found elsewhere, and fixes the targets, their identities and what the guards
-answered; ticking Registration fixes them again for Remove + unregister. For one
+answered; ticking Registration fixes them again for Remove + unregister and
+clears Accept losing, which then covers only the losses fixed anew. For one
 row the popup lists its losses under `LOSSES` and its path, or `BLOCKED` with the
 guard that forbids it, which force cannot waive. With marks it lists each target
 as `ELIGIBLE` (`clean`), `LOSS ACKNOWLEDGMENT REQUIRED` with its named

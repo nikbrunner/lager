@@ -17423,6 +17423,67 @@ fn inventory_d_github_ticked_after_accept_losing_still_refuses_and_deletes_nothi
     );
 }
 
+/// Ticking Registration freezes the removal again, so the Accept tick covers only losses the
+/// user saw: work that arrived after the tick unticks it.
+#[cfg(unix)]
+#[test]
+fn inventory_d_registration_tick_after_accept_losing_unticks_it_and_deletes_nothing() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    fs::write(
+        &config,
+        "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/draft\"\n",
+    )
+    .unwrap();
+    let draft = root.join("org/draft");
+    tracked_repo(&draft, "git@github.com:org/draft.git");
+    fs::write(draft.join("README"), "modified\n").unwrap();
+
+    run_inventory_pty_actions_with_hook(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"d".to_vec()),
+            (
+                vec![
+                    "Delete · draft",
+                    "[x] Checkout",
+                    "[ ] Registration · explicit",
+                    "[ ] Accept losing unstaged changes",
+                ],
+                b"jj ".to_vec(),
+            ),
+            // Work arrives in the checkout after the tick.
+            (vec!["[x] Accept losing unstaged changes"], b"k ".to_vec()),
+            (
+                vec![
+                    "[x] Registration · explicit",
+                    "[ ] Accept losing unstaged changes, untracked files",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["! Delete: tick Accept losing … first", "Delete · draft"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        |index| {
+            if index == 2 {
+                fs::write(draft.join("notes"), "late\n").unwrap();
+            }
+        },
+    );
+    assert_eq!(fs::read_to_string(draft.join("notes")).unwrap(), "late\n");
+    assert_eq!(
+        fs::read_to_string(draft.join("README")).unwrap(),
+        "modified\n"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn inventory_d_registration_alone_unregisters_and_keeps_the_checkout() {
