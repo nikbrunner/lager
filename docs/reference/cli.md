@@ -347,7 +347,9 @@ row's checkout on the Worktrees tab; `b` or … on Local opens the same popup on
 the Local tab. Marks are not used. On a worktree row both open the popup of its
 repository, `w` with the cursor on that worktree. The popup has three tabs,
 Worktrees, Local and Remote; `[` and `]` switch them, and the selected tab shows
-in brackets, `[Worktrees]`. The title shows what the tab holds: `N worktrees`,
+in brackets, `[Worktrees]`. The active tab names the popup: on Worktrees the
+popup reads `Worktrees / NAME` and the header `WORKTREES`, on Local and Remote
+`Branches / NAME` and `BRANCHES`. The title shows what the tab holds: `N worktrees`,
 `N local branches`, or on Remote the last fetch. On every tab `/` types into a
 filter, of the worktrees by path or branch and of the branches by name; while
 typing, Enter keeps the filter and Esc clears it. Outside the filter, Esc closes
@@ -448,8 +450,8 @@ While Git runs, the inventory hands it the terminal as for a clone; Ctrl-C there
 exits `130`, and after a failure Enter returns to the popup. When Git fails a
 removal partway, `remaining:` lines name what is left: the directory, the
 worktree metadata, or nothing. A row without a checkout (missing, remote only,
-wildcard pattern, unreadable) reports `Worktrees unavailable: …` and opens
-nothing.
+wildcard pattern, unreadable) reports `Worktrees unavailable: …`, or
+`Branches unavailable: …` when `b` asked, and opens nothing.
 `g` or Open lazygit in the palette hands the terminal to `lazygit` in the current
 row's checkout. The program is `lazygit` from `PATH`; marks are not used. When
 lazygit exits, whatever its status, the inventory takes the terminal back and

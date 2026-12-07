@@ -2512,10 +2512,12 @@ impl TerminalSession {
                         "LAGER / inventory",
                         &format!(
                             "{} · {} {}{}{problems}",
-                            if view == View::Batch && session.running() {
-                                "BATCH"
-                            } else {
-                                view.label()
+                            match (view, &shown.worktrees) {
+                                (View::Batch, _) if session.running() => "BATCH".to_owned(),
+                                (View::Worktrees | View::WorktreeBlocked, Some(popup)) => {
+                                    popup.label().to_uppercase()
+                                }
+                                _ => view.label().to_owned(),
                             },
                             if shown.filter.is_active() {
                                 format!("{repositories} of {}", count_repositories(&report.rows))

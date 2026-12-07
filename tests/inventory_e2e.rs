@@ -5701,7 +5701,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             ),
             (vec!["NORMAL", "absent: Worktrees /"], entry(3)),
             (
-                vec!["Worktrees / alpha", "WORKTREES", "[Local]"],
+                vec!["Branches / alpha", "BRANCHES", "[Local]"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL", "absent: Worktrees /"], entry(4)),
@@ -12968,7 +12968,8 @@ fn inventory_worktree_popup_switches_tabs_and_refuses_a_checked_out_branch() {
             ),
             (
                 vec![
-                    "WORKTREES · 1 row",
+                    "BRANCHES · 1 row",
+                    "Branches / core",
                     "[Local]",
                     "absent: [Worktrees]",
                     "3 local branches",
@@ -12994,7 +12995,15 @@ fn inventory_worktree_popup_switches_tabs_and_refuses_a_checked_out_branch() {
                 ],
                 b"]".to_vec(),
             ),
-            (vec!["[Worktrees]", "absent: [Remote]"], b"[".to_vec()),
+            (
+                vec![
+                    "Worktrees / core",
+                    "WORKTREES · 1 row",
+                    "[Worktrees]",
+                    "absent: [Remote]",
+                ],
+                b"[".to_vec(),
+            ),
             (vec!["[Remote]"], b"[/wild\rw".to_vec()),
             (
                 vec![
@@ -13145,7 +13154,7 @@ fn inventory_branch_filter_edits_at_the_cursor() {
             (vec!["/ topc", "cursor: p"], b"\x1b[Ci".to_vec()),
             (vec!["/ topic", "cursor: c"], b"\x1b".to_vec()),
             (
-                vec!["Worktrees / core", "[Local]", "absent: / topic"],
+                vec!["Branches / core", "[Local]", "absent: / topic"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -13591,7 +13600,14 @@ fn inventory_worktree_popup_is_unavailable_on_rows_without_a_checkout() {
                 b"k".to_vec(),
             ),
             // The palette line is disabled with the same reason.
-            (vec!["selected: ghost"], b"\x10worktrees\r".to_vec()),
+            (vec!["selected: ghost"], b"b".to_vec()),
+            (
+                vec![
+                    "Branches unavailable: no checkout at the destination",
+                    "absent: Branches /",
+                ],
+                b"\x10worktrees\r".to_vec(),
+            ),
             (
                 vec![
                     "Actions · ghost",
@@ -18577,7 +18593,7 @@ fn inventory_w_and_b_on_a_worktree_row_open_the_popup_of_its_repository() {
             // `b` opens the same repository on Local.
             (
                 vec![
-                    "Worktrees / core",
+                    "Branches / core",
                     "[Local]",
                     "3 local branches",
                     "fixcold",
@@ -18620,8 +18636,9 @@ fn inventory_b_opens_the_worktree_popup_on_local() {
             (POPUP_READY.to_vec(), b"b".to_vec()),
             (
                 vec![
-                    "WORKTREES · 1 row",
-                    "Worktrees / core",
+                    "BRANCHES · 1 row",
+                    "Branches / core",
+                    "absent: Worktrees /",
                     "[Local]",
                     " Worktrees ",
                     " Remote ",
@@ -18633,7 +18650,14 @@ fn inventory_b_opens_the_worktree_popup_on_local() {
                 b"[".to_vec(),
             ),
             (
-                vec!["[Worktrees]", "1 worktree", "primary · clean"],
+                vec![
+                    "WORKTREES · 1 row",
+                    "Worktrees / core",
+                    "absent: Branches /",
+                    "[Worktrees]",
+                    "1 worktree",
+                    "primary · clean",
+                ],
                 b"\x1b".to_vec(),
             ),
             (

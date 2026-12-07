@@ -82,6 +82,16 @@ pub(super) enum Tab {
     Remote,
 }
 
+impl Tab {
+    /// What the popup is called while this tab is shown.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Tab::Worktrees => "Worktrees",
+            Tab::Local | Tab::Remote => "Branches",
+        }
+    }
+}
+
 const TABS: [(Tab, &str); 3] = [
     (Tab::Worktrees, "Worktrees"),
     (Tab::Local, "Local"),
@@ -284,6 +294,11 @@ fn reason(label: &str, reason: &Option<String>) -> String {
 }
 
 impl Popup {
+    /// The name of the shown tab's kind, "Worktrees" or "Branches".
+    pub(super) fn label(&self) -> &'static str {
+        self.tab.label()
+    }
+
     pub(super) fn view(&self) -> View {
         match self.stage {
             Stage::List if self.filtering => View::WorktreeInput,
@@ -466,7 +481,7 @@ pub(super) fn open(
             session.list_sessions();
         }
         Err(reason) => {
-            session.message = Some(format!("Worktrees unavailable: {}", escape(reason)));
+            session.message = Some(format!("{} unavailable: {}", tab.label(), escape(reason)));
         }
     }
 }
@@ -1713,7 +1728,7 @@ fn draw_list(
     frame.render_widget(Block::bordered().border_style(focus()), frame_area);
     frame.render_widget(
         bar(
-            &format!("Worktrees / {}", popup.name),
+            &format!("{} / {}", popup.tab.label(), popup.name),
             &tab_info(popup, here),
             title.width,
         ),
