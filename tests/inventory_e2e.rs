@@ -3648,6 +3648,10 @@ fn inventory_validates_all_binding_modes_before_entering_raw_mode() {
             "must remain reachable",
         ),
         (
+            "[inventory.keys.popup]\naccept = [\"y\"]",
+            "[inventory.keys.popup] binds y to accept and to a fixed popup letter",
+        ),
+        (
             "[inventory.keys.menu]\naccept = [\"Enter\"]",
             "unknown inventory key mode `menu`",
         ),

@@ -58,7 +58,7 @@ pub(super) enum Item {
 }
 
 impl Item {
-    const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 5] = [
         Self::Open,
         Self::Visibility,
         Self::Archive,

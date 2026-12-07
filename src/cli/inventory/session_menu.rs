@@ -53,7 +53,7 @@ impl Item {
     }
 
     /// The letter that runs the line; Show runs on Enter alone.
-    fn letter(self) -> Option<char> {
+    pub(super) fn letter(self) -> Option<char> {
         match self {
             Self::Show => None,
             item => item.key().chars().next(),

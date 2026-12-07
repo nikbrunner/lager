@@ -5922,6 +5922,21 @@ const TOGGLES: [(char, &str); 3] = [
     ('a', "Archived repositories"),
 ];
 
+/// The fixed letters of the Toggle display, Yank, Remote and Session popups.
+fn popup_letters() -> Vec<char> {
+    TOGGLES
+        .iter()
+        .map(|(letter, _)| *letter)
+        .chain(CopyField::ALL.map(yank_letter))
+        .chain(github::Item::ALL.map(github::Item::letter))
+        .chain(
+            session_menu::Item::ALL
+                .into_iter()
+                .filter_map(session_menu::Item::letter),
+        )
+        .collect()
+}
+
 /// Whether each toggle is on, and why it cannot change when it cannot.
 fn toggles(session: &InventorySession) -> [(bool, Option<&'static str>); 3] {
     let remote = &session.remote;

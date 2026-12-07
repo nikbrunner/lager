@@ -273,6 +273,10 @@ and `d` closes it. Show session, the line marked `↵`, has no letter: accept ru
 it while it is selected, which it is when the popup opens on an open session.
 The Rename field takes the input settings.
 
+The fixed letters of these four popups take no popup binding: a key map that
+binds one of them in `[inventory.keys.popup]` fails to load, such as
+`[inventory.keys.popup] binds y to accept and to a fixed popup letter`.
+
 Popup drives the Delete popup as well: navigation moves between its lines,
 paging scrolls the losses, `toggle` ticks or clears the line under the cursor,
 accept deletes what is ticked and cancel closes it. While GitHub is ticked the

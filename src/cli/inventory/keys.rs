@@ -277,6 +277,7 @@ impl Bindings {
         }
         let mut maps: BTreeMap<Mode, BTreeMap<Action, Vec<(KeyEvent, String)>>> = BTreeMap::new();
         let mut config = BTreeMap::new();
+        let fixed = super::popup_letters();
         for (name, mode) in modes {
             let typing = matches!(mode, Mode::Search | Mode::Input | Mode::Palette);
             let popup = matches!(
@@ -443,6 +444,18 @@ impl Bindings {
                     {
                         return Err(format!(
                             "inventory {name} binding `{key}` must preserve ordinary input"
+                        ));
+                    }
+                    // A popup matches its bindings before its fixed letters, so a binding on a
+                    // letter would hide that line's key.
+                    if mode == Mode::Popup
+                        && event.modifiers.is_empty()
+                        && let KeyCode::Char(letter) = event.code
+                        && fixed.contains(&letter)
+                    {
+                        return Err(format!(
+                            "[inventory.keys.{name}] binds {key} to {} and to a fixed popup letter",
+                            action.name()
                         ));
                     }
                     if let Some((_, other, spelling)) =
