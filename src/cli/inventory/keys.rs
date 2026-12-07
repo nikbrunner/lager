@@ -289,7 +289,14 @@ impl Bindings {
                     | Mode::Popup
             );
             let mut defaults: Vec<(Action, Vec<&str>)> = vec![
-                (Help, vec![if typing { "F1" } else { "?" }]),
+                (
+                    Help,
+                    match mode {
+                        _ if typing => vec!["F1"],
+                        Mode::Normal => vec!["?", "F1"],
+                        _ => vec!["?"],
+                    },
+                ),
                 (Quit, vec![if typing || popup { "Ctrl+q" } else { "q" }]),
             ];
             if mode == Mode::Normal {
@@ -396,8 +403,6 @@ impl Bindings {
                     explicit.insert(action, keys.clone());
                 }
             }
-            // These defaults arrived after configurations were written against the earlier maps;
-            // they give way to an explicit key so those configurations keep loading.
             let taken = explicit
                 .values()
                 .flatten()
@@ -634,6 +639,25 @@ mod tests {
         let slash = parse_key("/").unwrap();
         assert_eq!(bindings.action(Mode::Worktrees, slash), Some(Action::Fetch));
         assert_eq!(bindings.keys(Mode::Worktrees, Action::Filter), ["n"]);
+    }
+
+    #[test]
+    fn help_defaults_to_question_mark_and_f1_in_normal_mode() {
+        let bindings = Bindings::load(Default::default()).unwrap();
+        assert_eq!(bindings.keys(Mode::Normal, Action::Help), ["?", "F1"]);
+        let error = Bindings::load(
+            [(
+                "normal".to_owned(),
+                [("refresh".to_owned(), vec!["F1".to_owned()])].into(),
+            )]
+            .into(),
+        )
+        .err()
+        .expect("F1 stays on help");
+        assert_eq!(
+            error,
+            "[inventory.keys.normal] binds F1 to help and to refresh"
+        );
     }
 
     #[test]

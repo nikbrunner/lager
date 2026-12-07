@@ -4268,7 +4268,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "Ctrl+r        refresh all",
             "p             problems",
             "Ctrl+p        palette",
-            "?             help",
+            "?/F1          help",
             "q             quit",
         ],
         "{screen}"
