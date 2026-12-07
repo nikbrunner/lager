@@ -16726,7 +16726,7 @@ fn inventory_r_shows_the_remote_lines_and_o_asks_which_remote_when_there_are_sev
     );
     let mut command = fixture.command();
     command.arg("--remote");
-    run_inventory_pty_actions_with_hook(
+    run_inventory_pty_with_exit_observing(
         &mut command,
         &[
             (
@@ -16779,11 +16779,7 @@ fn inventory_r_shows_the_remote_lines_and_o_asks_which_remote_when_there_are_sev
             (vec!["NORMAL", "absent: REMOTE"], vec![0x10]),
             (vec!["PALETTE"], b"browse".to_vec()),
             (
-                vec![
-                    "pair: browser r",
-                    "absent: Open origin in browser",
-                    "absent: No matching actions",
-                ],
+                vec!["pair: browser r", "absent: No matching actions"],
                 b"\x7f\x7f\x7f\x7f\x7f\x7frenam".to_vec(),
             ),
             (vec!["PALETTE", "No matching actions"], b"\x1b".to_vec()),
@@ -16791,7 +16787,16 @@ fn inventory_r_shows_the_remote_lines_and_o_asks_which_remote_when_there_are_sev
         ],
         32,
         132,
-        |action| {
+        0,
+        |action, _, frame| {
+            if action == 7 {
+                let screen = screen_text(frame, 32, 132);
+                assert_eq!(
+                    screen.matches("Open in browser").count(),
+                    1,
+                    "the palette lists Open in browser once:\n{screen}"
+                );
+            }
             if action == 3 {
                 wait_for_file(&opened);
                 assert_eq!(
@@ -20939,6 +20944,37 @@ fn inventory_d_on_a_worktree_row_removes_it_and_closes_its_session_only_when_tic
     );
     assert!(!hot.exists());
     assert_eq!(rex_calls(&state, "session.destroy"), 1);
+}
+
+/// A direct key refuses where the palette refuses the same action, with the same reason.
+#[cfg(unix)]
+#[test]
+fn inventory_remove_unregister_key_on_a_worktree_row_refuses_like_the_palette() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(
+        temp.path(),
+        "[inventory.keys.normal]\nremove_unregister = [\"U\"]\n",
+    );
+    let draft = linked_worktree(&core, "draft", &["-b", "draft"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"twq".to_vec()),
+            (vec!["└ draft", "absent: Toggle display"], b"j".to_vec()),
+            (vec!["selected: draft"], b"U".to_vec()),
+            (
+                vec![
+                    "Remove + unregister unavailable: a worktree is removed in the Worktrees popup",
+                    "absent: Delete ·",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert!(draft.join(".git").exists());
 }
 
 #[cfg(unix)]

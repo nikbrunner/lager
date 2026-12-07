@@ -1248,7 +1248,7 @@ pub fn copy_value(row: &InventoryRow, field: CopyField) -> Result<OsString, &'st
     }
 }
 
-/// The repository web address Open origin may hand to the platform opener. It is always HTTPS
+/// The repository web address Open in browser may hand to the platform opener. It is always HTTPS
 /// and built from the normalized identity, never from the origin's own scheme.
 pub fn web_url(row: &InventoryRow, config: &Config) -> Result<String, &'static str> {
     let identity = match &row.key {

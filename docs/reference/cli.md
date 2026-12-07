@@ -685,9 +685,10 @@ In Inspect, Help, Toggle display, Yank, Remote, the batch preview, the removal c
 the current popup (the Add preview returns to its reference);
 Ctrl-Q quits the app. Normal-mode q quits.
 Configure shortcuts through [inventory key maps](config.md#inventory-key-maps).
-Clone only, Clone + register, Remove only, Remove + unregister,
-Open origin, Retry remote, Remote archives and the GitHub actions have no default key; a configured key runs the same line as the
-palette. Hints and Help show the effective keys, and Help names the actions without
+Clone only, Clone + register, Remove only, Remove + unregister, Open in browser,
+Retry failed providers, Include archived, Move, Archive, Visibility and Delete
+everywhere… have no default key; a configured key runs the same line
+as the palette and answers with the palette's reason where the palette refuses. Hints and Help show the effective keys, and Help names the actions without
 one. A refresh with an invalid key map keeps the previous bindings and records a
 problem.
 

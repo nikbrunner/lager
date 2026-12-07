@@ -1857,23 +1857,6 @@ impl TerminalSession {
                                         .to_owned(),
                                 );
                             }
-                            Some(action @ (Action::Remove | Action::RemoveUnregister))
-                                if view == View::Normal =>
-                            {
-                                let row = selection.selected_row(&visible_rows);
-                                delete::open(
-                                    session,
-                                    &mut selection,
-                                    &report,
-                                    &visible_rows,
-                                    row,
-                                    Some(if action == Action::Remove {
-                                        delete::Preset::Remove
-                                    } else {
-                                        delete::Preset::RemoveUnregister
-                                    }),
-                                );
-                            }
                             Some(
                                 action @ (Action::Open
                                 | Action::Rename
@@ -1892,6 +1875,8 @@ impl TerminalSession {
                             Some(
                                 action @ (Action::Clone
                                 | Action::CloneRegister
+                                | Action::Remove
+                                | Action::RemoveUnregister
                                 | Action::Retry
                                 | Action::Archives
                                 | Action::DeleteRemote
@@ -4323,13 +4308,13 @@ fn direct_label(action: Action) -> &'static str {
         Action::CloneRegister => "Clone + register",
         Action::Remove => "Remove only",
         Action::RemoveUnregister => "Remove + unregister",
-        Action::Open => "Open origin",
-        Action::Retry => "Retry remote",
-        Action::Archives => "Remote archives",
-        Action::Rename => "Rename on GitHub",
-        Action::Archive => "Archive on GitHub",
-        Action::Visibility => "Change visibility on GitHub",
-        Action::DeleteRemote => "Delete everywhere",
+        Action::Open => "Open in browser",
+        Action::Retry => "Retry failed providers",
+        Action::Archives => "Include archived",
+        Action::Rename => "Move",
+        Action::Archive => "Archive",
+        Action::Visibility => "Visibility",
+        Action::DeleteRemote => "Delete everywhere…",
         other => other.name(),
     }
 }
@@ -5449,7 +5434,7 @@ fn run_direct(
     else {
         session.message = Some(format!(
             "{} unavailable: {}",
-            direct_label(action),
+            direct_label(action).trim_end_matches('…'),
             if row.is_some_and(|row| row.worktree_of().is_some()) {
                 model::WORKTREE_ROW
             } else {
