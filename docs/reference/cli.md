@@ -351,6 +351,46 @@ checked out in another worktree is refused on the status line with
 `! BRANCH is checked out in PATH`. On Worktrees, `w` answers
 `Worktree from branch unavailable: pick a branch on Local or Remote`.
 
+The branch tabs change branches through native Git in the checkout of the row
+the popup was opened on, then read the tab again. Space checks the selected
+branch out with `git switch`: `Checked out BRANCH in CHECKOUT`. On Remote it
+checks out the local branch of the same name, or creates one that tracks the
+remote-tracking branch with `git switch --track`: `Checked out BRANCH in
+CHECKOUT, tracking REMOTE/BRANCH`. Space refuses, and changes nothing, while
+the checkout has modified or untracked files (`! Check out: CHECKOUT has 2
+modified files · commit or stash first`; ignored files do not count), while
+another worktree has the branch checked out (`! Check out: BRANCH is checked
+out in PATH`), and on the branch the checkout already has. It never forces.
+`c` on Local asks for a name and creates a branch of that name at the
+checkout's HEAD with `git branch`, staying on the current branch: `Created
+branch NAME`. A name Git does not accept as it is typed, or one that exists,
+is refused in the form with Git's reason. `c` on Remote answers `Create branch
+unavailable: branches are created on Local`. `d` on a branch opens the Delete
+popup, titled `Delete branch · REPOSITORY` with `local` or `remote`, and Esc
+there returns to the tab. A local branch checked out in a worktree is refused
+on the status line with `! Delete: BRANCH is checked out in PATH`. When no
+other local branch and no remote-tracking branch holds some of a local branch's
+commits, the popup lists them under `NOT MERGED` (`N commits that no other
+branch holds`); on Remote it lists the commits of the remote-tracking branch
+that no local branch and no other remote-tracking branch holds (`N commits held
+by no other ref`), the remote's `HEAD` aside. The list shows the newest 200
+commits and `… and N more`. With such commits the popup adds `Accept losing N
+commits`, which follows the losses rule of the Delete popup; Enter is refused
+with `! Delete: tick Accept losing N commits first` until it is ticked. A local
+branch is deleted with `git branch -D`, since the popup counted what it loses.
+Enter reads the branch again first, and a branch that points at another commit
+or holds more commits than the popup opened with stays: `! Delete: BRANCH
+changed since the popup opened · nothing deleted`. On Remote, Enter runs `git push --delete` with
+`--force-with-lease` at the commit the remote-tracking branch showed, with no
+terminal for Git to ask for credentials on: `Deleted remote branch
+REMOTE/BRANCH`. When the remote branch moved since the last fetch, Git rejects
+the push and nothing is deleted. A Git command that fails reports its reason on
+the status line, such as `! Delete failed: ! [rejected] (delete) -> BRANCH
+(stale info)`.
+
+The footer of each tab shows the hints that fit the popup, in order, and drops
+the rest from its end; help lists every key.
+
 Ctrl+r fetches each remote on its own while the list stays usable; the status
 line reads `Fetching NAME: origin, upstream… N s`, and afterwards
 `Fetched origin, upstream`, or `! fetch REMOTE failed: REASON` for each remote

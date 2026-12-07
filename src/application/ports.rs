@@ -576,6 +576,38 @@ pub trait WorktreeGit {
         worktree: &Path,
         force: bool,
     ) -> Result<(), WorktreeCommandError>;
+    /// `git switch` to the local `branch` in the working tree `checkout`. The error of this and
+    /// the other branch commands is the first line of Git's complaint.
+    fn switch(&self, checkout: &Path, branch: &str) -> Result<(), String>;
+    /// `git switch --track` to a new local branch that tracks `remote_branch`, such as
+    /// `origin/feat/x`, named as Git derives it.
+    fn switch_tracking(&self, checkout: &Path, remote_branch: &str) -> Result<(), String>;
+    /// `git branch name` at the HEAD of `checkout`, for a name `git check-ref-format --branch`
+    /// accepts as it is.
+    fn create_branch(&self, checkout: &Path, name: &str) -> Result<(), String>;
+    /// `git branch -d`, or `-D` with `force`.
+    fn delete_branch(&self, checkout: &Path, name: &str, force: bool) -> Result<(), String>;
+    /// `git push --delete` of the branch `name` at `remote`, only while the remote still has it
+    /// at the commit `expected`; detached from the terminal like a quiet fetch.
+    fn delete_remote_branch(
+        &self,
+        checkout: &Path,
+        remote: &str,
+        name: &str,
+        expected: &str,
+    ) -> Result<(), String>;
+    /// The commits of the local `branch` that no other local branch and no remote-tracking
+    /// branch holds, the newest first, each as its short id and subject.
+    fn unmerged_commits(&self, repository: &Path, branch: &str) -> Result<Vec<String>, String>;
+    /// The commits up to `commit` that no local branch and no remote-tracking branch other than
+    /// `name` at `remote` holds; listed as `unmerged_commits` lists them.
+    fn remote_only_commits(
+        &self,
+        repository: &Path,
+        remote: &str,
+        name: &str,
+        commit: &str,
+    ) -> Result<Vec<String>, String>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

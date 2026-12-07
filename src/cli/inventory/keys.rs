@@ -66,6 +66,7 @@ pub(super) enum Action {
     ToggleDisplay,
     ToggleRegistration,
     Delete,
+    Checkout,
 }
 
 impl Action {
@@ -117,6 +118,7 @@ impl Action {
             Self::ToggleDisplay => "toggle_display",
             Self::ToggleRegistration => "toggle_registration",
             Self::Delete => "delete",
+            Self::Checkout => "checkout",
         }
     }
 
@@ -226,6 +228,7 @@ impl Action {
                     | Self::PageDown
                     | Self::Add
                     | Self::Delete
+                    | Self::Checkout
                     | Self::Copy
                     | Self::Worktrees
                     | Self::PreviousTab
@@ -349,6 +352,7 @@ impl Bindings {
                     defaults.extend([
                         (Add, vec!["c"]),
                         (Delete, vec!["d"]),
+                        (Checkout, vec!["Space"]),
                         (Copy, vec!["y"]),
                         (Worktrees, vec!["w"]),
                         (PreviousTab, vec!["["]),

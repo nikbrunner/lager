@@ -1,7 +1,7 @@
 //! The Worktrees & branches popup of one repository: the Worktrees, Local and Remote tabs, a
-//! new worktree through a name or a picked branch and its plan, and the blockers of a removal;
-//! the removal itself is confirmed in the Delete popup. Every rule comes from the worktree
-//! service.
+//! new worktree through a name or a picked branch and its plan, the blockers of a removal, and
+//! checking out, creating and deleting branches; removals and branch deletes are confirmed in
+//! the Delete popup. Every worktree rule comes from the worktree service.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -23,7 +23,7 @@ use super::{
     handoff_line, home_relative, model, popup_body_width, popup_regions, popup_scroll_limit,
     rows_hint, tint, wait_for_enter, warn,
 };
-use crate::application::ports::Desktop;
+use crate::application::ports::{Desktop, WorktreeGit};
 use crate::application::sessions;
 use crate::application::worktrees::{
     self, AddPlan, AddRequest, Blocker, Branch, BranchChoice, BranchState, Placement,
@@ -50,6 +50,9 @@ pub(super) struct Popup {
     /// Git reports real paths, so `~` stands for the real HOME here.
     home: PathBuf,
     repository: Repository,
+    /// The working tree of the row the popup was opened on, where branches are checked out
+    /// and created.
+    checkout: PathBuf,
     /// Git's list as of the last change, each working tree with its state label and the key
     /// of its session record.
     rows: Vec<(WorktreeRecord, String, PathBuf)>,
@@ -224,6 +227,11 @@ enum Stage {
         text: TextInput,
         rejected: Option<String>,
     },
+    /// The name of a new branch.
+    Branch {
+        text: TextInput,
+        rejected: Option<String>,
+    },
     /// The name of a worktree on a picked branch.
     Rename {
         picked: Picked,
@@ -277,7 +285,7 @@ impl Popup {
         match self.stage {
             Stage::List if self.filtering => View::WorktreeInput,
             Stage::List => View::Worktrees,
-            Stage::Name { .. } | Stage::Rename { .. } => View::WorktreeInput,
+            Stage::Name { .. } | Stage::Branch { .. } | Stage::Rename { .. } => View::WorktreeInput,
             Stage::Plan { .. } => View::WorktreePlan,
             Stage::Blocked { .. } => View::WorktreeBlocked,
         }
@@ -420,10 +428,12 @@ pub(super) fn open(
     };
     match opened {
         Ok((repository, path)) => {
+            let checkout = std::fs::canonicalize(path).unwrap_or(path.to_owned());
             let mut popup = Popup {
                 name,
                 home: std::fs::canonicalize(&session.home).unwrap_or(session.home.clone()),
                 repository,
+                checkout: checkout.clone(),
                 rows: Vec::new(),
                 faults: Vec::new(),
                 cursor: 0,
@@ -438,9 +448,7 @@ pub(super) fn open(
             popup.reload();
             // Rows sort by path; the cursor starts on the row's worktree, or on the primary
             // wherever it sorts.
-            let worktree = row
-                .worktree_of()
-                .map(|_| std::fs::canonicalize(path).unwrap_or(path.to_owned()));
+            let worktree = row.worktree_of().map(|_| checkout);
             popup.cursor = popup
                 .rows
                 .iter()
@@ -669,6 +677,210 @@ fn open_session(session: &mut InventorySession, popup: &Popup, path: &Path) {
     }
 }
 
+/// The changes in the popup's checkout as the status line names them; `None` when it has none.
+/// Ignored files are no changes.
+fn changes(popup: &Popup) -> Result<Option<String>, String> {
+    let here = dir_name(&popup.checkout);
+    let record = popup
+        .rows
+        .iter()
+        .map(|(record, ..)| record)
+        .find(|record| record.path == popup.checkout)
+        .ok_or_else(|| format!("{here} is not in Git's worktree list"))?;
+    let losses = match worktrees::local_changes(&GIT, record) {
+        Some(Ok(losses)) => losses,
+        Some(Err(reason)) => {
+            return Err(format!(
+                "the changes of {here} are unknown · {}",
+                escape(reason)
+            ));
+        }
+        None => return Ok(None),
+    };
+    let counts = [
+        (losses.modified, "modified"),
+        (losses.untracked, "untracked"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, kind)| format!("{count} {kind} file{}", if count == 1 { "" } else { "s" }))
+    .collect::<Vec<_>>();
+    Ok((!counts.is_empty()).then(|| format!("{here} has {}", counts.join(", "))))
+}
+
+/// Checks the selected branch out in the popup's checkout, or says why not. A remote-tracking
+/// branch checks out its local branch, or a new local branch that tracks it.
+fn check_out(session: &mut InventorySession, popup: &mut Popup) {
+    let rows = popup.branch_rows();
+    let Some(branch) = rows.get(popup.branch_cursor) else {
+        return;
+    };
+    let here = dir_name(&popup.checkout);
+    let refused = match popup.checked_out(branch) {
+        Some((name, path)) if path == popup.checkout => {
+            Some(format!("{} is already checked out in {here}", escape(name)))
+        }
+        elsewhere => match changes(popup) {
+            Err(reason) => Some(reason),
+            Ok(Some(changes)) => Some(format!("{changes} · commit or stash first")),
+            Ok(None) => elsewhere.map(|(name, path)| {
+                format!("{} is checked out in {}", escape(name), popup.beside(path))
+            }),
+        },
+    };
+    if let Some(reason) = refused {
+        session.message = Some(format!("! Check out: {reason}"));
+        return;
+    }
+    let (result, done) = match (&branch.remote, &branch.local) {
+        (Some(remote), None) => {
+            let local = branch
+                .name
+                .strip_prefix(&format!("{remote}/"))
+                .unwrap_or(&branch.name);
+            (
+                GIT.switch_tracking(&popup.checkout, &branch.name),
+                format!(
+                    "Checked out {} in {here}, tracking {}",
+                    escape(local),
+                    escape(&branch.name)
+                ),
+            )
+        }
+        (_, local) => {
+            let local = local.as_ref().map_or(&branch.name, |local| &local.name);
+            (
+                GIT.switch(&popup.checkout, local),
+                format!("Checked out {} in {here}", escape(local)),
+            )
+        }
+    };
+    session.message = Some(match result {
+        Ok(()) => done,
+        Err(reason) => format!("! Check out failed: {}", escape(reason)),
+    });
+    popup.reload();
+    super::refresh(session);
+}
+
+/// A branch the Delete popup confirms: a local branch, or a branch at a remote.
+pub(super) struct BranchTarget {
+    /// The working tree Git runs in.
+    checkout: PathBuf,
+    /// The local branch, or the branch's name at the remote.
+    pub(super) name: String,
+    pub(super) remote: Option<String>,
+    /// The commit the branch points at as the popup counted it. A local branch must still
+    /// point there, and the remote must still have a remote branch there.
+    commit: String,
+    /// How many commits only this branch holds.
+    pub(super) count: usize,
+    /// The newest of those commits, at most `SHOWN_COMMITS`, each as its short id and subject.
+    pub(super) commits: Vec<String>,
+}
+
+/// The most unmerged commits the Delete popup lists; the count covers them all.
+const SHOWN_COMMITS: usize = 200;
+
+impl BranchTarget {
+    /// The branch as the tabs list it, such as `feat/x` or `origin/feat/x`.
+    pub(super) fn shown(&self) -> String {
+        match &self.remote {
+            Some(remote) => escape(format!("{remote}/{}", self.name)),
+            None => escape(&self.name),
+        }
+    }
+}
+
+/// The selected branch as the Delete popup confirms it, or why it cannot be deleted.
+fn branch_target(popup: &Popup) -> Option<Result<BranchTarget, String>> {
+    let rows = popup.branch_rows();
+    let branch = rows.get(popup.branch_cursor)?;
+    if let Some(path) = &branch.checked_out {
+        return Some(Err(format!(
+            "! Delete: {} is checked out in {}",
+            escape(&branch.name),
+            popup.beside(path)
+        )));
+    }
+    let name = match &branch.remote {
+        Some(remote) => branch
+            .name
+            .strip_prefix(&format!("{remote}/"))
+            .unwrap_or(&branch.name),
+        None => &branch.name,
+    };
+    let counted = match &branch.remote {
+        Some(remote) => GIT
+            .remote_only_commits(&popup.checkout, remote, name, &branch.commit)
+            .map(|commits| (branch.commit.clone(), commits)),
+        None => local_tip(&popup.checkout, name).and_then(|commit| {
+            GIT.unmerged_commits(&popup.checkout, name)
+                .map(|commits| (commit, commits))
+        }),
+    };
+    Some(
+        counted
+            .map(|(commit, mut commits)| {
+                let count = commits.len();
+                commits.truncate(SHOWN_COMMITS);
+                BranchTarget {
+                    checkout: popup.checkout.clone(),
+                    name: name.to_owned(),
+                    remote: branch.remote.clone(),
+                    commit,
+                    count,
+                    commits,
+                }
+            })
+            .map_err(|reason| format!("Delete unavailable: {}", escape(reason))),
+    )
+}
+
+/// The commit the local branch `name` points at now.
+fn local_tip(checkout: &Path, name: &str) -> Result<String, String> {
+    GIT.commit(checkout, &format!("refs/heads/{name}"))
+        .ok_or_else(|| format!("{name} has no commit"))
+}
+
+/// Deletes the confirmed branch and reads the tabs again. A local branch goes with `-D`, since
+/// its losses were counted and accepted; it stays when it moved or gained commits since.
+pub(super) fn delete_branch(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    target: BranchTarget,
+) {
+    let result = match &target.remote {
+        Some(remote) => {
+            GIT.delete_remote_branch(&target.checkout, remote, &target.name, &target.commit)
+        }
+        None => match local_tip(&target.checkout, &target.name).and_then(|tip| {
+            GIT.unmerged_commits(&target.checkout, &target.name)
+                .map(|now| (tip, now))
+        }) {
+            Ok((tip, now)) if tip != target.commit || now.len() > target.count => {
+                session.message = Some(format!(
+                    "! Delete: {} changed since the popup opened · nothing deleted",
+                    target.shown()
+                ));
+                return;
+            }
+            Ok(_) => GIT.delete_branch(&target.checkout, &target.name, true),
+            Err(reason) => Err(reason),
+        },
+    };
+    session.message = Some(match result {
+        Ok(()) if target.remote.is_some() => {
+            format!("Deleted remote branch {}", target.shown())
+        }
+        Ok(()) => format!("Deleted branch {}", target.shown()),
+        Err(reason) => format!("! Delete failed: {}", escape(reason)),
+    });
+    if let Some(popup) = selection.worktrees.as_mut() {
+        popup.reload();
+    }
+}
+
 /// Applies one key to the tabs. Returns the native operation it released.
 fn list_key(
     session: &mut InventorySession,
@@ -808,6 +1020,24 @@ fn list_key(
                 };
             }
         }
+        Action::Checkout if branches => check_out(session, popup),
+        Action::Add if popup.tab == Tab::Local => {
+            popup.stage = Stage::Branch {
+                text: TextInput::default(),
+                rejected: None,
+            };
+        }
+        Action::Add if branches => {
+            session.message =
+                Some("Create branch unavailable: branches are created on Local".to_owned());
+        }
+        Action::Delete if branches => match branch_target(popup)? {
+            Ok(target) => {
+                let title = popup.name.clone();
+                super::delete::open_branch(session, selection, title, target);
+            }
+            Err(reason) => session.message = Some(reason),
+        },
         Action::Worktrees if branches => {
             let rows = popup.branch_rows();
             let row = rows.get(popup.branch_cursor)?;
@@ -892,6 +1122,30 @@ pub(super) fn key(
         (Stage::Name { mut text, .. }, None) => {
             text.edit(key);
             Stage::Name {
+                text,
+                rejected: None,
+            }
+        }
+        (Stage::Branch { text, .. }, Some(Action::Accept)) => {
+            match GIT.create_branch(&popup.checkout, &text) {
+                Ok(()) => {
+                    session.message = Some(format!("Created branch {}", escape(&*text)));
+                    popup.reload();
+                    Stage::List
+                }
+                Err(reason) => Stage::Branch {
+                    text,
+                    rejected: Some(reason),
+                },
+            }
+        }
+        (Stage::Branch { .. }, Some(Action::Cancel)) => {
+            session.message = cancelled("Create branch");
+            Stage::List
+        }
+        (Stage::Branch { mut text, .. }, None) => {
+            text.edit(key);
+            Stage::Branch {
                 text,
                 rejected: None,
             }
@@ -1321,8 +1575,15 @@ fn list_lines(
     lines
 }
 
-/// The hints of the shown tab; the fetch hint hides while a fetch runs.
-fn list_footer(bindings: &Bindings, popup: &Popup, sessions: bool, fetching: bool) -> String {
+/// The hints of the shown tab that fit in `width`; the hints that do not fit drop off the end.
+/// The fetch hint hides while a fetch runs.
+fn list_footer(
+    bindings: &Bindings,
+    popup: &Popup,
+    sessions: bool,
+    fetching: bool,
+    width: usize,
+) -> String {
     let hint = |action, label| first_key_hint(bindings, Mode::Worktrees, action, label);
     let input = |action, label| first_key_hint(bindings, Mode::Input, action, label);
     let session = if sessions {
@@ -1350,20 +1611,36 @@ fn list_footer(bindings: &Bindings, popup: &Popup, sessions: bool, fetching: boo
             fetch,
             hint(Action::Cancel, "close"),
         ]
-    } else {
+    } else if popup.tab == Tab::Local {
         vec![
+            hint(Action::Checkout, "check out"),
             session,
+            hint(Action::Add, "create"),
+            hint(Action::Delete, "delete"),
             hint(Action::Worktrees, "worktree"),
             hint(Action::Copy, "yank"),
             hint(Action::Filter, "filter"),
             fetch,
         ]
+    } else {
+        vec![
+            hint(Action::Checkout, "check out"),
+            session,
+            hint(Action::Worktrees, "worktree"),
+            hint(Action::Delete, "delete"),
+            hint(Action::Copy, "yank"),
+            hint(Action::Filter, "filter"),
+            fetch,
+        ]
     };
-    hints
+    let mut hints = hints
         .into_iter()
         .filter(|hint| !hint.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ")
+        .collect::<Vec<_>>();
+    while hints.len() > 1 && Line::raw(hints.join(" · ")).width() > width {
+        hints.pop();
+    }
+    hints.join(" · ")
 }
 
 /// What the shown tab knows, on the right of the title: its count, or the last fetch.
@@ -1514,6 +1791,7 @@ fn draw_list(
             popup,
             hosted.is_some(),
             fetch.is_some(),
+            usize::from(footer.width),
         ))
         .style(dim()),
         footer,
@@ -1539,6 +1817,16 @@ pub(super) fn draw(
             format!(
                 "{} · {}",
                 first_key_hint(bindings, Mode::Input, Action::Accept, "preview"),
+                first_key_hint(bindings, Mode::Input, Action::Cancel, "back")
+            ),
+        ),
+        Stage::Branch { text, rejected } => (
+            WIDE_POPUP,
+            format!("Create branch / {}", popup.name),
+            name_lines(text, rejected.as_deref()),
+            format!(
+                "{} · {}",
+                first_key_hint(bindings, Mode::Input, Action::Accept, "create"),
                 first_key_hint(bindings, Mode::Input, Action::Cancel, "back")
             ),
         ),

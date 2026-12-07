@@ -12963,7 +12963,7 @@ fn inventory_worktree_popup_switches_tabs_and_refuses_a_checked_out_branch() {
                     "core.worktrees/wildcards",
                     "spike/tabs",
                     "absent: / Filter",
-                    "│  w worktree · y yank · / filter · Ctrl+r fetch  ",
+                    LOCAL_FOOTER,
                 ],
                 b"]".to_vec(),
             ),
@@ -12976,7 +12976,7 @@ fn inventory_worktree_popup_switches_tabs_and_refuses_a_checked_out_branch() {
                     // Where the local branch is checked out is text, not only a dimmed row.
                     "main · same commit · primary",
                     "fix/wildcards · same commit · in core.worktrees/wildcards",
-                    "│  w worktree · y yank · / filter · Ctrl+r fetch  ",
+                    REMOTE_FOOTER,
                 ],
                 b"]".to_vec(),
             ),
@@ -13877,8 +13877,9 @@ fn inventory_worktree_popup_keys_follow_the_configured_maps() {
             (
                 vec![
                     "Worktrees mode",
-                    "Worktrees: create a worktree on a new branch (config: add = [\"n\"])",
-                    "Worktrees: delete the worktree … (config: delete = [\"x\"])",
+                    "create a worktree, or a branch on Local (config: add = [\"n\"])",
+                    "delete the worktree or the branch … (config: delete = [\"x\"])",
+                    "Local, Remote: check out the branch",
                     "pair: y yank",
                 ],
                 b"\x1b".to_vec(),
@@ -18344,7 +18345,7 @@ fn inventory_b_opens_the_worktree_popup_on_local() {
                     "[ ] tabs",
                     "2 local branches",
                     "topic",
-                    "│  w worktree · y yank · / filter · Ctrl+r fetch  ",
+                    LOCAL_FOOTER,
                 ],
                 b"[".to_vec(),
             ),
@@ -18359,6 +18360,773 @@ fn inventory_b_opens_the_worktree_popup_on_local() {
         ],
         32,
         132,
+    );
+}
+
+#[cfg(unix)]
+const LOCAL_FOOTER: &str =
+    "│  Space check out · c create · d delete · w worktree · y yank · / filter · Ctrl+r fetch  ";
+#[cfg(unix)]
+const REMOTE_FOOTER: &str =
+    "│  Space check out · w worktree · d delete · y yank · / filter · Ctrl+r fetch  ";
+
+/// `worktree_fixture` with the bare `upstream.git` as the remote `upstream`, holding `main` and
+/// `feat/remote`, both fetched. Every push goes there; the fixture's origin is never reached.
+#[cfg(unix)]
+fn upstream_fixture(
+    temp: &std::path::Path,
+) -> (
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let (home, config, core) = worktree_fixture(temp, "");
+    let bare = temp.join("upstream.git");
+    run_git(temp, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    run_git(
+        &core,
+        &["remote", "add", "upstream", bare.to_str().unwrap()],
+    );
+    run_git(
+        &core,
+        &["push", "-q", "upstream", "main", "main:feat/remote"],
+    );
+    run_git(&core, &["fetch", "-q", "upstream"]);
+    (home, config, core, bare)
+}
+
+/// Adds a commit titled `subject` on `branch` without checking it out.
+#[cfg(unix)]
+fn commit_on_branch(core: &std::path::Path, branch: &str, subject: &str) {
+    let parent = git_stdout(core, &["rev-parse", branch]);
+    let commit = git_stdout(
+        core,
+        &["commit-tree", "HEAD^{tree}", "-p", &parent, "-m", subject],
+    );
+    run_git(
+        core,
+        &["update-ref", &format!("refs/heads/{branch}"), &commit],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_tabs_space_checks_out_a_local_branch_and_tracks_a_remote_one() {
+    let temp = temp_dir();
+    let (home, config, core, _) = upstream_fixture(temp.path());
+    run_git(&core, &["branch", "topic"]);
+    // Ignored files are no changes: they never block a checkout.
+    fs::write(core.join(".git/info/exclude"), "target/\n").unwrap();
+    fs::create_dir_all(core.join("target")).unwrap();
+    fs::write(core.join("target/build"), "ignored\n").unwrap();
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "topic", LOCAL_FOOTER], b"/main\r ".to_vec()),
+            (
+                vec![
+                    "! Check out: main is already checked out in core",
+                    "[Local]",
+                ],
+                b"/\x1b".to_vec(),
+            ),
+            (vec!["absent: / main", "[Local]"], b"/topic\r ".to_vec()),
+            (
+                vec!["Checked out topic in core", "[Local]"],
+                b"/\x1b".to_vec(),
+            ),
+            (vec!["absent: / topic", "[Local]"], b"]/feat\r ".to_vec()),
+            (
+                vec![
+                    "Checked out feat/remote in core, tracking upstream/feat/remote",
+                    "[Remote]",
+                    REMOTE_FOOTER,
+                    "feat/remote · same commit · primary",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        git_stdout(&core, &["rev-parse", "--abbrev-ref", "HEAD", "@{u}"]),
+        "feat/remote\nupstream/feat/remote"
+    );
+    assert_eq!(
+        git_stdout(&core, &["rev-parse", "--abbrev-ref", "@{-1}"]),
+        "topic"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_tabs_space_refuses_a_dirty_checkout_and_a_branch_of_another_worktree() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    linked_worktree(&core, "draft", &["-b", "draft"]);
+    fs::write(core.join("README"), "modified\n").unwrap();
+    let readme = core.join("README");
+
+    run_inventory_pty_actions_with_hook(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "draft"], b"/draft\r ".to_vec()),
+            (
+                vec!["! Check out: core has 1 modified file · commit or stash first"],
+                b" ".to_vec(),
+            ),
+            // The checkout is clean again, so the other worktree is what refuses.
+            (
+                vec!["! Check out: draft is checked out in core.worktrees/draft"],
+                b"\x1b\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |index| {
+            if index == 2 {
+                run_git(&core, &["checkout", "--", "README"]);
+            }
+        },
+    );
+    assert_eq!(fs::read_to_string(readme).unwrap(), "initial\n");
+    assert_eq!(
+        git_stdout(&core, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_tabs_c_creates_a_branch_from_the_checked_out_one() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "taken"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "2 local branches"], b"c".to_vec()),
+            (
+                vec!["Create branch / core", "name", "Enter create · Esc back"],
+                b"bad..name\r".to_vec(),
+            ),
+            (
+                vec!["Create branch / core", "Rejected: "],
+                b"\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7ftaken\r".to_vec(),
+            ),
+            (
+                vec!["Create branch / core", "Rejected: ", "already exists"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Create branch cancelled · nothing changed", "[Local]"],
+                b"cfeat/new\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Created branch feat/new",
+                    "[Local]",
+                    "3 local branches",
+                    "feat/new",
+                    "absent: Create branch /",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        git_stdout(&core, &["rev-parse", "feat/new"]),
+        git_stdout(&core, &["rev-parse", "main"])
+    );
+    assert_eq!(
+        git_stdout(&core, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_removes_a_merged_branch() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "merged"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "merged"], b"/merged\rd".to_vec()),
+            (
+                vec![
+                    "Delete branch · core",
+                    "local",
+                    "pair: BRANCH merged",
+                    "absent: NOT MERGED",
+                    "absent: Accept losing",
+                    "Enter delete · Esc cancel",
+                    "absent: Space tick",
+                    "absent: [Local]",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "Deleted branch merged",
+                    "[Local]",
+                    "No branch matches the filter",
+                    "absent: Delete branch",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(git_stdout(&core, &["branch", "--list", "merged"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_needs_accept_losing_for_commits_no_other_branch_holds() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "spike"]);
+    commit_on_branch(&core, "spike", "spike: first sketch");
+    commit_on_branch(&core, "spike", "spike: second sketch");
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "spike"], b"/spike\rd".to_vec()),
+            (
+                vec![
+                    "Delete branch · core",
+                    "pair: BRANCH spike",
+                    "NOT MERGED",
+                    "2 commits that no other branch holds",
+                    "spike: first sketch",
+                    "spike: second sketch",
+                    "[ ] Accept losing 2 commits",
+                    "Space tick · Enter delete · Esc cancel",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Delete cancelled · nothing changed", "[Local]", "spike"],
+                b"d".to_vec(),
+            ),
+            (vec!["[ ] Accept losing 2 commits"], b"\r".to_vec()),
+            (
+                vec![
+                    "! Delete: tick Accept losing 2 commits first",
+                    "[ ] Accept losing 2 commits",
+                ],
+                b" ".to_vec(),
+            ),
+            (vec!["[x] Accept losing 2 commits"], b"\r".to_vec()),
+            (
+                vec!["Deleted branch spike", "[Local]", "absent: Delete branch"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(git_stdout(&core, &["branch", "--list", "spike"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_keeps_a_branch_that_changed_after_the_popup_opened() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "spike"]);
+    commit_on_branch(&core, "spike", "spike: shown");
+
+    run_inventory_pty_actions_with_hook(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "spike"], b"/spike\rd".to_vec()),
+            (vec!["[ ] Accept losing 1 commit"], b" ".to_vec()),
+            // A commit lands on the branch while the popup is open.
+            (vec!["[x] Accept losing 1 commit"], b"\r".to_vec()),
+            (
+                vec![
+                    "! Delete: spike changed since the popup opened · nothing deleted",
+                    "[Local]",
+                ],
+                b"d".to_vec(),
+            ),
+            (vec!["[ ] Accept losing 2 commits"], b" ".to_vec()),
+            // The branch is rewritten to as many commits as the popup counted.
+            (vec!["[x] Accept losing 2 commits"], b"\r".to_vec()),
+            (
+                vec![
+                    "! Delete: spike changed since the popup opened · nothing deleted",
+                    "[Local]",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |index| match index {
+            3 => commit_on_branch(&core, "spike", "spike: late"),
+            6 => {
+                run_git(&core, &["update-ref", "refs/heads/spike", "main"]);
+                commit_on_branch(&core, "spike", "spike: rewritten one");
+                commit_on_branch(&core, "spike", "spike: rewritten two");
+            }
+            _ => {}
+        },
+    );
+    assert_eq!(
+        git_stdout(&core, &["log", "-1", "--format=%s", "spike"]),
+        "spike: rewritten two"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_lists_the_newest_200_commits_and_accepts_them_all() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "spike"]);
+    for index in 1..=205 {
+        commit_on_branch(&core, "spike", &format!("spike step {index}"));
+    }
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "spike"], b"/spike\rd".to_vec()),
+            (
+                vec![
+                    "205 commits that no other branch holds",
+                    "spike step 205",
+                    "[ ] Accept losing 205 commits",
+                    "absent: … and 5 more",
+                ],
+                b" ".to_vec(),
+            ),
+            (
+                vec![
+                    "Scroll through every loss before accepting · PageDown",
+                    "[ ] Accept losing 205 commits",
+                ],
+                b"\x1b[6~".repeat(15),
+            ),
+            // The oldest five are counted, not listed.
+            (
+                vec!["spike step 6", "… and 5 more", "absent: spike step 5 "],
+                b" ".to_vec(),
+            ),
+            (vec!["[x] Accept losing 205 commits"], b"\r".to_vec()),
+            (vec!["Deleted branch spike", "[Local]"], b"\x1b".to_vec()),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(git_stdout(&core, &["branch", "--list", "spike"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_accepts_losing_commits_only_once_every_one_was_shown() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "spike"]);
+    for index in 1..=30 {
+        commit_on_branch(&core, "spike", &format!("spike step {index}"));
+    }
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "spike"], b"/spike\rd".to_vec()),
+            (
+                vec![
+                    "30 commits that no other branch holds",
+                    "spike step 30",
+                    "absent: spike step 1 ",
+                    "more lines",
+                    "[ ] Accept losing 30 commits",
+                ],
+                b" ".to_vec(),
+            ),
+            (
+                vec![
+                    "Scroll through every loss before accepting · PageDown",
+                    "[ ] Accept losing 30 commits",
+                ],
+                b"\x1b[6~\x1b[6~\x1b[6~".to_vec(),
+            ),
+            (vec!["spike step 1", "absent: more lines"], b" ".to_vec()),
+            (vec!["[x] Accept losing 30 commits"], b"\r".to_vec()),
+            (vec!["Deleted branch spike", "[Local]"], b"\x1b".to_vec()),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        24,
+        80,
+    );
+    assert_eq!(git_stdout(&core, &["branch", "--list", "spike"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_refuses_a_branch_checked_out_in_a_worktree() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    linked_worktree(&core, "draft", &["-b", "draft"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "draft"], b"/draft\rd".to_vec()),
+            (
+                vec![
+                    "! Delete: draft is checked out in core.worktrees/draft",
+                    "[Local]",
+                    "absent: Delete branch",
+                ],
+                b"/\x1b".to_vec(),
+            ),
+            (vec!["absent: / draft", "[Local]"], b"/main\rd".to_vec()),
+            (
+                vec![
+                    "! Delete: main is checked out in core",
+                    "absent: Delete branch",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        git_stdout(
+            &core,
+            &["branch", "--format=%(refname:short)", "--list", "draft"]
+        ),
+        "draft"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_on_remote_pushes_the_delete_after_the_confirm() {
+    let temp = temp_dir();
+    let (home, config, core, bare) = upstream_fixture(temp.path());
+    run_git(&core, &["push", "-q", "upstream", "main:feat/gone"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b]".to_vec()),
+            (vec!["[Remote]", "upstream/feat/gone"], b"/gone\rd".to_vec()),
+            (
+                vec![
+                    "Delete branch · core",
+                    "remote",
+                    "pair: BRANCH upstream/feat/gone",
+                    "Enter delete · Esc cancel",
+                    "absent: Accept losing",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Delete cancelled · nothing changed", "upstream/feat/gone"],
+                b"d".to_vec(),
+            ),
+            (vec!["Delete branch · core"], b"\r".to_vec()),
+            (
+                vec![
+                    "Deleted remote branch upstream/feat/gone",
+                    "[Remote]",
+                    "No branch matches the filter",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(git_stdout(&bare, &["branch", "--list", "feat/gone"]), "");
+    assert_eq!(
+        git_stdout(&bare, &["branch", "--list", "feat/remote"]),
+        "feat/remote"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_on_remote_needs_accept_losing_for_commits_only_it_holds() {
+    let temp = temp_dir();
+    let (home, config, core, bare) = upstream_fixture(temp.path());
+    run_git(&core, &["branch", "lonely"]);
+    commit_on_branch(&core, "lonely", "lonely: only on the remote");
+    run_git(&core, &["push", "-q", "upstream", "lonely:feat/lonely"]);
+    run_git(&core, &["branch", "-D", "lonely"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b]".to_vec()),
+            (
+                vec!["[Remote]", "upstream/feat/lonely"],
+                b"/lonely\rd".to_vec(),
+            ),
+            (
+                vec![
+                    "Delete branch · core",
+                    "remote",
+                    "NOT MERGED",
+                    "1 commit held by no other ref",
+                    "lonely: only on the remote",
+                    "[ ] Accept losing 1 commit",
+                    "Space tick · Enter delete · Esc cancel",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["! Delete: tick Accept losing 1 commit first"],
+                b" ".to_vec(),
+            ),
+            (vec!["[x] Accept losing 1 commit"], b"\r".to_vec()),
+            (
+                vec!["Deleted remote branch upstream/feat/lonely", "[Remote]"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(git_stdout(&bare, &["branch", "--list", "feat/lonely"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_on_remote_deletes_nothing_once_the_remote_moved() {
+    let temp = temp_dir();
+    let (home, config, _, bare) = upstream_fixture(temp.path());
+    // A second clone moves feat/remote after core last fetched it.
+    let other = temp.path().join("other");
+    run_git(
+        temp.path(),
+        &[
+            "clone",
+            "-q",
+            bare.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    run_git(&other, &["config", "user.email", "lager@example.invalid"]);
+    run_git(&other, &["config", "user.name", "lager"]);
+    run_git(&other, &["switch", "-q", "feat/remote"]);
+    fs::write(other.join("moved"), "moved\n").unwrap();
+    run_git(&other, &["add", "moved"]);
+    run_git(&other, &["commit", "-qm", "moved"]);
+    run_git(&other, &["push", "-q", "origin", "feat/remote"]);
+    let moved = git_stdout(&other, &["rev-parse", "HEAD"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b]".to_vec()),
+            (
+                vec!["[Remote]", "upstream/feat/remote"],
+                b"/feat\rd".to_vec(),
+            ),
+            (
+                vec!["Delete branch · core", "absent: Accept losing"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "! Delete failed: ! [rejected] (delete) -> feat/remote (stale info)",
+                    "[Remote]",
+                    "upstream/feat/remote",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(git_stdout(&bare, &["rev-parse", "feat/remote"]), moved);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_needs_no_tick_for_a_branch_another_branch_holds() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "spike"]);
+    commit_on_branch(&core, "spike", "spike: kept by keeper");
+    run_git(&core, &["branch", "keeper", "spike"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "spike"], b"/spike\rd".to_vec()),
+            (
+                vec![
+                    "Delete branch · core",
+                    "absent: NOT MERGED",
+                    "absent: Accept losing",
+                    "Enter delete · Esc cancel",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["Deleted branch spike", "[Local]"], b"\x1b".to_vec()),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(git_stdout(&core, &["branch", "--list", "spike"]), "");
+    assert_eq!(
+        git_stdout(&core, &["rev-parse", "keeper^{commit}"]).len(),
+        40
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_tabs_c_on_remote_answers_why_and_changes_nothing() {
+    let temp = temp_dir();
+    let (home, config, core, _) = upstream_fixture(temp.path());
+    let before = git_stdout(&core, &["for-each-ref", "--format=%(refname)"]);
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b]".to_vec()),
+            (vec!["[Remote]", "upstream/feat/remote"], b"c".to_vec()),
+            (
+                vec![
+                    "Create branch unavailable: branches are created on Local",
+                    "[Remote]",
+                    "absent: Create branch /",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        git_stdout(&core, &["for-each-ref", "--format=%(refname)"]),
+        before
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_tabs_footer_drops_the_hints_that_do_not_fit_and_help_lists_them() {
+    let temp = temp_dir();
+    let (home, config, _) = worktree_fixture(temp.path(), SESSION_SECTION);
+    let (mut command, _) = session_tui(temp.path(), &home, &config);
+
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                [&POPUP_READY[..], &["pair: Enter session"]].concat(),
+                b"b".to_vec(),
+            ),
+            // The whole Local footer needs 101 cells; the popup holds 94 at 132 columns.
+            (
+                vec![
+                    "[Local]",
+                    "│  Space check out · Enter session · c create · d delete · w worktree · y yank · / filter  ",
+                    "absent: Ctrl+r f",
+                ],
+                b"?".to_vec(),
+            ),
+            (
+                vec!["Worktrees mode", "fetch every remote"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["[Local]", "absent: Worktrees mode"], b"\x1b".to_vec()),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        0,
+        |_| {},
     );
 }
 

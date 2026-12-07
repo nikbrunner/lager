@@ -4013,13 +4013,18 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
         }))
         .chain([
             entry(
+                single(Checkout),
+                "Local, Remote: check out the branch",
+                &[Checkout],
+            ),
+            entry(
                 single(Add),
-                "Worktrees: create a worktree on a new branch",
+                "create a worktree, or a branch on Local",
                 &[Add],
             ),
             entry(
                 single(Delete),
-                "Worktrees: delete the worktree …",
+                "delete the worktree or the branch …",
                 &[Delete],
             ),
             entry(

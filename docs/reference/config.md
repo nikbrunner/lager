@@ -281,9 +281,11 @@ branch's worktree and needs a [`[session]` section](#session), and cancel
 closes the popup, with help and quit and the popup defaults for those. On the
 Worktrees tab `add` (default `c`) creates a worktree on a new branch and
 `delete` (default `d`) deletes the selected worktree; on Local and Remote
-`worktrees` (default `w`) creates a worktree from the selected branch. Its name
-form and its filter use the input settings, its plan uses the confirmation
-settings, a worktree's delete uses the popup settings, and its blocker view
+`worktrees` (default `w`) creates a worktree from the selected branch,
+`checkout` (default Space) checks the branch out and `delete` deletes it, and on
+Local `add` creates a branch. Its name forms and its filter use the input
+settings, its plan uses the confirmation settings, the delete of a worktree or
+a branch uses the popup settings, and its blocker view
 scrolls with the inspection navigation keys and closes with the inspection
 accept and cancel keys.
 

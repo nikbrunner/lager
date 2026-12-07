@@ -849,6 +849,59 @@ fn captured_text(command: &mut Command) -> Result<String, String> {
     captured(command).map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
 }
 
+/// Lets Git ask for no credentials, on no terminal.
+fn detach(command: &mut Command) {
+    command.env("GIT_TERMINAL_PROMPT", "0");
+    // SAFETY: setsid is async-signal-safe and allocates nothing. Without a controlling
+    // terminal, ssh and credential helpers cannot prompt on the terminal lager draws on.
+    unsafe {
+        command.pre_exec(|| {
+            rustix::process::setsid()
+                .map(drop)
+                .map_err(std::io::Error::from)
+        });
+    }
+}
+
+/// The first line of Git's complaint, or how it exited.
+fn complaint(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map_or_else(
+            || {
+                format!(
+                    "git exited with {}",
+                    super::exit_status::describe(&output.status)
+                )
+            },
+            str::to_owned,
+        )
+}
+
+/// Runs a branch command with its output captured.
+fn branch_command(command: &mut Command) -> Result<(), String> {
+    let output = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("could not start git: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(complaint(&output))
+    }
+}
+
+/// A name Git could read as an option is never passed on.
+fn plain(name: &str) -> Result<&str, String> {
+    if name.is_empty() || name.starts_with('-') {
+        Err(format!("'{name}' is not a valid name"))
+    } else {
+        Ok(name)
+    }
+}
+
 thread_local! {
     static STDOUT_TO_STDERR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -1045,16 +1098,7 @@ impl WorktreeGit for NativeGit {
         let mut command = git_at(repository);
         command.args(["fetch", "--", remote]).stdin(Stdio::null());
         if quiet {
-            command.env("GIT_TERMINAL_PROMPT", "0");
-            // SAFETY: setsid is async-signal-safe and allocates nothing. Without a controlling
-            // terminal, ssh and credential helpers cannot prompt on the terminal lager draws on.
-            unsafe {
-                command.pre_exec(|| {
-                    rustix::process::setsid()
-                        .map(drop)
-                        .map_err(std::io::Error::from)
-                });
-            }
+            detach(&mut command);
         }
         let output = command
             .output()
@@ -1067,19 +1111,7 @@ impl WorktreeGit for NativeGit {
             }
             return Ok(());
         }
-        Err(String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map_or_else(
-                || {
-                    format!(
-                        "git exited with {}",
-                        super::exit_status::describe(&output.status)
-                    )
-                },
-                str::to_owned,
-            ))
+        Err(complaint(&output))
     }
 
     fn branch_refs(&self, repository: &Path) -> Result<Vec<BranchRef>, String> {
@@ -1349,6 +1381,125 @@ impl WorktreeGit for NativeGit {
         }
         native(command.arg("--").arg(worktree))
     }
+
+    fn switch(&self, checkout: &Path, branch: &str) -> Result<(), String> {
+        branch_command(git_at(checkout).args(["switch", "--no-guess", "--", plain(branch)?]))
+    }
+
+    fn switch_tracking(&self, checkout: &Path, remote_branch: &str) -> Result<(), String> {
+        branch_command(git_at(checkout).args([
+            "switch",
+            "--track",
+            "--",
+            &format!("refs/remotes/{}", plain(remote_branch)?),
+        ]))
+    }
+
+    fn create_branch(&self, checkout: &Path, name: &str) -> Result<(), String> {
+        let name = plain(name)?;
+        // Git expands a name such as `@{-1}`; only a name that stays as typed is created.
+        let checked = captured_text(git_at(checkout).args(["check-ref-format", "--branch", name]))
+            .map_err(|error| error.lines().next().unwrap_or_default().to_owned())?;
+        if checked != name {
+            return Err(format!("'{name}' is not a valid branch name"));
+        }
+        branch_command(git_at(checkout).args(["branch", "--", name]))
+    }
+
+    fn delete_branch(&self, checkout: &Path, name: &str, force: bool) -> Result<(), String> {
+        let flag = if force { "-D" } else { "-d" };
+        branch_command(git_at(checkout).args(["branch", flag, "--", plain(name)?]))
+    }
+
+    fn delete_remote_branch(
+        &self,
+        checkout: &Path,
+        remote: &str,
+        name: &str,
+        expected: &str,
+    ) -> Result<(), String> {
+        let branch = format!("refs/heads/{}", plain(name)?);
+        let mut command = git_at(checkout);
+        command.args([
+            "push",
+            "--delete",
+            &format!("--force-with-lease={branch}:{}", plain(expected)?),
+            "--",
+            plain(remote)?,
+            &branch,
+        ]);
+        detach(&mut command);
+        let output = command
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("could not start git: {error}"))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        // A rejected push starts with `To <url>`; the line that says why comes later.
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(stderr
+            .lines()
+            .map(str::trim)
+            .find(|line| {
+                line.contains("[rejected]")
+                    || line.contains("[remote rejected]")
+                    || ["error:", "fatal:", "remote: error"]
+                        .iter()
+                        .any(|start| line.starts_with(start))
+            })
+            .map_or_else(
+                || complaint(&output),
+                |line| line.split_whitespace().collect::<Vec<_>>().join(" "),
+            ))
+    }
+
+    fn unmerged_commits(&self, repository: &Path, branch: &str) -> Result<Vec<String>, String> {
+        let branch = plain(branch)?;
+        // `--exclude` leaves out exactly this branch from the `--branches` after it.
+        commit_lines(
+            repository,
+            &[
+                &format!("refs/heads/{branch}"),
+                "--not",
+                &format!("--exclude={branch}"),
+                "--branches",
+                "--remotes",
+            ],
+        )
+    }
+
+    fn remote_only_commits(
+        &self,
+        repository: &Path,
+        remote: &str,
+        name: &str,
+        commit: &str,
+    ) -> Result<Vec<String>, String> {
+        let remote = plain(remote)?;
+        // The remote's `HEAD` points at a branch, maybe this one, so it holds nothing of its own.
+        commit_lines(
+            repository,
+            &[
+                plain(commit)?,
+                "--not",
+                "--branches",
+                &format!("--exclude={remote}/{}", plain(name)?),
+                &format!("--exclude={remote}/HEAD"),
+                "--remotes",
+            ],
+        )
+    }
+}
+
+/// `git rev-list` of `revisions`, each commit as its short id and subject.
+fn commit_lines(repository: &Path, revisions: &[&str]) -> Result<Vec<String>, String> {
+    let commits = captured_text(
+        git_at(repository)
+            .args(["rev-list", "--no-commit-header", "--format=%h %s"])
+            .args(revisions),
+    )?;
+    Ok(commits.lines().map(str::to_owned).collect())
 }
 
 #[cfg(test)]
@@ -1530,6 +1681,246 @@ mod tests {
             output.status.success(),
             "{}",
             String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn git_text(directory: &std::path::Path, args: &[&str]) -> String {
+        super::captured_text(super::git_at(directory).args(args)).unwrap()
+    }
+
+    /// `work` on `main` with one commit, pushed to the bare `remote.git` as its origin.
+    fn branch_fixture(temp: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let remote = temp.join("remote.git");
+        let work = temp.join("work");
+        run_git_args(&["init", "-q", "--bare", remote.to_str().unwrap()]);
+        run_git_args(&["init", "-q", "-b", "main", work.to_str().unwrap()]);
+        run_git(&work, &["config", "user.email", "lager@example.invalid"]);
+        run_git(&work, &["config", "user.name", "lager"]);
+        fs::write(work.join("README"), "one\n").unwrap();
+        run_git(&work, &["add", "README"]);
+        run_git(&work, &["commit", "-qm", "one"]);
+        run_git(
+            &work,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        run_git(&work, &["push", "-q", "-u", "origin", "main"]);
+        (work, remote)
+    }
+
+    /// Adds a commit titled `subject` on `branch` without checking it out.
+    fn commit_on(work: &std::path::Path, branch: &str, subject: &str) {
+        let parent = git_text(work, &["rev-parse", branch]);
+        let commit = git_text(
+            work,
+            &["commit-tree", "HEAD^{tree}", "-p", &parent, "-m", subject],
+        );
+        run_git(
+            work,
+            &["update-ref", &format!("refs/heads/{branch}"), &commit],
+        );
+    }
+
+    #[test]
+    fn unmerged_commits_are_those_no_other_branch_and_no_remote_holds() {
+        use crate::application::ports::WorktreeGit;
+        let temp = tempfile::tempdir().unwrap();
+        let (work, _) = branch_fixture(temp.path());
+        let git = super::NativeGit;
+        run_git(&work, &["branch", "feat/x"]);
+        assert_eq!(git.unmerged_commits(&work, "feat/x").unwrap().len(), 0);
+        commit_on(&work, "feat/x", "x one");
+        commit_on(&work, "feat/x", "x two");
+        let commits = git.unmerged_commits(&work, "feat/x").unwrap();
+        let subjects = commits
+            .iter()
+            .map(|line| line.split_once(' ').unwrap().1)
+            .collect::<Vec<_>>();
+        assert_eq!(subjects, ["x two", "x one"]);
+        // Another local branch holds them, even one whose name starts with the same text.
+        run_git(&work, &["branch", "feat/x-2", "feat/x"]);
+        assert_eq!(git.unmerged_commits(&work, "feat/x").unwrap().len(), 0);
+        commit_on(&work, "feat/x-2", "only on x-2");
+        assert_eq!(git.unmerged_commits(&work, "feat/x").unwrap().len(), 0);
+        assert_eq!(git.unmerged_commits(&work, "feat/x-2").unwrap().len(), 1);
+        run_git(&work, &["branch", "-D", "feat/x-2"]);
+        assert_eq!(git.unmerged_commits(&work, "feat/x").unwrap().len(), 2);
+        // A remote-tracking branch holds them once they are pushed.
+        run_git(&work, &["push", "-q", "origin", "feat/x"]);
+        assert_eq!(git.unmerged_commits(&work, "feat/x").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn branch_commands_switch_create_and_delete_through_native_git() {
+        use crate::application::ports::WorktreeGit;
+        let temp = tempfile::tempdir().unwrap();
+        let (work, remote) = branch_fixture(temp.path());
+        let git = super::NativeGit;
+        let head = |work: &std::path::Path| git_text(work, &["rev-parse", "--abbrev-ref", "HEAD"]);
+
+        git.create_branch(&work, "feat/new").unwrap();
+        assert_eq!(head(&work), "main");
+        assert_eq!(
+            git_text(&work, &["rev-parse", "feat/new"]),
+            git_text(&work, &["rev-parse", "main"])
+        );
+        for name in ["-f", "bad..name", "@{-1}", "feat/new"] {
+            assert!(git.create_branch(&work, name).is_err(), "{name}");
+        }
+        assert!(!git.branch_exists(&work, "-f").unwrap());
+
+        git.switch(&work, "feat/new").unwrap();
+        assert_eq!(head(&work), "feat/new");
+        assert!(git.switch(&work, "-").is_err());
+        assert!(git.switch(&work, "absent").is_err());
+        assert_eq!(head(&work), "feat/new");
+
+        // A remote branch becomes a new local branch that tracks it.
+        let other = temp.path().join("other");
+        run_git_args(&[
+            "clone",
+            "-q",
+            remote.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ]);
+        run_git(&other, &["push", "-q", "origin", "main:feat/remote"]);
+        run_git(&work, &["fetch", "-q", "origin"]);
+        git.switch_tracking(&work, "origin/feat/remote").unwrap();
+        assert_eq!(head(&work), "feat/remote");
+        assert_eq!(
+            git_text(&work, &["rev-parse", "--abbrev-ref", "@{u}"]),
+            "origin/feat/remote"
+        );
+
+        // Without force only a branch merged into HEAD or its upstream goes. A branch that only
+        // another branch holds loses nothing, yet needs force.
+        git.switch(&work, "main").unwrap();
+        commit_on(&work, "feat/new", "only here");
+        assert!(git.delete_branch(&work, "feat/new", false).is_err());
+        assert!(git.branch_exists(&work, "feat/new").unwrap());
+        run_git(&work, &["branch", "keeper", "feat/new"]);
+        assert!(git.unmerged_commits(&work, "feat/new").unwrap().is_empty());
+        assert!(git.delete_branch(&work, "feat/new", false).is_err());
+        git.delete_branch(&work, "feat/new", true).unwrap();
+        assert!(!git.branch_exists(&work, "feat/new").unwrap());
+        assert!(git.branch_exists(&work, "keeper").unwrap());
+        run_git(&work, &["branch", "merged"]);
+        git.delete_branch(&work, "merged", false).unwrap();
+        assert!(!git.branch_exists(&work, "merged").unwrap());
+        assert!(git.delete_branch(&work, "-D", true).is_err());
+
+        // The delete holds only while the remote branch is where it was last fetched.
+        let seen = git_text(&work, &["rev-parse", "refs/remotes/origin/feat/remote"]);
+        run_git(&other, &["config", "user.email", "lager@example.invalid"]);
+        run_git(&other, &["config", "user.name", "lager"]);
+        run_git(&other, &["fetch", "-q", "origin"]);
+        run_git(&other, &["switch", "-q", "feat/remote"]);
+        fs::write(other.join("moved"), "moved\n").unwrap();
+        run_git(&other, &["add", "moved"]);
+        run_git(&other, &["commit", "-qm", "moved"]);
+        run_git(&other, &["push", "-q", "origin", "feat/remote"]);
+        let rejected = git
+            .delete_remote_branch(&work, "origin", "feat/remote", &seen)
+            .unwrap_err();
+        assert!(rejected.contains("[rejected]"), "{rejected}");
+        assert!(!git_text(&remote, &["branch", "--list", "feat/remote"]).is_empty());
+        run_git(&work, &["fetch", "-q", "origin"]);
+        let seen = git_text(&work, &["rev-parse", "refs/remotes/origin/feat/remote"]);
+        git.delete_remote_branch(&work, "origin", "feat/remote", &seen)
+            .unwrap();
+        assert!(git_text(&remote, &["branch", "--list", "feat/remote"]).is_empty());
+        assert!(
+            !git.remote_branch_exists(&work, "origin/feat/remote")
+                .unwrap()
+        );
+        let main = git_text(&work, &["rev-parse", "main"]);
+        assert!(
+            git.delete_remote_branch(&work, "origin", "-x", &main)
+                .is_err()
+        );
+        assert!(
+            git.delete_remote_branch(&work, "-o", "main", &main)
+                .is_err()
+        );
+        assert!(
+            git.delete_remote_branch(&work, "origin", "main", "-x")
+                .is_err()
+        );
+        assert!(!git_text(&remote, &["branch", "--list", "main"]).is_empty());
+    }
+
+    #[test]
+    fn remote_only_commits_are_those_no_other_ref_holds_and_never_count_the_remote_head() {
+        use crate::application::ports::WorktreeGit;
+        let temp = tempfile::tempdir().unwrap();
+        let (work, _) = branch_fixture(temp.path());
+        let git = super::NativeGit;
+        run_git(&work, &["branch", "feat/x"]);
+        commit_on(&work, "feat/x", "x one");
+        run_git(&work, &["push", "-q", "origin", "feat/x"]);
+        let tip = git_text(&work, &["rev-parse", "refs/remotes/origin/feat/x"]);
+        let count = || {
+            git.remote_only_commits(&work, "origin", "feat/x", &tip)
+                .unwrap()
+                .len()
+        };
+        // The local branch holds the commit.
+        assert_eq!(count(), 0);
+        run_git(&work, &["branch", "-D", "feat/x"]);
+        assert_eq!(count(), 1);
+        // The remote's HEAD pointing at the branch holds nothing of its own.
+        run_git(
+            &work,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/feat/x",
+            ],
+        );
+        assert_eq!(count(), 1);
+        // Another remote-tracking branch holds it.
+        run_git(
+            &work,
+            &["push", "-q", "origin", &format!("{tip}:refs/heads/feat/y")],
+        );
+        assert_eq!(count(), 0);
+    }
+
+    #[test]
+    fn remote_branch_commands_take_a_remote_name_with_a_slash() {
+        use crate::application::ports::WorktreeGit;
+        let temp = tempfile::tempdir().unwrap();
+        let (work, _) = branch_fixture(temp.path());
+        let mirror = temp.path().join("mirror.git");
+        run_git_args(&["init", "-q", "--bare", mirror.to_str().unwrap()]);
+        run_git(
+            &work,
+            &["remote", "add", "team/mirror", mirror.to_str().unwrap()],
+        );
+        let git = super::NativeGit;
+        run_git(&work, &["branch", "feat/z"]);
+        commit_on(&work, "feat/z", "z one");
+        run_git(&work, &["push", "-q", "team/mirror", "main", "feat/z"]);
+        run_git(&work, &["branch", "-D", "feat/z"]);
+        // The mirror's HEAD points at the branch, so only the right exclude keeps the count.
+        run_git(
+            &work,
+            &[
+                "symbolic-ref",
+                "refs/remotes/team/mirror/HEAD",
+                "refs/remotes/team/mirror/feat/z",
+            ],
+        );
+        let tip = git_text(&work, &["rev-parse", "refs/remotes/team/mirror/feat/z"]);
+        let commits = git
+            .remote_only_commits(&work, "team/mirror", "feat/z", &tip)
+            .unwrap();
+        assert_eq!(commits.len(), 1, "{commits:?}");
+        git.delete_remote_branch(&work, "team/mirror", "feat/z", &tip)
+            .unwrap();
+        assert!(git_text(&mirror, &["branch", "--list", "feat/z"]).is_empty());
+        assert!(
+            !git.remote_branch_exists(&work, "team/mirror/feat/z")
+                .unwrap()
         );
     }
 }

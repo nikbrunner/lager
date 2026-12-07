@@ -1,23 +1,25 @@
 //! The Delete popup on `d`: every place the selected repository exists, each a tick. Enter runs
 //! the existing operation the ticks name: a checkout removal batch, an unregister batch, the
-//! GitHub delete, or the worktree removal.
+//! GitHub delete, or the worktree removal. A branch of the branch tabs is confirmed here too,
+//! with no tick and its unmerged commits as the losses.
 
 use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 
 use super::keys::{Action, Mode};
 use super::text::TextInput;
-use super::worktrees::Native;
+use super::worktrees::{BranchTarget, Native};
 use super::{
     InventoryReport, InventorySession, Selection, View, WIDE_POPUP, abbreviate, acknowledgment,
-    bar, cell_chunks, choice_line, column_chunks, dim, field_lines, first_key_hint, focus, github,
-    home_relative, model, path_first_lines, popup_body_width, popup_regions, preview_lines,
-    removal_notes, short_names, start_batch, tint, unlisted_target, warn,
+    bar, cell_chunks, choice_line, column_chunks, dim, exact_field_lines, field_lines,
+    first_key_hint, focus, github, home_relative, model, path_first_lines, popup_body_width,
+    popup_regions, preview_lines, removal_notes, short_names, start_batch, tint, unlisted_target,
+    warn,
 };
 use crate::application::batch::{self, Batch, BatchAction, BatchTarget, Eligibility};
 use crate::application::ports::Visibility;
@@ -92,6 +94,7 @@ pub(super) struct Delete {
     scroll: u16,
     /// The furthest the losses were scrolled; accepting them needs all of them seen.
     seen: u16,
+    branch: Option<BranchTarget>,
 }
 
 impl Delete {
@@ -116,6 +119,9 @@ impl Delete {
 
     /// The losses the Accept losing tick covers for what is ticked.
     fn losses(&self) -> Vec<String> {
+        if let Some(target) = &self.branch {
+            return target.commits.iter().map(escape).collect();
+        }
         if self.ticked(Place::Worktree) {
             return self
                 .worktree
@@ -140,6 +146,13 @@ impl Delete {
         let losses = self.losses();
         if losses.is_empty() || self.naming() {
             return None;
+        }
+        if let Some(target) = &self.branch {
+            let count = target.count;
+            return Some(format!(
+                "Accept losing {count} commit{}",
+                if count == 1 { "" } else { "s" }
+            ));
         }
         let names = self.batch.as_ref().and_then(acknowledgment);
         Some(match names.as_deref() {
@@ -427,6 +440,44 @@ pub(super) fn open(
         accepted: false,
         scroll: 0,
         seen: 0,
+        branch: None,
+    });
+}
+
+/// Opens the popup on a branch of the repository `title` names.
+pub(super) fn open_branch(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    title: String,
+    target: BranchTarget,
+) {
+    if let Some(reason) = session.batch_blocked() {
+        session.message = Some(reason.to_owned());
+        return;
+    }
+    selection.preview_fresh = true;
+    selection.delete = Some(Delete {
+        title,
+        case: if target.remote.is_some() {
+            "remote"
+        } else {
+            "local"
+        }
+        .to_owned(),
+        ticks: Vec::new(),
+        cursor: 0,
+        marked: false,
+        keys: Vec::new(),
+        batch: None,
+        github: None,
+        name: TextInput::default(),
+        worktree: None,
+        worktree_path: String::new(),
+        session: None,
+        accepted: false,
+        scroll: 0,
+        seen: 0,
+        branch: Some(target),
     });
 }
 
@@ -497,6 +548,7 @@ pub(super) fn open_worktree(
         accepted: false,
         scroll: 0,
         seen: 0,
+        branch: None,
     });
 }
 
@@ -561,6 +613,9 @@ fn toggle(
     };
     let Some(place) = open.ticks.get(open.cursor).map(|tick| tick.place) else {
         // Accepting a loss the user has not seen does nothing.
+        if open.accept_label().is_none() {
+            return;
+        }
         if !readable {
             session.message = Some(TOO_SMALL.to_owned());
         } else if open.seen < limit {
@@ -625,6 +680,19 @@ fn accept(
 ) -> Option<Native> {
     let open = selection.delete.as_ref()?;
     let refuse = |reason: &str| Some(format!("! Delete: {reason}"));
+    if open.branch.is_some() {
+        let refused = match open.accept_label() {
+            Some(label) if !open.accepted => refuse(&format!("tick {label} first")),
+            _ => session.batch_blocked().map(str::to_owned),
+        };
+        if refused.is_some() {
+            session.message = refused;
+            return None;
+        }
+        let open = selection.delete.take()?;
+        super::worktrees::delete_branch(session, selection, open.branch?);
+        return None;
+    }
     let single = open
         .batch
         .as_ref()
@@ -758,7 +826,38 @@ fn sections(
         )));
         top.push(github::text_line(&open.name, true, ""));
     }
-    let list = if open.ticked(Place::Worktree) {
+    if let Some(target) = &open.branch {
+        top.extend(exact_field_lines(
+            "BRANCH",
+            &target.shown(),
+            Style::default(),
+            width,
+        ));
+        let count = target.count;
+        if count > 0 {
+            let commits = format!("{count} commit{}", if count == 1 { "" } else { "s" });
+            top.extend(field_lines(
+                "NOT MERGED",
+                &if target.remote.is_some() {
+                    format!("{commits} held by no other ref")
+                } else {
+                    format!("{commits} that no other branch holds")
+                },
+                warn(),
+                width,
+            ));
+        }
+    }
+    let list = if let Some(target) = &open.branch {
+        let more = target.count - target.commits.len();
+        target
+            .commits
+            .iter()
+            .map(escape)
+            .chain((more > 0).then(|| format!("… and {more} more")))
+            .flat_map(|line| field_lines("", &line, warn(), width))
+            .collect()
+    } else if open.ticked(Place::Worktree) {
         match &open.worktree {
             Some(inspection) if inspection.lossy() => {
                 losses_lines(&open.worktree_path, &removal_losses(inspection), width)
@@ -913,8 +1012,17 @@ pub(super) fn draw(
         .saturating_sub(usize::from(open.scroll) + usize::from(list_area.height));
     frame.render_widget(Clear, popup);
     frame.render_widget(Block::bordered().border_style(focus()), popup);
+    let heading = if open.branch.is_some() {
+        "Delete branch"
+    } else {
+        "Delete"
+    };
     frame.render_widget(
-        bar(&format!("Delete · {}", open.title), &open.case, title.width),
+        bar(
+            &format!("{heading} · {}", open.title),
+            &open.case,
+            title.width,
+        ),
         title,
     );
     frame.render_widget(Paragraph::new(top).wrap(Wrap { trim: false }), top_area);
@@ -955,6 +1063,8 @@ pub(super) fn draw(
     }
     let tick = if open.naming() {
         "Space tick".to_owned()
+    } else if open.ticks.is_empty() && !accepting {
+        String::new()
     } else {
         first_key_hint(bindings, Mode::Popup, Action::Toggle, "tick")
     };
