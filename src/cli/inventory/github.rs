@@ -186,7 +186,7 @@ impl Dialog {
     pub(super) fn view(&self) -> View {
         match self {
             Self::Repository(_) => View::CreateInput,
-            Self::Publish { .. } => View::RemoteCreateInput,
+            Self::Publish { .. } => View::PublishInput,
             Self::Rename { .. } => View::RemoteRenameInput,
             Self::Visibility { .. } => View::RemoteVisibilityConfirm,
         }

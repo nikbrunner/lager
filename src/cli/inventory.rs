@@ -3093,7 +3093,7 @@ impl TerminalSession {
                         }
                     }
                     View::CreateInput
-                    | View::RemoteCreateInput
+                    | View::PublishInput
                     | View::RemoteRenameInput
                     | View::RemoteVisibilityConfirm => {
                         if let Some(dialog) = &shown.github {
@@ -3140,7 +3140,7 @@ enum View {
     WorktreePlan,
     WorktreeBlocked,
     CreateInput,
-    RemoteCreateInput,
+    PublishInput,
     RemoteRenameInput,
     RemoteVisibilityConfirm,
     Delete,
@@ -3168,7 +3168,7 @@ impl View {
             Self::Help => "HELP",
             Self::CreateInput => "CREATE",
             Self::WorktreeInput
-            | Self::RemoteCreateInput
+            | Self::PublishInput
             | Self::RemoteRenameInput
             | Self::SessionRenameInput => "INPUT",
         }
@@ -3192,7 +3192,7 @@ impl View {
             Self::AddInput
             | Self::WorktreeInput
             | Self::CreateInput
-            | Self::RemoteCreateInput
+            | Self::PublishInput
             | Self::RemoteRenameInput
             | Self::SessionRenameInput
             | Self::DeleteName => Mode::Input,
