@@ -319,7 +319,7 @@ def usable(screen):
 
 
 def sources_done(screen):
-    """Local scan finished and every Git status observed: `Local + declarations` when the scan
+    """Local scan finished and every Git status observed: `Local + registrations` when the scan
     read everything, `Local: incomplete` when it could not, never with a pending count."""
     return usable(screen) and local_done(screen)
 
@@ -327,7 +327,7 @@ def sources_done(screen):
 def local_done(screen):
     """The source line says the local scan and every Git observation finished."""
     source = screen.line(1)
-    finished = source.startswith("  Local + declarations") or (
+    finished = source.startswith("  Local + registrations") or (
         source.startswith("  Local: incomplete") and "scanning" not in source)
     return finished and "pending" not in source
 

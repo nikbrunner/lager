@@ -1512,13 +1512,13 @@ pub(super) fn draw(
                 "config",
                 &match registration {
                     model::RegistrationState::Explicit => format!(
-                        "declaration rewritten in {}",
+                        "registration rewritten in {}",
                         shown(&session.config_path, home)
                     ),
                     model::RegistrationState::Wildcard { pattern } => {
                         format!("covered by {} · unchanged", escape(pattern))
                     }
-                    _ => "not declared · unchanged".to_owned(),
+                    _ => "not registered · unchanged".to_owned(),
                 },
                 Style::default(),
                 width,

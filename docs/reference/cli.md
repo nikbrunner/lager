@@ -160,7 +160,7 @@ Only `lager tui` reads and writes this cache, `inventory.json` in the cache
 directory; every other command scans from scratch.
 
 The source line under the header says how far the local sources are:
-`Local + declarations · remote off` once the scan has read everything and every
+`Local + registrations · remote off` once the scan has read everything and every
 Git status is in, otherwise `Local: cached` while the rows still come from the
 last run, `Local: scanning`, `Local: incomplete, still scanning`,
 `Local: incomplete`, or `Local: ready` for a finished scan while Git
@@ -169,9 +169,9 @@ observations are outstanding. A scan that could not read a path shows one
 warning line above the state, `! Scan incomplete:` with each unreadable path and
 its reason and each ignored repository (`PATH ignored: bare repository`); the
 failures are also listed in Problems. An inventory with no rows and
-nothing declared says so in the table, names the root, and offers `a` to add a
+nothing registered says so in the table, names the root, and offers `a` to add a
 repository; its status line reads `Scan complete · 0 repositories · 0
-declarations` and its footer shows only the keys that act without a row. A root
+registrations` and its footer shows only the keys that act without a row. A root
 that does not exist yet is shown the same way, with `~/repos does not exist
 yet` in the table, or as a status line when declarations give the table rows;
 it is not a problem.
@@ -545,8 +545,8 @@ row the popup lists its losses under `LOSSES` and its path, or `BLOCKED` with th
 guard that forbids it, which force cannot waive. With marks it lists each target
 as `ELIGIBLE` (`clean`), `LOSS ACKNOWLEDGMENT REQUIRED` with its named
 local-state losses, or `BLOCKED`. A checkout found at the configured destination
-of another identity's declaration is removed at that found path, and the popup
-names the declaration, which stays. The popup, like the batch previews of the
+of another identity's registration is removed at that found path, and the popup
+names that registration, which stays. The popup, like the batch previews of the
 other actions and the Add preview, is answered only by keys typed once it is on
 screen: input typed before it is drawn is discarded. In a terminal too small to
 show the ticks, a row of the losses and the Accept losing line, the footer reads

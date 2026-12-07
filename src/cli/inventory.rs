@@ -3277,9 +3277,9 @@ fn empty_inventory(session: &InventorySession, root_missing: bool) -> Text<'stat
         Line::raw(""),
         Line::styled(
             if root_missing {
-                format!("{root} does not exist yet and the configuration declares none.")
+                format!("{root} does not exist yet and nothing is registered.")
             } else {
-                format!("{root} holds no Git repositories and the configuration declares none.")
+                format!("{root} holds no Git repositories and nothing is registered.")
             },
             dim(),
         ),
@@ -3571,7 +3571,7 @@ fn source_line(session: &InventorySession, report: &InventoryReport) -> String {
         (false, true) => "Local: incomplete, still scanning",
         (true, true) => "Local: incomplete",
         (true, false) if pending > 0 || remote.enabled() => "Local: ready",
-        (true, false) => "Local + declarations",
+        (true, false) => "Local + registrations",
     };
     let mut parts = vec![local.to_owned()];
     if pending > 0 {
@@ -3686,7 +3686,7 @@ fn status_lines(
     let state = match remote {
         _ if !complete => "Scanning local repositories…",
         None if report.rows.is_empty() && !report.incomplete => {
-            "Scan complete · 0 repositories · 0 declarations"
+            "Scan complete · 0 repositories · 0 registrations"
         }
         Some(RemoteState::Loading) => "Remote on · local rows stay usable while providers load",
         _ => "No active operation",
@@ -4644,41 +4644,31 @@ fn inspection_widget(
             format!("excluded · by {}", escape(pattern))
         }
         model::RegistrationState::Unregistered => "unregistered".to_owned(),
-        model::RegistrationState::Pattern => "wildcard · declaration pattern".to_owned(),
+        model::RegistrationState::Pattern => "wildcard · registration pattern".to_owned(),
     };
-    field(
-        "Registration",
-        registration,
-        registration_style(&row.registration),
-        false,
-    );
-    if let Some(declaration) = &row.declaration {
-        let kind = if declaration.contains('*') {
-            "wildcard"
-        } else {
-            "explicit"
-        };
-        let target = rows
-            .iter()
-            .find(|other| {
+    let target = row
+        .declaration
+        .as_ref()
+        .and_then(|_| {
+            rows.iter().find(|other| {
                 matches!(&other.key, model::RowKey::Declaration { .. })
                     && identity(other) == identity(row)
             })
-            .map(|declared| match declared.checkout {
-                model::CheckoutState::Cloned => format!(
-                    " · satisfied by {}",
-                    home_relative(Path::new(&declared.path), home)
-                ),
-                ref state => format!(" · configured path {}", state.label()),
-            })
-            .unwrap_or_default();
-        field(
-            "Declaration",
-            format!("{kind}{target}"),
-            Style::default(),
-            false,
-        );
-    }
+        })
+        .map(|declared| match declared.checkout {
+            model::CheckoutState::Cloned => format!(
+                " · satisfied by {}",
+                home_relative(Path::new(&declared.path), home)
+            ),
+            ref state => format!(" · configured path {}", state.label()),
+        })
+        .unwrap_or_default();
+    field(
+        "Registration",
+        format!("{registration}{target}"),
+        registration_style(&row.registration),
+        false,
+    );
     field(
         "Checkout",
         checkout_text(&row.checkout).to_owned(),
@@ -6427,7 +6417,7 @@ fn removal_notes(target: &BatchTarget, home: &Path, width: u16) -> Vec<Line<'sta
         .map(|identity| {
             Line::styled(
                 format!(
-                    "sits at the configured destination of {} · that declaration stays",
+                    "sits at the configured destination of {} · that registration stays",
                     escape(identity)
                 ),
                 warn(),

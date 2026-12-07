@@ -132,7 +132,7 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
             lines[0].starts_with("  LAGER / inventory") && lines[0].ends_with("NORMAL · 5 rows"),
             "{screen}"
         );
-        assert_eq!(lines[1], "  Local + declarations · remote off", "{screen}");
+        assert_eq!(lines[1], "  Local + registrations · remote off", "{screen}");
         assert_eq!(
             lines[2], "  / Search repositories, or paths with /…",
             "{screen}"
@@ -337,8 +337,7 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
             field("Identity", "github.com/org/alpha"),
             field("Found path", "~/repos/org/alpha"),
             field("Configured path", "~/repos/org/alpha"),
-            field("Registration", "explicit"),
-            field("Declaration", "explicit · satisfied by ~/repos/org/alpha"),
+            field("Registration", "explicit · satisfied by ~/repos/org/alpha"),
             field("Checkout", "cloned"),
             field("Origin", "git@github.com:org/alpha.git"),
             field("Branch", "main"),
@@ -1705,7 +1704,7 @@ fn inventory_empty_and_partial_states_follow_the_canvas_at_both_sizes() {
             lines[0].starts_with("  LAGER / inventory") && lines[0].ends_with("NORMAL · 0 rows"),
             "{screen}"
         );
-        assert_eq!(lines[1], "  Local + declarations · remote off", "{screen}");
+        assert_eq!(lines[1], "  Local + registrations · remote off", "{screen}");
         assert_eq!(
             lines[2], "  / Search repositories, or paths with /…",
             "{screen}"
@@ -1713,7 +1712,7 @@ fn inventory_empty_and_partial_states_follow_the_canvas_at_both_sizes() {
         assert!(lines[4].trim_start().starts_with("repository"), "{screen}");
         assert_eq!(lines[6], "  No repositories yet.", "{screen}");
         assert_eq!(
-            lines[8], "  ~/repos holds no Git repositories and the configuration declares none.",
+            lines[8], "  ~/repos holds no Git repositories and nothing is registered.",
             "{screen}"
         );
         assert_eq!(
@@ -1729,7 +1728,7 @@ fn inventory_empty_and_partial_states_follow_the_canvas_at_both_sizes() {
         );
         assert_eq!(
             lines[rows - 2],
-            "  Scan complete · 0 repositories · 0 declarations",
+            "  Scan complete · 0 repositories · 0 registrations",
             "{screen}"
         );
         assert_eq!(
@@ -1881,7 +1880,7 @@ fn inventory_starts_offline_and_rejects_archives_without_remote_before_raw_mode(
         let transcript = run_inventory_pty_with_size(
             support::lager(&home, &config).arg(name),
             &[
-                "Scan complete · 0 repositories · 0 declarations",
+                "Scan complete · 0 repositories · 0 registrations",
                 "No repositories yet.",
             ],
             b"q",
@@ -10587,7 +10586,7 @@ fn inventory_removal_names_the_declaration_whose_destination_a_found_checkout_oc
                     "Delete · other",
                     "[x] Checkout",
                     "~/repos/org/alpha",
-                    "sits at the configured destination of github.com/org/alpha · that declaration stays",
+                    "sits at the configured destination of github.com/org/alpha · that registration stays",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -14875,7 +14874,7 @@ fn inventory_remote_disable_hides_candidates_removes_their_marks_and_keeps_the_c
     }
     let source = off.lines().nth(1).unwrap().trim_start();
     let fetched = source
-        .strip_prefix("Local + declarations · remote off · 4 cached, fetched ")
+        .strip_prefix("Local + registrations · remote off · 4 cached, fetched ")
         .unwrap_or_else(|| panic!("{off}"));
     assert!(fetched.len() == 5 && &fetched[2..3] == ":", "{off}");
     assert_remote_regions(
@@ -14977,7 +14976,7 @@ fn inventory_a_on_a_cloned_row_opens_add_empty_and_leaves_remote_off() {
         &mut fixture.command(&["tui"]),
         &[
             (
-                vec!["NORMAL · 2 rows", "Local + declarations · remote off"],
+                vec!["NORMAL · 2 rows", "Local + registrations · remote off"],
                 b"/local\r".to_vec(),
             ),
             (
@@ -14991,7 +14990,7 @@ fn inventory_a_on_a_cloned_row_opens_add_empty_and_leaves_remote_off() {
                     "reference",
                     "URL or reference",
                     "Enter preview · Esc close",
-                    "Local + declarations · remote off",
+                    "Local + registrations · remote off",
                     "absent: github.com/org/local█",
                     "absent: Register only",
                     "absent: Browse remote candidates",
@@ -15002,7 +15001,7 @@ fn inventory_a_on_a_cloned_row_opens_add_empty_and_leaves_remote_off() {
             (
                 vec![
                     "Add cancelled · nothing changed",
-                    "Local + declarations · remote off",
+                    "Local + registrations · remote off",
                 ],
                 b"q".to_vec(),
             ),
@@ -15025,7 +15024,7 @@ fn inventory_add_leaves_remote_discovery_as_it_was() {
         &mut fixture.command(&["tui"]),
         &[
             (
-                vec!["NORMAL · 2 rows", "Local + declarations · remote off"],
+                vec!["NORMAL · 2 rows", "Local + registrations · remote off"],
                 b"kka".to_vec(),
             ),
             // Off stays off: Add asks no provider, typing works.
@@ -15033,7 +15032,7 @@ fn inventory_add_leaves_remote_discovery_as_it_was() {
                 vec![
                     "ADD · 2 rows",
                     "URL or reference",
-                    "Local + declarations · remote off",
+                    "Local + registrations · remote off",
                     "absent: loading",
                     "absent: Remote enabled",
                 ],
@@ -15044,7 +15043,7 @@ fn inventory_add_leaves_remote_discovery_as_it_was() {
                 vec![
                     "NORMAL · 2 rows",
                     "Add cancelled · nothing changed",
-                    "Local + declarations · remote off",
+                    "Local + registrations · remote off",
                     "absent: URL or reference",
                 ],
                 b"t".to_vec(),
@@ -15116,17 +15115,17 @@ fn inventory_opening_add_from_the_palette_leaves_remote_off_and_without_provider
         &mut fixture.command(&["tui"]),
         &[
             (
-                vec!["NORMAL · 2 rows", "Local + declarations · remote off"],
+                vec!["NORMAL · 2 rows", "Local + registrations · remote off"],
                 b"kk\x10add\r".to_vec(),
             ),
             (
-                vec!["URL or reference", "Local + declarations · remote off"],
+                vec!["URL or reference", "Local + registrations · remote off"],
                 b"\x1b".to_vec(),
             ),
             (
                 vec![
                     "Add cancelled · nothing changed",
-                    "Local + declarations · remote off",
+                    "Local + registrations · remote off",
                 ],
                 b"q".to_vec(),
             ),
@@ -15153,9 +15152,9 @@ fn inventory_opening_add_from_the_palette_leaves_remote_off_and_without_provider
             (
                 vec![
                     "URL or reference",
-                    "Scan complete · 0 repositories · 0 declarations",
+                    "Scan complete · 0 repositories · 0 registrations",
                     "absent: nothing is saved yet",
-                    "Local + declarations · remote off",
+                    "Local + registrations · remote off",
                     "absent: problem",
                 ],
                 b"\x1b".to_vec(),
@@ -15704,7 +15703,7 @@ fn inventory_sighup_restores_the_terminal_and_exits_129() {
     fs::write(&config, "root = \"repos\"\n").unwrap();
     let transcript = run_inventory_pty_with_exit_observing(
         support::lager(&home, &config).arg("tui"),
-        &[(vec!["Local + declarations"], Vec::new())],
+        &[(vec!["Local + registrations"], Vec::new())],
         24,
         132,
         129,
@@ -15770,7 +15769,7 @@ fn inventory_config_touched_during_a_scan_still_reaches_a_complete_scan() {
             (vec!["slow", "pending"], Vec::new()),
             (
                 vec![
-                    "Local + declarations",
+                    "Local + registrations",
                     "clean",
                     "Config changed on disk · reloaded",
                 ],
@@ -15809,7 +15808,7 @@ fn inventory_half_saved_config_during_a_scan_is_a_notice_and_the_repaired_save_c
             ),
             (
                 vec![
-                    "Local + declarations",
+                    "Local + registrations",
                     "clean",
                     "Config changed on disk · reloaded",
                     "absent: ! Config changed on disk · reloaded",
@@ -16399,7 +16398,7 @@ fn inventory_c_creates_a_github_repository_and_clones_it_into_a_new_row() {
                     "absent: needs Remote",
                     "absent: git init",
                     "Tab next · Space tick · Enter create · Esc cancel",
-                    "Scan complete · 0 repositories · 0 declarations",
+                    "Scan complete · 0 repositories · 0 registrations",
                 ],
                 b"org\tdemo".to_vec(),
             ),
@@ -16663,7 +16662,7 @@ fn inventory_renames_a_github_repository_and_moves_its_row() {
                     "org/demo → org/demo-cli",
                     "~/repos/org/demo → ~/repos/org/demo-cli",
                     "repointed to github.com/org/demo-cli",
-                    "declaration rewritten",
+                    "registration rewritten",
                 ],
                 b"\r".to_vec(),
             ),
@@ -21345,7 +21344,7 @@ fn held_status_git(tools: &std::path::Path, release: &std::path::Path) {
 fn finished_launch(home: &std::path::Path, config: &std::path::Path, rows: &str) {
     run_inventory_pty_actions(
         support::lager(home, config).arg("tui"),
-        &[(vec![rows, "Local + declarations"], b"q".to_vec())],
+        &[(vec![rows, "Local + registrations"], b"q".to_vec())],
         32,
         132,
     );
@@ -21396,7 +21395,7 @@ fn inventory_second_launch_shows_the_checkouts_the_first_saw_while_the_scan_conf
                 Vec::new(),
             ),
             (
-                vec!["NORMAL · 1 row", "Local + declarations", "absent: zephyr"],
+                vec!["NORMAL · 1 row", "Local + registrations", "absent: zephyr"],
                 b"q".to_vec(),
             ),
         ],
@@ -21442,7 +21441,7 @@ fn inventory_a_corrupt_cache_or_an_edited_config_gives_a_cold_launch_that_rewrit
                     Vec::new(),
                 ),
                 (
-                    vec!["NORMAL · 1 row", "Local + declarations"],
+                    vec!["NORMAL · 1 row", "Local + registrations"],
                     b"q".to_vec(),
                 ),
             ],
@@ -21496,7 +21495,7 @@ fn inventory_the_cursor_keeps_its_row_while_the_scan_confirms_the_cache_and_work
                 vec![
                     "NORMAL · 2 rows · 2 worktrees",
                     "└ hot",
-                    "Local + declarations",
+                    "Local + registrations",
                     "selected: zulu",
                 ],
                 b"q".to_vec(),
@@ -21565,7 +21564,11 @@ fn inventory_a_removal_leaves_the_removed_checkout_out_of_the_cache_before_the_r
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
         &[
             (
-                vec!["NORMAL · 2 rows", "Local + declarations", "selected: alpha"],
+                vec![
+                    "NORMAL · 2 rows",
+                    "Local + registrations",
+                    "selected: alpha",
+                ],
                 b"d".to_vec(),
             ),
             (vec!["Delete · alpha", "[x] Checkout"], b"\r".to_vec()),
@@ -21574,7 +21577,7 @@ fn inventory_a_removal_leaves_the_removed_checkout_out_of_the_cache_before_the_r
                 b"\x1b".to_vec(),
             ),
             (
-                vec!["NORMAL · 1 row", "Local + declarations"],
+                vec!["NORMAL · 1 row", "Local + registrations"],
                 b"q".to_vec(),
             ),
         ],
@@ -21649,7 +21652,7 @@ fn cached_alpha_and_beta(
     run_inventory_pty_actions(
         &mut command,
         &[(
-            vec!["NORMAL · 2 rows", "Local + declarations"],
+            vec!["NORMAL · 2 rows", "Local + registrations"],
             b"q".to_vec(),
         )],
         32,
@@ -21703,7 +21706,7 @@ fn inventory_actions_on_a_cached_checkout_deleted_between_runs_observe_it_first(
             (
                 vec![
                     "NORMAL · 2 rows",
-                    "Local + declarations",
+                    "Local + registrations",
                     "selected: alpha",
                     "missing",
                 ],
@@ -21746,7 +21749,11 @@ fn inventory_removal_of_a_cached_checkout_dirtied_between_runs_lists_the_observe
                 Vec::new(),
             ),
             (
-                vec!["NORMAL · 2 rows", "Local + declarations", "selected: alpha"],
+                vec![
+                    "NORMAL · 2 rows",
+                    "Local + registrations",
+                    "selected: alpha",
+                ],
                 b"d".to_vec(),
             ),
             (
@@ -21800,7 +21807,7 @@ fn inventory_kept_catalogs_show_at_once_on_a_remote_launch_and_never_fetch_with_
             (
                 vec![
                     "NORMAL · 2 rows",
-                    "Local + declarations · remote off",
+                    "Local + registrations · remote off",
                     "absent: cached, fetched",
                 ],
                 b"t".to_vec(),
