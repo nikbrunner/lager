@@ -607,6 +607,29 @@ fn create_from_a_template_reads_it_first_and_passes_it_to_gh() {
 }
 
 #[test]
+fn create_sends_gh_the_template_path_it_read() {
+    let (fixture, gitconfig) = create_fixture();
+    remote_repository(&fixture, "demo");
+    fixture.set("readable", "org/starter\n");
+    let output = run_create(
+        &fixture,
+        &gitconfig,
+        &[
+            "create",
+            "org/demo",
+            "--template",
+            "org/starter.git",
+            "--no-register",
+        ],
+    );
+    assert_outcome(&output, 0, "org/demo: created\n");
+    assert_eq!(
+        fixture.calls().last().unwrap(),
+        "github.com repo create org/demo --private --template=org/starter"
+    );
+}
+
+#[test]
 fn create_refuses_a_template_with_a_readme_a_gitignore_or_a_license_before_gh() {
     let (fixture, gitconfig) = create_fixture();
     for flags in [

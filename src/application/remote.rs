@@ -611,16 +611,19 @@ pub fn create_with(
     if remote.state(reference)?.is_some() {
         return Err(format!("already exists on {}", reference.host).into());
     }
-    if let Some(template) = template
-        && remote.state(&template)?.is_none()
-    {
-        return Err(format!(
-            "template {} not found or not readable on {}",
-            template.path, template.host
-        )
-        .into());
+    let mut checked = options.clone();
+    if let Some(template) = template {
+        if remote.state(&template)?.is_none() {
+            return Err(format!(
+                "template {} not found or not readable on {}",
+                template.path, template.host
+            )
+            .into());
+        }
+        // The provider gets the path that was read, not the spelling that was typed.
+        checked.template = Some(template.path);
     }
-    remote.create_with(reference, visibility, options)?;
+    remote.create_with(reference, visibility, &checked)?;
     Ok(destination)
 }
 
