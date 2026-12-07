@@ -13,7 +13,7 @@ use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 
 use super::keys::{Action, Mode};
 use super::text::TextInput;
-use super::worktrees::{BranchTarget, Native};
+use super::worktrees::Native;
 use super::{
     InventoryReport, InventorySession, Selection, View, WIDE_POPUP, abbreviate, acknowledgment,
     bar, cell_chunks, choice_line, column_chunks, dim, exact_field_lines, field_lines,
@@ -22,6 +22,7 @@ use super::{
     warn,
 };
 use crate::application::batch::{self, Batch, BatchAction, BatchTarget, Eligibility};
+use crate::application::branches::BranchDeletion;
 use crate::application::ports::Visibility;
 use crate::application::remote;
 use crate::application::warehouse;
@@ -94,7 +95,7 @@ pub(super) struct Delete {
     scroll: u16,
     /// The furthest the losses were scrolled; accepting them needs all of them seen.
     seen: u16,
-    branch: Option<BranchTarget>,
+    branch: Option<BranchDeletion>,
 }
 
 impl Delete {
@@ -449,7 +450,7 @@ pub(super) fn open_branch(
     session: &mut InventorySession,
     selection: &mut Selection,
     title: String,
-    target: BranchTarget,
+    target: BranchDeletion,
 ) {
     if let Some(reason) = session.batch_blocked() {
         session.message = Some(reason.to_owned());
@@ -833,7 +834,7 @@ fn sections(
     if let Some(target) = &open.branch {
         top.extend(exact_field_lines(
             "BRANCH",
-            &target.shown(),
+            &escape(target.listed()),
             Style::default(),
             width,
         ));

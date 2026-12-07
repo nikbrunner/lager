@@ -25,13 +25,14 @@ use ratatui::widgets::{
 use crate::application::batch::{
     self, AddChoice, AddPreview, Batch, BatchAction, BatchTarget, Eligibility, Outcome,
 };
+use crate::application::branches;
 use crate::application::inventory::{
     self as model, CopyField, InventoryFilesystem, InventoryReport, LocalScan, Marks,
     SessionProblems,
 };
 use crate::application::ports::{
     CachedInventory, Desktop, EnsureEvent, EnsureReporter, HookRunner, HostError, InventoryCache,
-    ProviderCatalog, ToolInspector, WorktreeGit,
+    ProviderCatalog, ToolInspector,
 };
 use crate::application::remote::{
     self, ProviderPhase, ProviderState, RemoteBounds, RemoteDiscovery,
@@ -6042,19 +6043,7 @@ struct Yank {
 fn row_remotes(row: &model::InventoryRow) -> Vec<(String, String)> {
     model::working_tree(row)
         .ok()
-        .and_then(|path| {
-            let mut names = NativeGit.remotes(path).ok()?;
-            names.sort_by_key(|name| name != "origin");
-            Some(
-                names
-                    .into_iter()
-                    .filter_map(|name| {
-                        let url = NativeGit.remote_url(path, &name).ok()?;
-                        Some((name, url))
-                    })
-                    .collect(),
-            )
-        })
+        .and_then(|path| branches::remote_urls(&NativeGit, path).ok())
         .unwrap_or_default()
 }
 

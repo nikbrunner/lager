@@ -386,7 +386,10 @@ CHECKOUT, tracking REMOTE/BRANCH`. Space refuses, and changes nothing, while
 the checkout has modified or untracked files (`! Check out: CHECKOUT has 2
 modified files · commit or stash first`; ignored files do not count), while
 another worktree has the branch checked out (`! Check out: BRANCH is checked
-out in PATH`), and on the branch the checkout already has. It never forces.
+out in PATH`), while the checkout sits on a detached HEAD that no branch, tag
+or remote ref holds (`! Check out: detached HEAD COMMIT is not reachable from a
+branch, tag or remote ref · create a branch first`), and on the branch the
+checkout already has. It never forces.
 `c` on Local asks for a name and creates a branch of that name at the
 checkout's HEAD with `git branch`, staying on the current branch: `Created
 branch NAME`. A name Git does not accept as it is typed, or one that exists,
@@ -404,9 +407,10 @@ commits and `… and N more`. With such commits the popup adds `Accept losing N
 commits`, which follows the losses rule of the Delete popup; Enter is refused
 with `! Delete: tick Accept losing N commits first` until it is ticked. A local
 branch is deleted with `git branch -D`, since the popup counted what it loses.
-Enter reads the branch again first, and a branch that points at another commit
-or holds more commits than the popup opened with stays: `! Delete: BRANCH
-changed since the popup opened · nothing deleted`. On Remote, Enter runs `git push --delete` with
+Enter reads the branch again first, on Local and on Remote, and a branch that
+points at another commit or holds more commits alone than the popup opened with
+stays: `! Delete: BRANCH changed since the popup opened · nothing deleted`. On
+Remote, Enter then runs `git push --delete` with
 `--force-with-lease` at the commit the remote-tracking branch showed, with no
 terminal for Git to ask for credentials on: `Deleted remote branch
 REMOTE/BRANCH`. When the remote branch moved since the last fetch, Git rejects

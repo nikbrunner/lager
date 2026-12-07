@@ -21,7 +21,7 @@ Lager never writes history. It never commits, stages, merges, rebases or resets,
 
 - An action that writes a commit or rewrites a branch's history stays out of lager; lazygit handles it.
 - An action that can lose work refuses or asks first:
-  - Switching a branch refuses while the checkout has changes, or while the branch is checked out in another worktree.
+  - Switching a branch refuses while the checkout has changes, while the branch is checked out in another worktree, or while the checkout sits on a detached HEAD that no branch, tag or remote ref holds.
   - Deleting an unmerged branch needs the "Accept losing N commits" tick.
   - Deleting a repository at the provider refuses while the checkout would lose work.
 - Lager's Git adapter stays small: it reads repository state and runs native Git for the operations above, and needs no model of the index, conflicts or history editing.

@@ -1,4 +1,5 @@
 pub mod batch;
+pub(crate) mod branches;
 pub mod configuration;
 pub(crate) mod git_dir;
 pub mod inventory;

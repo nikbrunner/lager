@@ -522,8 +522,6 @@ pub trait WorktreeGit {
     fn commit(&self, repository: &Path, revision: &str) -> Option<String>;
     /// The names of the repository's remotes.
     fn remotes(&self, repository: &Path) -> Result<Vec<String>, String>;
-    /// The fetch URL of `remote`, after `url.<base>.insteadOf` rewrites.
-    fn remote_url(&self, repository: &Path, remote: &str) -> Result<String, String>;
     /// `git fetch <remote>`, leaving pruning to Git's configuration. Git's output goes to
     /// stderr; with `quiet` it is dropped and Git runs detached from the terminal, so it asks
     /// for no credentials there. The error is the first line of Git's complaint.
@@ -588,6 +586,13 @@ pub trait WorktreeGit {
         worktree: &Path,
         force: bool,
     ) -> Result<(), WorktreeCommandError>;
+}
+
+/// Native branch commands in one working tree, the counts that guard them, and the URLs of
+/// its remotes. Every call runs without inherited Git location variables.
+pub trait BranchGit {
+    /// The fetch URL of `remote`, after `url.<base>.insteadOf` rewrites.
+    fn remote_url(&self, repository: &Path, remote: &str) -> Result<String, String>;
     /// `git switch` to the local `branch` in the working tree `checkout`. The error of this and
     /// the other branch commands is the first line of Git's complaint.
     fn switch(&self, checkout: &Path, branch: &str) -> Result<(), String>;
@@ -597,8 +602,8 @@ pub trait WorktreeGit {
     /// `git branch name` at the HEAD of `checkout`, for a name `git check-ref-format --branch`
     /// accepts as it is.
     fn create_branch(&self, checkout: &Path, name: &str) -> Result<(), String>;
-    /// `git branch -d`, or `-D` with `force`.
-    fn delete_branch(&self, checkout: &Path, name: &str, force: bool) -> Result<(), String>;
+    /// `git branch -D`; the caller has counted what the branch alone holds.
+    fn delete_branch(&self, checkout: &Path, name: &str) -> Result<(), String>;
     /// `git push --delete` of the branch `name` at `remote`, only while the remote still has it
     /// at the commit `expected`; detached from the terminal like a quiet fetch.
     fn delete_remote_branch(

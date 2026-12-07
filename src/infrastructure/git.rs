@@ -11,8 +11,8 @@ use rustix::fs::{AtFlags, Dir, Mode, OFlags, mkdirat, openat, unlinkat};
 
 use crate::application::git_dir;
 use crate::application::ports::{
-    BranchRef, GitClient, GitInit, GitRemoval, GitState, WorktreeCommandError, WorktreeEntry,
-    WorktreeFault, WorktreeGit, WorktreeLocation, WorktreeState,
+    BranchGit, BranchRef, GitClient, GitInit, GitRemoval, GitState, WorktreeCommandError,
+    WorktreeEntry, WorktreeFault, WorktreeGit, WorktreeLocation, WorktreeState,
 };
 use crate::domain::repository::normalize_remote;
 use crate::domain::state::LocalState;
@@ -1151,10 +1151,6 @@ impl WorktreeGit for NativeGit {
             .collect())
     }
 
-    fn remote_url(&self, repository: &Path, remote: &str) -> Result<String, String> {
-        captured_text(git_at(repository).args(["remote", "get-url", "--", remote]))
-    }
-
     fn fetch(&self, repository: &Path, remote: &str, quiet: bool) -> Result<(), String> {
         let mut command = git_at(repository);
         command.args(["fetch", "--", remote]).stdin(Stdio::null());
@@ -1442,6 +1438,12 @@ impl WorktreeGit for NativeGit {
         }
         native(command.arg("--").arg(worktree))
     }
+}
+
+impl BranchGit for NativeGit {
+    fn remote_url(&self, repository: &Path, remote: &str) -> Result<String, String> {
+        captured_text(git_at(repository).args(["remote", "get-url", "--", remote]))
+    }
 
     fn switch(&self, checkout: &Path, branch: &str) -> Result<(), String> {
         branch_command(git_at(checkout).args(["switch", "--no-guess", "--", plain(branch)?]))
@@ -1467,9 +1469,8 @@ impl WorktreeGit for NativeGit {
         branch_command(git_at(checkout).args(["branch", "--", name]))
     }
 
-    fn delete_branch(&self, checkout: &Path, name: &str, force: bool) -> Result<(), String> {
-        let flag = if force { "-D" } else { "-d" };
-        branch_command(git_at(checkout).args(["branch", flag, "--", plain(name)?]))
+    fn delete_branch(&self, checkout: &Path, name: &str) -> Result<(), String> {
+        branch_command(git_at(checkout).args(["branch", "-D", "--", plain(name)?]))
     }
 
     fn delete_remote_branch(
@@ -1805,7 +1806,7 @@ mod tests {
 
     #[test]
     fn unmerged_commits_are_those_no_other_branch_and_no_remote_holds() {
-        use crate::application::ports::WorktreeGit;
+        use crate::application::ports::BranchGit;
         let temp = tempfile::tempdir().unwrap();
         let (work, _) = branch_fixture(temp.path());
         let git = super::NativeGit;
@@ -1834,7 +1835,7 @@ mod tests {
 
     #[test]
     fn branch_commands_switch_create_and_delete_through_native_git() {
-        use crate::application::ports::WorktreeGit;
+        use crate::application::ports::{BranchGit, WorktreeGit};
         let temp = tempfile::tempdir().unwrap();
         let (work, remote) = branch_fixture(temp.path());
         let git = super::NativeGit;
@@ -1874,22 +1875,18 @@ mod tests {
             "origin/feat/remote"
         );
 
-        // Without force only a branch merged into HEAD or its upstream goes. A branch that only
-        // another branch holds loses nothing, yet needs force.
+        // A branch that only another branch holds loses nothing, though Git's -d keeps it as
+        // unmerged; -D deletes it. The checked-out branch stays.
         git.switch(&work, "main").unwrap();
         commit_on(&work, "feat/new", "only here");
-        assert!(git.delete_branch(&work, "feat/new", false).is_err());
-        assert!(git.branch_exists(&work, "feat/new").unwrap());
         run_git(&work, &["branch", "keeper", "feat/new"]);
         assert!(git.unmerged_commits(&work, "feat/new").unwrap().is_empty());
-        assert!(git.delete_branch(&work, "feat/new", false).is_err());
-        git.delete_branch(&work, "feat/new", true).unwrap();
+        git.delete_branch(&work, "feat/new").unwrap();
         assert!(!git.branch_exists(&work, "feat/new").unwrap());
         assert!(git.branch_exists(&work, "keeper").unwrap());
-        run_git(&work, &["branch", "merged"]);
-        git.delete_branch(&work, "merged", false).unwrap();
-        assert!(!git.branch_exists(&work, "merged").unwrap());
-        assert!(git.delete_branch(&work, "-D", true).is_err());
+        assert!(git.delete_branch(&work, "main").is_err());
+        assert!(git.branch_exists(&work, "main").unwrap());
+        assert!(git.delete_branch(&work, "-D").is_err());
 
         // The delete holds only while the remote branch is where it was last fetched.
         let seen = git_text(&work, &["rev-parse", "refs/remotes/origin/feat/remote"]);
@@ -1933,7 +1930,7 @@ mod tests {
 
     #[test]
     fn remote_only_commits_are_those_no_other_ref_holds_and_never_count_the_remote_head() {
-        use crate::application::ports::WorktreeGit;
+        use crate::application::ports::BranchGit;
         let temp = tempfile::tempdir().unwrap();
         let (work, _) = branch_fixture(temp.path());
         let git = super::NativeGit;
@@ -1970,7 +1967,7 @@ mod tests {
 
     #[test]
     fn remote_branch_commands_take_a_remote_name_with_a_slash() {
-        use crate::application::ports::WorktreeGit;
+        use crate::application::ports::{BranchGit, WorktreeGit};
         let temp = tempfile::tempdir().unwrap();
         let (work, _) = branch_fixture(temp.path());
         let mirror = temp.path().join("mirror.git");

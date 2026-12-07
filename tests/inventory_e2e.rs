@@ -18725,6 +18725,50 @@ fn inventory_branch_tabs_space_refuses_a_dirty_checkout_and_a_branch_of_another_
 
 #[cfg(unix)]
 #[test]
+fn inventory_branch_tabs_space_refuses_to_leave_a_detached_head_no_ref_holds() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["switch", "-q", "--detach"]);
+    run_git(&core, &["commit", "-q", "--allow-empty", "-m", "lone"]);
+    let lone = git_stdout(&core, &["rev-parse", "HEAD"]);
+    let refused = format!(
+        "! Check out: detached HEAD {} is not reachable from a branch, tag or remote ref · create a branch first",
+        &lone[..7]
+    );
+
+    run_inventory_pty_actions_with_hook(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "main"], b"/main\r ".to_vec()),
+            (vec![refused.as_str(), "[Local]"], b" ".to_vec()),
+            // A branch holds the commit now, so the switch goes ahead.
+            (
+                vec!["Checked out main in core", "[Local]"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |index| {
+            if index == 2 {
+                run_git(&core, &["branch", "keep"]);
+            }
+        },
+    );
+    assert_eq!(
+        git_stdout(&core, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main"
+    );
+    assert_eq!(git_stdout(&core, &["rev-parse", "keep"]), lone);
+}
+
+#[cfg(unix)]
+#[test]
 fn inventory_branch_tabs_c_creates_a_branch_from_the_checked_out_one() {
     let temp = temp_dir();
     let (home, config, core) = worktree_fixture(temp.path(), "");
@@ -19229,6 +19273,54 @@ fn inventory_branch_delete_on_remote_deletes_nothing_once_the_remote_moved() {
         132,
     );
     assert_eq!(git_stdout(&bare, &["rev-parse", "feat/remote"]), moved);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_on_remote_keeps_a_branch_whose_holder_went_after_the_popup_opened() {
+    let temp = temp_dir();
+    let (home, config, core, bare) = upstream_fixture(temp.path());
+    run_git(&core, &["branch", "lonely"]);
+    commit_on_branch(&core, "lonely", "lonely: held by the local branch");
+    run_git(&core, &["push", "-q", "upstream", "lonely:feat/lonely"]);
+
+    run_inventory_pty_actions_with_hook(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b]".to_vec()),
+            (
+                vec!["[Remote]", "upstream/feat/lonely"],
+                b"/lonely\rd".to_vec(),
+            ),
+            // The local branch that held the commits goes while the popup is open.
+            (
+                vec!["Delete branch · core", "remote", "absent: Accept losing"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "! Delete: upstream/feat/lonely changed since the popup opened · nothing deleted",
+                    "[Remote]",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |index| {
+            if index == 2 {
+                run_git(&core, &["branch", "-q", "-D", "lonely"]);
+            }
+        },
+    );
+    assert_eq!(
+        git_stdout(&bare, &["log", "-1", "--format=%s", "feat/lonely"]),
+        "lonely: held by the local branch"
+    );
 }
 
 #[cfg(unix)]

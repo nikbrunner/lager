@@ -23,7 +23,10 @@ use super::{
     handoff_line, home_relative, model, popup_body_width, popup_regions, popup_scroll_limit,
     rows_hint, tint, wait_for_enter, warn,
 };
-use crate::application::ports::{Desktop, WorktreeGit};
+use crate::application::branches::{
+    self, BranchDeletion, CheckOutError, CheckedOut, DeleteError, DeletionError,
+};
+use crate::application::ports::Desktop;
 use crate::application::sessions;
 use crate::application::worktrees::{
     self, AddPlan, AddRequest, Blocker, Branch, BranchChoice, BranchState, Placement,
@@ -677,204 +680,137 @@ fn open_session(session: &mut InventorySession, popup: &Popup, path: &Path) {
     }
 }
 
-/// The changes in the popup's checkout as the status line names them; `None` when it has none.
-/// Ignored files are no changes.
-fn changes(popup: &Popup) -> Result<Option<String>, String> {
-    let here = dir_name(&popup.checkout);
-    let record = popup
-        .rows
-        .iter()
-        .map(|(record, ..)| record)
-        .find(|record| record.path == popup.checkout)
-        .ok_or_else(|| format!("{here} is not in Git's worktree list"))?;
-    let losses = match worktrees::local_changes(&GIT, record) {
-        Some(Ok(losses)) => losses,
-        Some(Err(reason)) => {
-            return Err(format!(
-                "the changes of {here} are unknown · {}",
-                escape(reason)
-            ));
-        }
-        None => return Ok(None),
-    };
-    let counts = [
-        (losses.modified, "modified"),
-        (losses.untracked, "untracked"),
-    ]
-    .into_iter()
-    .filter(|(count, _)| *count > 0)
-    .map(|(count, kind)| format!("{count} {kind} file{}", if count == 1 { "" } else { "s" }))
-    .collect::<Vec<_>>();
-    Ok((!counts.is_empty()).then(|| format!("{here} has {}", counts.join(", "))))
-}
-
-/// Checks the selected branch out in the popup's checkout, or says why not. A remote-tracking
-/// branch checks out its local branch, or a new local branch that tracks it.
+/// Checks the selected branch out in the popup's checkout, or says why not.
 fn check_out(session: &mut InventorySession, popup: &mut Popup) {
     let rows = popup.branch_rows();
     let Some(branch) = rows.get(popup.branch_cursor) else {
         return;
     };
-    let here = dir_name(&popup.checkout);
-    let refused = match popup.checked_out(branch) {
-        Some((name, path)) if path == popup.checkout => {
-            Some(format!("{} is already checked out in {here}", escape(name)))
-        }
-        elsewhere => match changes(popup) {
-            Err(reason) => Some(reason),
-            Ok(Some(changes)) => Some(format!("{changes} · commit or stash first")),
-            Ok(None) => elsewhere.map(|(name, path)| {
-                format!("{} is checked out in {}", escape(name), popup.beside(path))
-            }),
-        },
-    };
-    if let Some(reason) = refused {
-        session.message = Some(format!("! Check out: {reason}"));
+    let Some(Ok(listing)) = popup.branches.as_ref().map(|branches| &branches.listing) else {
         return;
-    }
-    let (result, done) = match (&branch.remote, &branch.local) {
-        (Some(remote), None) => {
-            let local = branch
-                .name
-                .strip_prefix(&format!("{remote}/"))
-                .unwrap_or(&branch.name);
-            (
-                GIT.switch_tracking(&popup.checkout, &branch.name),
-                format!(
-                    "Checked out {} in {here}, tracking {}",
-                    escape(local),
-                    escape(&branch.name)
-                ),
-            )
-        }
-        (_, local) => {
-            let local = local.as_ref().map_or(&branch.name, |local| &local.name);
-            (
-                GIT.switch(&popup.checkout, local),
-                format!("Checked out {} in {here}", escape(local)),
-            )
-        }
     };
+    let record = popup
+        .rows
+        .iter()
+        .map(|(record, ..)| record)
+        .find(|record| record.path == popup.checkout);
+    let here = dir_name(&popup.checkout);
+    let result = branches::check_out(
+        &GIT,
+        &popup.repository,
+        listing,
+        record,
+        &popup.checkout,
+        branch,
+    );
     session.message = Some(match result {
-        Ok(()) => done,
-        Err(reason) => format!("! Check out failed: {}", escape(reason)),
+        Ok(CheckedOut::Local(local)) => format!("Checked out {} in {here}", escape(local)),
+        Ok(CheckedOut::Tracking {
+            local,
+            remote_branch,
+        }) => format!(
+            "Checked out {} in {here}, tracking {}",
+            escape(local),
+            escape(remote_branch)
+        ),
+        Err(CheckOutError::Failed(reason)) => format!("! Check out failed: {}", escape(reason)),
+        Err(refusal) => {
+            session.message = Some(format!(
+                "! Check out: {}",
+                refusal_reason(popup, &here, refusal)
+            ));
+            return;
+        }
     });
     popup.reload();
     super::refresh(session);
 }
 
-/// A branch the Delete popup confirms: a local branch, or a branch at a remote.
-pub(super) struct BranchTarget {
-    /// The working tree Git runs in.
-    checkout: PathBuf,
-    /// The local branch, or the branch's name at the remote.
-    pub(super) name: String,
-    pub(super) remote: Option<String>,
-    /// The commit the branch points at as the popup counted it. A local branch must still
-    /// point there, and the remote must still have a remote branch there.
-    commit: String,
-    /// How many commits only this branch holds.
-    pub(super) count: usize,
-    /// The newest of those commits, at most `SHOWN_COMMITS`, each as its short id and subject.
-    pub(super) commits: Vec<String>,
+/// Why a check-out in the popup's checkout, named `here`, was refused.
+fn refusal_reason(popup: &Popup, here: &str, refusal: CheckOutError) -> String {
+    match refusal {
+        CheckOutError::Here(name) => format!("{} is already checked out in {here}", escape(name)),
+        CheckOutError::Unlisted => format!("{here} is not in Git's worktree list"),
+        CheckOutError::ChangesUnknown(reason) => {
+            format!("the changes of {here} are unknown · {}", escape(reason))
+        }
+        CheckOutError::Changes {
+            modified,
+            untracked,
+        } => {
+            let counts = [(modified, "modified"), (untracked, "untracked")]
+                .into_iter()
+                .filter(|(count, _)| *count > 0)
+                .map(|(count, kind)| {
+                    format!("{count} {kind} file{}", if count == 1 { "" } else { "s" })
+                })
+                .collect::<Vec<_>>();
+            format!("{here} has {} · commit or stash first", counts.join(", "))
+        }
+        CheckOutError::Elsewhere { branch, path } => {
+            format!(
+                "{} is checked out in {}",
+                escape(branch),
+                popup.beside(&path)
+            )
+        }
+        CheckOutError::HeadUnknown(reason) => {
+            format!("the HEAD of {here} is unknown · {}", escape(reason))
+        }
+        CheckOutError::Detached { commit } => format!(
+            "detached HEAD {commit} is not reachable from a branch, tag or remote ref · create a branch first"
+        ),
+        CheckOutError::Unproven { commit, error } => format!(
+            "cannot prove that detached HEAD {commit} is kept by a branch, tag or remote ref · {}",
+            escape(error)
+        ),
+        CheckOutError::Failed(reason) => escape(reason),
+    }
 }
 
 /// The most unmerged commits the Delete popup lists; the count covers them all.
 const SHOWN_COMMITS: usize = 200;
 
-impl BranchTarget {
-    /// The branch as the tabs list it, such as `feat/x` or `origin/feat/x`.
-    pub(super) fn shown(&self) -> String {
-        match &self.remote {
-            Some(remote) => escape(format!("{remote}/{}", self.name)),
-            None => escape(&self.name),
-        }
-    }
-}
-
 /// The selected branch as the Delete popup confirms it, or why it cannot be deleted.
-fn branch_target(popup: &Popup) -> Option<Result<BranchTarget, String>> {
+fn branch_target(popup: &Popup) -> Option<Result<BranchDeletion, String>> {
     let rows = popup.branch_rows();
     let branch = rows.get(popup.branch_cursor)?;
-    if let Some(path) = &branch.checked_out {
-        return Some(Err(format!(
-            "! Delete: {} is checked out in {}",
-            escape(&branch.name),
-            popup.beside(path)
-        )));
-    }
-    let name = match &branch.remote {
-        Some(remote) => branch
-            .name
-            .strip_prefix(&format!("{remote}/"))
-            .unwrap_or(&branch.name),
-        None => &branch.name,
-    };
-    let counted = match &branch.remote {
-        Some(remote) => GIT
-            .remote_only_commits(&popup.checkout, remote, name, &branch.commit)
-            .map(|commits| (branch.commit.clone(), commits)),
-        None => local_tip(&popup.checkout, name).and_then(|commit| {
-            GIT.unmerged_commits(&popup.checkout, name)
-                .map(|commits| (commit, commits))
-        }),
-    };
     Some(
-        counted
-            .map(|(commit, mut commits)| {
-                let count = commits.len();
-                commits.truncate(SHOWN_COMMITS);
-                BranchTarget {
-                    checkout: popup.checkout.clone(),
-                    name: name.to_owned(),
-                    remote: branch.remote.clone(),
-                    commit,
-                    count,
-                    commits,
-                }
+        branches::deletion(&GIT, &popup.checkout, branch)
+            .map(|mut target| {
+                target.commits.truncate(SHOWN_COMMITS);
+                target
             })
-            .map_err(|reason| format!("Delete unavailable: {}", escape(reason))),
+            .map_err(|error| match error {
+                DeletionError::CheckedOut(path) => format!(
+                    "! Delete: {} is checked out in {}",
+                    escape(&branch.name),
+                    popup.beside(&path)
+                ),
+                DeletionError::Uncounted(reason) => {
+                    format!("Delete unavailable: {}", escape(reason))
+                }
+            }),
     )
 }
 
-/// The commit the local branch `name` points at now.
-fn local_tip(checkout: &Path, name: &str) -> Result<String, String> {
-    GIT.commit(checkout, &format!("refs/heads/{name}"))
-        .ok_or_else(|| format!("{name} has no commit"))
-}
-
-/// Deletes the confirmed branch and reads the tabs again. A local branch goes with `-D`, since
-/// its losses were counted and accepted; it stays when it moved or gained commits since.
+/// Deletes the confirmed branch and reads the tabs again.
 pub(super) fn delete_branch(
     session: &mut InventorySession,
     selection: &mut Selection,
-    target: BranchTarget,
+    target: BranchDeletion,
 ) {
-    let result = match &target.remote {
-        Some(remote) => {
-            GIT.delete_remote_branch(&target.checkout, remote, &target.name, &target.commit)
+    let shown = escape(target.listed());
+    session.message = Some(match branches::delete(&GIT, &target) {
+        Ok(()) if target.remote.is_some() => format!("Deleted remote branch {shown}"),
+        Ok(()) => format!("Deleted branch {shown}"),
+        Err(DeleteError::Changed) => {
+            session.message = Some(format!(
+                "! Delete: {shown} changed since the popup opened · nothing deleted"
+            ));
+            return;
         }
-        None => match local_tip(&target.checkout, &target.name).and_then(|tip| {
-            GIT.unmerged_commits(&target.checkout, &target.name)
-                .map(|now| (tip, now))
-        }) {
-            Ok((tip, now)) if tip != target.commit || now.len() > target.count => {
-                session.message = Some(format!(
-                    "! Delete: {} changed since the popup opened · nothing deleted",
-                    target.shown()
-                ));
-                return;
-            }
-            Ok(_) => GIT.delete_branch(&target.checkout, &target.name, true),
-            Err(reason) => Err(reason),
-        },
-    };
-    session.message = Some(match result {
-        Ok(()) if target.remote.is_some() => {
-            format!("Deleted remote branch {}", target.shown())
-        }
-        Ok(()) => format!("Deleted branch {}", target.shown()),
-        Err(reason) => format!("! Delete failed: {}", escape(reason)),
+        Err(DeleteError::Failed(reason)) => format!("! Delete failed: {}", escape(reason)),
     });
     if let Some(popup) = selection.worktrees.as_mut() {
         popup.reload();
@@ -1127,7 +1063,7 @@ pub(super) fn key(
             }
         }
         (Stage::Branch { text, .. }, Some(Action::Accept)) => {
-            match GIT.create_branch(&popup.checkout, &text) {
+            match branches::create(&GIT, &popup.checkout, &text) {
                 Ok(()) => {
                     session.message = Some(format!("Created branch {}", escape(&*text)));
                     popup.reload();
