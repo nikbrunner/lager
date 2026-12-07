@@ -223,6 +223,12 @@ pub trait GitClient {
     ) -> Result<(), Self::Error>;
 }
 
+pub trait GitInit {
+    /// Makes `destination` below `root`, which sits below `home`, and runs `git init` in it.
+    /// Any entry already at `destination` refuses, whatever it is.
+    fn init_repository(&self, home: &Path, root: &Path, destination: &Path) -> Result<(), String>;
+}
+
 pub trait GitState {
     fn classify_destination(&self, destination: &Path, expected_url: &str) -> LocalState;
 }

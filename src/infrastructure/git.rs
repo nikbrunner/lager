@@ -11,8 +11,8 @@ use rustix::fs::{AtFlags, Dir, Mode, OFlags, mkdirat, openat, unlinkat};
 
 use crate::application::git_dir;
 use crate::application::ports::{
-    BranchRef, GitClient, GitRemoval, GitState, WorktreeCommandError, WorktreeEntry, WorktreeFault,
-    WorktreeGit, WorktreeLocation, WorktreeState,
+    BranchRef, GitClient, GitInit, GitRemoval, GitState, WorktreeCommandError, WorktreeEntry,
+    WorktreeFault, WorktreeGit, WorktreeLocation, WorktreeState,
 };
 use crate::domain::repository::normalize_remote;
 use crate::domain::state::LocalState;
@@ -52,36 +52,7 @@ pub fn clone_repository(
     root: &Path,
     destination: &Path,
 ) -> Result<(), GitError> {
-    let root_relative = root.strip_prefix(home).map_err(|_| {
-        unsafe_path(
-            root,
-            "configured root is outside the trusted home directory",
-        )
-    })?;
-    let destination_relative = destination
-        .strip_prefix(root)
-        .map_err(|_| unsafe_path(destination, "destination is outside the configured root"))?;
-    let mut destination_components = normal_components(destination_relative, destination)?;
-    let destination_name = destination_components
-        .pop()
-        .ok_or_else(|| unsafe_path(destination, "destination has no repository name"))?;
-
-    let canonical_home = std::fs::canonicalize(home).map_err(|source| GitError::Parent {
-        path: home.display().to_string(),
-        source,
-    })?;
-    let home_fd = open_absolute_directory(&canonical_home)?;
-    let root_fd = walk_or_create(&home_fd, root_relative, root)?;
-    let parent_fd = walk_components_or_create(&root_fd, &destination_components, destination)?;
-
-    mkdirat(&parent_fd, destination_name, directory_mode()).map_err(|error| {
-        if error == rustix::io::Errno::EXIST {
-            unsafe_path(destination, "destination already exists")
-        } else {
-            parent_error(destination, error)
-        }
-    })?;
-    let destination_fd = open_directory_at(&parent_fd, destination_name, destination)?;
+    let (parent_fd, destination_name, destination_fd) = fresh_destination(home, root, destination)?;
     let child_directory = rustix::io::fcntl_dupfd_cloexec(&destination_fd, 0)
         .map_err(|error| parent_error(destination, error))?;
 
@@ -119,6 +90,90 @@ pub fn clone_repository(
         })?;
         Err(GitError::Failed(status))
     }
+}
+
+/// Runs `git init` in a fresh `destination`, quietly, so a full-screen caller keeps its screen.
+/// A failed init removes the directory it made.
+pub fn init_repository(home: &Path, root: &Path, destination: &Path) -> Result<(), String> {
+    init_with(OsStr::new("git"), home, root, destination)
+}
+
+/// `init_repository` with `program` standing for `git`.
+fn init_with(program: &OsStr, home: &Path, root: &Path, destination: &Path) -> Result<(), String> {
+    let (parent_fd, destination_name, destination_fd) = fresh_destination(home, root, destination)
+        .map_err(|error| match error {
+            GitError::UnsafePath { message, .. } => message,
+            error => error.to_string(),
+        })?;
+    let child_directory = rustix::io::fcntl_dupfd_cloexec(&destination_fd, 0)
+        .map_err(|error| parent_error(destination, error).to_string())?;
+    let mut command = Command::new(program);
+    command
+        .args(["init", "-q", "."])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    crate::infrastructure::inventory::clean_git_environment(&mut command);
+    // SAFETY: as in `clone_repository`.
+    unsafe {
+        command.pre_exec(move || {
+            rustix::process::fchdir(&child_directory).map_err(std::io::Error::from)
+        });
+    }
+    let failure = match command.output() {
+        Ok(output) if output.status.success() => return Ok(()),
+        Ok(output) => Some(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+            .filter(|message| !message.is_empty())
+            .unwrap_or_else(|| GitError::Failed(output.status).to_string()),
+        Err(source) => GitError::Start(source).to_string(),
+    };
+    Err(
+        match cleanup_destination(&parent_fd, destination_name, &destination_fd) {
+            Ok(()) => failure,
+            Err(error) => format!("{failure}; {}", GitError::Cleanup(error)),
+        },
+    )
+}
+
+/// Makes `destination` below `root`, which sits below `home`, without following a symlink on
+/// the way, and returns its parent, its name and the new directory. Anything already at
+/// `destination` refuses.
+fn fresh_destination<'a>(
+    home: &Path,
+    root: &Path,
+    destination: &'a Path,
+) -> Result<(OwnedFd, &'a OsStr, OwnedFd), GitError> {
+    let root_relative = root.strip_prefix(home).map_err(|_| {
+        unsafe_path(
+            root,
+            "configured root is outside the trusted home directory",
+        )
+    })?;
+    let destination_relative = destination
+        .strip_prefix(root)
+        .map_err(|_| unsafe_path(destination, "destination is outside the configured root"))?;
+    let mut destination_components = normal_components(destination_relative, destination)?;
+    let destination_name = destination_components
+        .pop()
+        .ok_or_else(|| unsafe_path(destination, "destination has no repository name"))?;
+
+    let canonical_home = std::fs::canonicalize(home).map_err(|source| GitError::Parent {
+        path: home.display().to_string(),
+        source,
+    })?;
+    let home_fd = open_absolute_directory(&canonical_home)?;
+    let root_fd = walk_or_create(&home_fd, root_relative, root)?;
+    let parent_fd = walk_components_or_create(&root_fd, &destination_components, destination)?;
+
+    mkdirat(&parent_fd, destination_name, directory_mode()).map_err(|error| {
+        if error == rustix::io::Errno::EXIST {
+            unsafe_path(destination, "destination already exists")
+        } else {
+            parent_error(destination, error)
+        }
+    })?;
+    let destination_fd = open_directory_at(&parent_fd, destination_name, destination)?;
+    Ok((parent_fd, destination_name, destination_fd))
 }
 
 fn open_absolute_directory(path: &Path) -> Result<OwnedFd, GitError> {
@@ -277,6 +332,12 @@ impl GitClient for NativeGit {
         destination: &Path,
     ) -> Result<(), Self::Error> {
         clone_repository(url, home, root, destination)
+    }
+}
+
+impl GitInit for NativeGit {
+    fn init_repository(&self, home: &Path, root: &Path, destination: &Path) -> Result<(), String> {
+        init_repository(home, root, destination)
     }
 }
 
@@ -1505,6 +1566,28 @@ fn commit_lines(repository: &Path, revisions: &[&str]) -> Result<Vec<String>, St
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    #[test]
+    fn a_failed_init_removes_only_the_folder_it_made() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(temp.path()).unwrap().join("home");
+        let root = home.join("repos");
+        let owner = root.join("org");
+        fs::create_dir_all(owner.join("sibling")).unwrap();
+        fs::write(owner.join("notes"), "keep\n").unwrap();
+        let git = temp.path().join("failing-git");
+        fs::write(&git, "#!/bin/sh\necho 'fatal: init refused' >&2\nexit 1\n").unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        let destination = owner.join("demo");
+        assert_eq!(
+            super::init_with(git.as_os_str(), &home, &root, &destination),
+            Err("fatal: init refused".to_owned())
+        );
+        assert!(!destination.exists());
+        assert!(owner.join("sibling").is_dir());
+        assert_eq!(fs::read_to_string(owner.join("notes")).unwrap(), "keep\n");
+    }
 
     #[test]
     fn natural_order_compares_digit_runs_by_value_past_leading_zeros() {

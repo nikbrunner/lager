@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
 use super::keys::{Action, Mode};
@@ -36,7 +36,7 @@ use crate::infrastructure::providers::ConfiguredProviders;
 use crate::infrastructure::shell::Shell;
 use crate::presentation::escape;
 
-/// What a Remote line, "Delete everywhere…" or "New repository on GitHub…" does.
+/// What a Remote line, "Delete everywhere…" or "Create repository…" does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Act {
     Rename,
@@ -119,6 +119,8 @@ struct Job {
     dialog: Option<Dialog>,
     /// A publish, which reports `published` and clones nothing.
     publish: bool,
+    /// A create that clones what it created.
+    clone: bool,
 }
 
 enum Op {
@@ -128,7 +130,7 @@ enum Op {
     Delete,
     Create {
         visibility: Visibility,
-        description: Option<String>,
+        clone: bool,
         register: bool,
     },
     Publish {
@@ -139,8 +141,23 @@ enum Op {
     },
 }
 
+/// The Create repository form on `c`.
+pub(super) struct Form {
+    owner: TextInput,
+    name: TextInput,
+    /// Create on the first host whose github provider allows create; else `git init` locally.
+    remote: bool,
+    private: bool,
+    clone: bool,
+    register: bool,
+    /// Owner, Name, Remote, Clone, Register.
+    focus: usize,
+    rejected: Option<String>,
+}
+
 pub(super) enum Dialog {
-    Create {
+    Repository(Form),
+    Publish {
         repository: TextInput,
         description: TextInput,
         private: bool,
@@ -148,8 +165,8 @@ pub(super) enum Dialog {
         /// Repository, description, Private, Register.
         focus: usize,
         rejected: Option<String>,
-        /// The local repository a publish pushes, which moves to the checkout path.
-        source: Option<PathBuf>,
+        /// The local repository the publish pushes, which moves to the checkout path.
+        source: PathBuf,
     },
     Rename {
         reference: RepositoryRef,
@@ -168,7 +185,8 @@ pub(super) enum Dialog {
 impl Dialog {
     pub(super) fn view(&self) -> View {
         match self {
-            Self::Create { .. } => View::RemoteCreateInput,
+            Self::Repository(_) => View::CreateInput,
+            Self::Publish { .. } => View::RemoteCreateInput,
             Self::Rename { .. } => View::RemoteRenameInput,
             Self::Visibility { .. } => View::RemoteVisibilityConfirm,
         }
@@ -425,15 +443,16 @@ fn publish_refused(session: &InventorySession, row: &model::InventoryRow) -> Opt
     if marked > 0 {
         return Some(format!("one row only · {marked} marked"));
     }
-    if let Some(reason) = busy(session) {
-        return Some(reason);
-    }
-    if !create_hosts(&session.config).is_empty() {
+    busy(session).or_else(|| create_refused(&session.config))
+}
+
+/// Why no repository can be created on GitHub: no github provider allows it.
+fn create_refused(config: &Config) -> Option<String> {
+    if !create_hosts(config).is_empty() {
         return None;
     }
     Some(
-        if session
-            .config
+        if config
             .providers
             .values()
             .any(|provider| provider.preset == "github")
@@ -711,16 +730,14 @@ pub(super) fn group(
     ))
 }
 
-/// "New repository on GitHub…" while some github provider allows create.
-pub(super) fn create_line(session: &InventorySession) -> Option<Available> {
-    (!create_hosts(&session.config).is_empty()).then(|| {
-        Available::new(
-            &session.bindings,
-            Entry::Github(Act::Create),
-            "New repository on GitHub…",
-            busy(session),
-        )
-    })
+/// "Create repository…", which needs no row and no provider.
+pub(super) fn create_line(session: &InventorySession) -> Available {
+    Available::new(
+        &session.bindings,
+        Entry::Github(Act::Create),
+        "Create repository…",
+        busy(session),
+    )
 }
 
 /// Runs a chosen GitHub entry: opens its dialog or starts it right away.
@@ -734,17 +751,20 @@ pub(super) fn activate(
         .first()
         .map(|host| format!("{host}/"))
         .unwrap_or_default();
-    let create = |repository: String, source| Dialog::Create {
-        repository: repository.into(),
-        description: TextInput::default(),
-        private: true,
-        register: true,
-        focus: 0,
-        rejected: None,
-        source,
-    };
     if act == Act::Create {
-        selection.github = Some(create(host, None));
+        let owner = row
+            .and_then(|row| super::owner(row, &session.root))
+            .unwrap_or_default();
+        selection.github = Some(Dialog::Repository(Form {
+            focus: usize::from(!owner.is_empty()),
+            owner: owner.into(),
+            name: TextInput::default(),
+            remote: create_refused(&session.config).is_none(),
+            private: true,
+            clone: true,
+            register: true,
+            rejected: None,
+        }));
         return;
     }
     if act == Act::Publish {
@@ -757,7 +777,15 @@ pub(super) fn activate(
                 Some(owner) => format!("{host}{owner}/{name}"),
                 None => host,
             };
-            selection.github = Some(create(repository, Some(source)));
+            selection.github = Some(Dialog::Publish {
+                repository: repository.into(),
+                description: TextInput::default(),
+                private: true,
+                register: true,
+                focus: 0,
+                rejected: None,
+                source,
+            });
         }
         return;
     }
@@ -857,6 +885,7 @@ fn start(session: &mut InventorySession, reference: RepositoryRef, op: Op, dialo
         escape(&reference.host)
     );
     let publish = matches!(op, Op::Publish { .. });
+    let clone = matches!(op, Op::Create { clone: true, .. });
     let config = session.config.clone();
     let config_path = session.config_path.clone();
     let home = session.home.clone();
@@ -907,16 +936,10 @@ fn start(session: &mut InventorySession, reference: RepositoryRef, op: Op, dialo
             .map(Done::Deleted),
             Op::Create {
                 visibility,
-                description,
                 register,
+                ..
             } => remote::create(
-                &config,
-                &providers,
-                &NativeGit,
-                &reference,
-                visibility,
-                description.as_deref(),
-                &home,
+                &config, &providers, &NativeGit, &reference, visibility, None, &home,
             )
             .map(|_| Done::Created { register }),
             Op::Publish {
@@ -956,6 +979,7 @@ fn start(session: &mut InventorySession, reference: RepositoryRef, op: Op, dialo
         handle,
         dialog,
         publish,
+        clone,
     });
 }
 
@@ -1004,7 +1028,10 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
     session.message = Some(match (&result, job.dialog) {
         // A refused form comes back with what was typed and the whole reason.
         (Err(ActionError::Failed(error)), Some(mut dialog)) if selection.github.is_none() => {
-            if let Dialog::Create { rejected, .. } | Dialog::Rename { rejected, .. } = &mut dialog {
+            if let Dialog::Repository(Form { rejected, .. })
+            | Dialog::Publish { rejected, .. }
+            | Dialog::Rename { rejected, .. } = &mut dialog
+            {
                 *rejected = Some(error.clone());
             }
             selection.github = Some(dialog);
@@ -1030,20 +1057,33 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
     if let Ok(Done::Created { register }) = result
         && !job.publish
     {
-        clone_created(session, selection, &job.identity, register);
+        clone_created(session, selection, &job.identity, job.clone, register);
     }
 }
 
+/// Runs the batch Add uses on a created repository: clone, register, or both.
 fn clone_created(
     session: &mut InventorySession,
     selection: &mut Selection,
     identity: &str,
+    clone: bool,
     register: bool,
 ) {
-    let (action, choice) = if register {
-        (BatchAction::CloneRegister, AddChoice::CloneRegister)
-    } else {
-        (BatchAction::Clone, AddChoice::Clone)
+    let (action, choice, verb, command) = match (clone, register) {
+        (true, true) => (
+            BatchAction::CloneRegister,
+            AddChoice::CloneRegister,
+            "clone",
+            "add",
+        ),
+        (true, false) => (BatchAction::Clone, AddChoice::Clone, "clone", "add"),
+        (false, true) => (
+            BatchAction::Register,
+            AddChoice::Register,
+            "register",
+            "register",
+        ),
+        (false, false) => return,
     };
     let rows = session
         .report()
@@ -1064,7 +1104,11 @@ fn clone_created(
     });
     match preview {
         Ok(preview) => {
-            let target = preview.clone_target(action, escape(identity));
+            let target = if clone {
+                preview.clone_target(action, escape(identity))
+            } else {
+                preview.target(escape(identity))
+            };
             start_batch(
                 session,
                 selection,
@@ -1076,7 +1120,7 @@ fn clone_created(
         }
         Err(reason) => {
             session.message = Some(format!(
-                "created {}; clone unavailable: {}; rerun `lager add {}`",
+                "created {}; {verb} unavailable: {}; rerun `lager {command} {}`",
                 escape(identity),
                 escape(reason),
                 escape(identity)
@@ -1118,7 +1162,87 @@ pub(super) fn key(
     let forward = matches!(key.code, KeyCode::Tab | KeyCode::Down);
     let backward = matches!(key.code, KeyCode::BackTab | KeyCode::Up);
     match dialog {
-        Dialog::Create {
+        Dialog::Repository(form) => {
+            // Tab walks only the lines that apply: the ticks need Remote, and Remote a provider.
+            let lines = if create_refused(&session.config).is_some() {
+                2
+            } else if form.remote {
+                5
+            } else {
+                3
+            };
+            match action {
+                Some(Action::Cancel) => {
+                    selection.github = None;
+                    session.message = cancelled("Create repository");
+                }
+                Some(Action::Accept) => {
+                    let (owner, name) = (form.owner.trim().to_owned(), form.name.trim().to_owned());
+                    if let Err(reason) = remote::check_owner_and_name(&owner, &name) {
+                        form.rejected = Some(reason);
+                    } else if !form.remote {
+                        match remote::create_local(
+                            &NativeGit,
+                            &session.home,
+                            &session.root,
+                            &owner,
+                            &name,
+                        ) {
+                            Ok(path) => {
+                                selection.github = None;
+                                session.message = Some(format!(
+                                    "Created {}/{} at {}",
+                                    escape(&owner),
+                                    escape(&name),
+                                    shown(&path, &session.home)
+                                ));
+                                refresh(session);
+                            }
+                            Err(reason) => form.rejected = Some(reason),
+                        }
+                    } else {
+                        let host = create_hosts(&session.config)
+                            .first()
+                            .copied()
+                            .unwrap_or_default()
+                            .to_owned();
+                        match RepositoryRef::parse(&format!("{host}/{owner}/{name}")) {
+                            Ok(reference) => {
+                                let op = Op::Create {
+                                    visibility: if form.private {
+                                        Visibility::Private
+                                    } else {
+                                        Visibility::Public
+                                    },
+                                    clone: form.clone,
+                                    register: form.register,
+                                };
+                                form.rejected = None;
+                                let dialog = selection.github.take();
+                                start(session, reference, op, dialog);
+                            }
+                            Err(error) => form.rejected = Some(error.to_string()),
+                        }
+                    }
+                }
+                None if forward => form.focus = (form.focus + 1) % lines,
+                None if backward => form.focus = (form.focus + lines - 1) % lines,
+                None => {
+                    match (form.focus, key.code) {
+                        (0, _) => form.owner.edit(key),
+                        (1, _) => form.name.edit(key),
+                        (2, KeyCode::Char(' ')) => form.remote = !form.remote,
+                        (2, KeyCode::Char('v')) => form.private = !form.private,
+                        (3, KeyCode::Char(' ')) => form.clone = !form.clone,
+                        (4, KeyCode::Char(' ')) => form.register = !form.register,
+                        _ => {}
+                    }
+                    form.rejected = None;
+                }
+                _ => {}
+            }
+        }
+        Dialog::Publish {
             repository,
             description,
             private,
@@ -1128,13 +1252,8 @@ pub(super) fn key(
             source,
         } => match action {
             Some(Action::Cancel) => {
-                let what = if source.is_some() {
-                    "Publish"
-                } else {
-                    "New repository"
-                };
                 selection.github = None;
-                session.message = cancelled(what);
+                session.message = cancelled("Publish");
             }
             Some(Action::Accept) if *focus == 2 => *private = !*private,
             Some(Action::Accept) if *focus == 3 => *register = !*register,
@@ -1149,18 +1268,11 @@ pub(super) fn key(
                         };
                         let description = Some(description.trim().to_owned())
                             .filter(|description| !description.is_empty());
-                        let op = match source {
-                            Some(source) => Op::Publish {
-                                source: source.clone(),
-                                visibility,
-                                description,
-                                register: *register,
-                            },
-                            None => Op::Create {
-                                visibility,
-                                description,
-                                register: *register,
-                            },
+                        let op = Op::Publish {
+                            source: source.clone(),
+                            visibility,
+                            description,
+                            register: *register,
                         };
                         *rejected = None;
                         let dialog = selection.github.take();
@@ -1269,7 +1381,8 @@ pub(super) fn draw(
     let home = session.home.as_path();
     let hint = |mode, action, label| first_key_hint(bindings, mode, action, label);
     let (cap, title, lines, footer) = match dialog {
-        Dialog::Create {
+        Dialog::Repository(form) => return draw_form(frame, form, session, area),
+        Dialog::Publish {
             repository,
             description,
             private,
@@ -1278,7 +1391,7 @@ pub(super) fn draw(
             rejected,
             source,
         } => {
-            let cap = if source.is_some() { WIDE_POPUP } else { POPUP };
+            let cap = WIDE_POPUP;
             let width = popup_body_width(area, cap);
             let toggle = |on: bool, label: &str, index: usize| {
                 let line = choice_line(
@@ -1301,30 +1414,17 @@ pub(super) fn draw(
                     warehouse::destination(&session.config, &reference, home).ok()
                 });
             let canonical = |path: &Path| std::fs::canonicalize(path).unwrap_or(path.to_owned());
-            let (label, destination, title, choice) = match (source, destination) {
-                (Some(source), Some(path)) if canonical(source) == canonical(&path) => (
-                    "checkout",
-                    format!("stays at {}", shown(&path, home)),
-                    "Publish to GitHub",
-                    "Publish",
-                ),
-                (Some(source), path) => (
-                    "checkout",
-                    format!(
-                        "{} → {}",
-                        shown(source, home),
-                        path.map_or("…".to_owned(), |path| shown(&path, home))
-                    ),
-                    "Publish to GitHub",
-                    "Publish",
-                ),
-                (None, path) => (
-                    "clone to",
-                    path.map_or("…".to_owned(), |path| shown(&path, home)),
-                    "New repository on GitHub",
-                    "Create and clone",
+            let destination = match destination {
+                Some(path) if canonical(source) == canonical(&path) => {
+                    format!("stays at {}", shown(&path, home))
+                }
+                path => format!(
+                    "{} → {}",
+                    shown(source, home),
+                    path.map_or("…".to_owned(), |path| shown(&path, home))
                 ),
             };
+            let (label, title, choice) = ("checkout", "Publish to GitHub", "Publish");
             let mut lines = vec![
                 Line::styled("repository", dim()),
                 text_line(repository, *focused == 0, "github.com/owner/name"),
@@ -1469,5 +1569,108 @@ pub(super) fn draw(
         &title,
         Paragraph::new(lines).wrap(Wrap { trim: false }),
         footer,
+    );
+}
+
+/// Draws Create repository: `on GitHub` while Remote is ticked, else `local only` with the path
+/// `git init` runs at.
+fn draw_form(frame: &mut ratatui::Frame<'_>, form: &Form, session: &InventorySession, area: Rect) {
+    let home = session.home.as_path();
+    let width = usize::from(popup_body_width(area, POPUP));
+    let field = |label: &str, text: &TextInput, index: usize| {
+        let mut line = text_line(text, form.focus == index, &label.to_lowercase());
+        line.spans
+            .insert(0, Span::styled(format!("{label:<7}"), dim()));
+        line
+    };
+    let tick = |on: bool, label: &str, hint: &str, enabled: bool, index: usize| {
+        let line = choice_line(
+            &format!("[{}] {label}", if on { "x" } else { " " }),
+            hint,
+            enabled,
+            false,
+            width,
+        );
+        if form.focus == index {
+            line.style(Style::default().add_modifier(Modifier::BOLD))
+        } else {
+            line
+        }
+    };
+    let (owner, name) = (form.owner.trim(), form.name.trim());
+    let valid = remote::check_owner_and_name(owner, name).is_ok();
+    let host = create_hosts(&session.config)
+        .first()
+        .copied()
+        .unwrap_or("github.com");
+    let remote_line = create_refused(&session.config).map_or_else(
+        || {
+            tick(
+                form.remote,
+                "Remote",
+                &format!(
+                    "{} · {}",
+                    escape(host),
+                    if form.private { "private" } else { "public" }
+                ),
+                true,
+                2,
+            )
+        },
+        |reason| tick(form.remote, "Remote", &reason, false, 2),
+    );
+    let mut lines = vec![
+        field("Owner", &form.owner, 0),
+        field("Name", &form.name, 1),
+        Line::default(),
+        remote_line,
+    ];
+    if form.remote {
+        let destination = RepositoryRef::parse(&format!("{host}/{owner}/{name}"))
+            .ok()
+            .filter(|_| valid)
+            .and_then(|reference| warehouse::destination(&session.config, &reference, home).ok())
+            .map_or("…".to_owned(), |path| shown(&path, home));
+        lines.extend([
+            tick(form.clone, "Clone", &destination, true, 3),
+            tick(form.register, "Register", "", true, 4),
+        ]);
+    } else {
+        lines.extend([
+            tick(form.clone, "Clone", "needs Remote", false, 3),
+            tick(form.register, "Register", "needs Remote", false, 4),
+        ]);
+    }
+    lines.extend(rejected_line(&form.rejected));
+    if !form.remote {
+        let path = if valid {
+            shown(&session.root.join(owner).join(name), home)
+        } else {
+            "…".to_owned()
+        };
+        lines.extend([
+            Line::styled("─".repeat(width), dim()),
+            Line::styled(format!("git init at {path}"), dim()),
+        ]);
+    }
+    let hint = |action, label| first_key_hint(&session.bindings, Mode::Input, action, label);
+    super::draw_titled_popup(
+        frame,
+        area,
+        POPUP,
+        [
+            "Create repository",
+            if form.remote {
+                "on GitHub"
+            } else {
+                "local only"
+            },
+        ],
+        Paragraph::new(lines).wrap(Wrap { trim: false }),
+        format!(
+            "Tab next · Space tick · {} · {}",
+            hint(Action::Accept, "create"),
+            hint(Action::Cancel, "cancel")
+        ),
     );
 }

@@ -185,7 +185,7 @@ refresh; otherwise it returns `0`. Informational exclusions and deliberate
 cancellation do not count as failures.
 
 Use `j`/`k` or arrow keys to select a row, `/` for live ranked search, Space to
-mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `r` for its remote actions, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees and branches of the selected repository, `b` for the same on its local branches, `g` for lazygit in its checkout, `s` for the session of its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems,
+mark the row, Enter for its session, `i` to inspect the selected repository, `R` to register or unregister it, `y` to yank one of its values, `r` for its remote actions, `c` to create a repository, `a` to add a repository by reference, `d` to delete it from the places you tick, `w` for the worktrees and branches of the selected repository, `b` for the same on its local branches, `g` for lazygit in its checkout, `s` for the session of its checkout, `f` to filter the rows by property, `t` to toggle what the table shows, `p` for Problems,
 Ctrl+p for the palette, and `?` for effective bindings. Esc clears every mark; with
 no mark it clears the search, and with neither it does nothing. Search ranks the rows by repository name and owner, and
 worktree rows by worktree name and branch, best
@@ -197,7 +197,7 @@ remain text; F1 opens search help. Help describes the mode it was opened from;
 from the table it groups the keys under Inventory, This row, Every popup and
 Batch progress, in two columns when the window is wide enough.
 Every text field of the inventory (search, the Add reference, the worktree name
-and branch filter, the New repository and Rename dialogs, and the GitHub name in
+and branch filter, the Create repository, Publish to GitHub and Rename forms, and the GitHub name in
 the Delete popup)
 edits at a cursor, shown as the reversed character it stands on, or as a block
 after the last one. Left and Right move by character, Home and End (or Ctrl+a and
@@ -215,7 +215,7 @@ removed with a vanished entry. Wildcard pattern rows and worktree rows cannot be
 Ctrl+p opens the palette, `Actions · <row>`: a text field over every action of
 the selected row and the inventory, each listed once. It lists Inspect
 repository, Yank …, Worktrees & branches …, … on Local, Open lazygit, Open session (with a `[session]`
-section), Add …, Filter…, New repository on GitHub…, Refresh all, Problems…,
+section), Add …, Filter…, Create repository…, Refresh all, Problems…,
 Help / keybindings, Quit, Clone only, Clone + register,
 Remove only, Remove + unregister, Delete everywhere…, Yank path, Yank remote,
 Yank identity, Yank branch, Retry failed providers, Include archived, Mark this
@@ -274,6 +274,30 @@ Enter flips it; Esc or `q` closes the popup. While it is open the status line
 reads each line on or off, such as `Worktree rows on · Remotes off · Archived
 repositories off`. Without a configured provider, Remotes says `no providers
 configured`.
+`c` or Create repository… opens Create repository, which needs no row. Owner
+starts as the selected row's owner as the grid shows it, Name starts empty.
+Remote creates the repository on the first host whose `github` provider has
+`create` in `remote_actions`, private until `v` on the Remote line makes it
+public; the title then reads `on GitHub`. Clone shows the checkout path, and
+Register declares the repository. With Remote ticked, Enter creates the
+repository on GitHub, then clones it, registers it, or both, through the batch
+Add uses; with neither ticked it only creates. Clone and Register need Remote
+and read `needs Remote` while it is off. Without Remote the title reads `local
+only`, and Enter runs `git init` at `<root>/<owner>/<name>`, which the form shows
+as `git init at PATH`; the status line reads `Created OWNER/NAME at PATH`. The
+new repository has no origin and no registration, so discovery shows it as an
+unregistered row with `No origin`, and `r p` publishes it later. Without a
+`github` provider that allows create, Remote is unticked and dimmed with `no
+GitHub provider` or `not in remote_actions (add "create")`. Tab and Shift+Tab
+walk Owner, Name and the lines that apply, Space ticks the focused line, Enter
+creates from any line, and Esc closes the form with `Create repository cancelled
+· nothing changed`. Owner and Name are one folder name each: letters, digits,
+`-`, `_` and `.`, without a leading `-`, not `.` or `..` and not ending in
+`.git`. Anything else is refused in the form, `Rejected: owner: …` or
+`Rejected: name: …`, before Git or GitHub is touched. A local create refuses a
+path that already holds anything, a file included, with `Rejected: destination
+already exists`, and leaves it as it is. While a batch or a GitHub action runs,
+Create repository… is unavailable with that reason.
 `r` opens Remote, `Remote · <row>` with the row's host on the right: five lines,
 each with a fixed letter, its value on the right, or the reason it is refused,
 dimmed. `j`/`k` select a line, Enter runs it, and Esc or `q` closes the popup.
@@ -310,8 +334,8 @@ On a row whose host has a `github` provider, the palette adds Delete
 everywhere…, which opens the Delete popup with GitHub ticked. The palette's
 Remote lines and the `open`, `rename`, `archive` and `visibility` actions run
 `o`, `m`, `a` and `v`. Their
-forms and confirmations, and the forms of New repository on
-GitHub… and Publish to GitHub, change nothing on GitHub until their choice is made; Esc closes them
+forms and confirmations, and the Create repository and Publish to GitHub
+forms, change nothing on GitHub until their choice is made; Esc closes them
 with `<Action> cancelled · nothing changed`. After a rename, GitHub redirects
 the old URL to the new name.
 `w` or Worktrees & branches … opens the worktrees and branches of the current

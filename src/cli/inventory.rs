@@ -1894,7 +1894,7 @@ impl TerminalSession {
                                 | Action::Retry
                                 | Action::Archives
                                 | Action::DeleteRemote
-                                | Action::CreateRemote
+                                | Action::CreateRepository
                                 | Action::Lazygit
                                 | Action::Problems),
                             ) if view == View::Normal => {
@@ -3106,7 +3106,8 @@ impl TerminalSession {
                             );
                         }
                     }
-                    View::RemoteCreateInput
+                    View::CreateInput
+                    | View::RemoteCreateInput
                     | View::RemoteRenameInput
                     | View::RemoteVisibilityConfirm => {
                         if let Some(dialog) = &shown.github {
@@ -3152,6 +3153,7 @@ enum View {
     WorktreeInput,
     WorktreePlan,
     WorktreeBlocked,
+    CreateInput,
     RemoteCreateInput,
     RemoteRenameInput,
     RemoteVisibilityConfirm,
@@ -3178,6 +3180,7 @@ impl View {
             Self::Worktrees | Self::WorktreeBlocked => "WORKTREES",
             Self::Batch => "RESULTS",
             Self::Help => "HELP",
+            Self::CreateInput => "CREATE",
             Self::WorktreeInput
             | Self::RemoteCreateInput
             | Self::RemoteRenameInput
@@ -3202,6 +3205,7 @@ impl View {
             // The GitHub delete takes a typed name, so letters must stay text.
             Self::AddInput
             | Self::WorktreeInput
+            | Self::CreateInput
             | Self::RemoteCreateInput
             | Self::RemoteRenameInput
             | Self::SessionRenameInput
@@ -3406,6 +3410,7 @@ fn footer_widget(
         ],
         // With no rows only the actions that need none are offered.
         View::Normal if !has_rows => [
+            (Action::CreateRepository, "create"),
             (Action::Add, "add"),
             (Action::Refresh, "refresh"),
             (Action::Palette, "palette"),
@@ -3946,6 +3951,11 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
             }
             entries.extend([
                 entry(single(Dirty), "only dirty rows", &[Dirty]),
+                entry(
+                    single(CreateRepository),
+                    "create repository …",
+                    &[CreateRepository],
+                ),
                 entry(single(Add), "add …", &[Add]),
                 entry(single(ToggleDisplay), "toggle display …", &[ToggleDisplay]),
                 entry(single(Refresh), "refresh all", &[Refresh]),
@@ -4292,7 +4302,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
 const SESSION_TICK: &str = "plan: open the session after";
 
 /// Normal-mode actions without a default key; each runs as its palette or Remote popup line.
-const DIRECT_ACTIONS: [Action; 12] = [
+const DIRECT_ACTIONS: [Action; 11] = [
     Action::Clone,
     Action::CloneRegister,
     Action::Remove,
@@ -4304,7 +4314,6 @@ const DIRECT_ACTIONS: [Action; 12] = [
     Action::Archive,
     Action::Visibility,
     Action::DeleteRemote,
-    Action::CreateRemote,
 ];
 
 fn direct_label(action: Action) -> &'static str {
@@ -4320,7 +4329,6 @@ fn direct_label(action: Action) -> &'static str {
         Action::Archive => "Archive on GitHub",
         Action::Visibility => "Change visibility on GitHub",
         Action::DeleteRemote => "Delete everywhere",
-        Action::CreateRemote => "New repository on GitHub",
         other => other.name(),
     }
 }
@@ -4851,7 +4859,7 @@ fn entry_action(entry: Entry) -> Option<Action> {
         Entry::Run(BatchAction::Remove) => Action::Remove,
         Entry::Run(BatchAction::RemoveUnregister) => Action::RemoveUnregister,
         Entry::Github(github::Act::Delete) => Action::DeleteRemote,
-        Entry::Github(github::Act::Create) => Action::CreateRemote,
+        Entry::Github(github::Act::Create) => Action::CreateRepository,
         Entry::Key(action) => action,
         _ => return None,
     })
@@ -4901,7 +4909,7 @@ fn available(
         item(Entry::Add, "Add …", None),
         item(Entry::Filter, "Filter…", None),
     ]);
-    list.extend(github::create_line(session));
+    list.push(github::create_line(session));
     list.extend([
         item(Entry::Refresh, "Refresh all", None),
         item(
@@ -5441,9 +5449,7 @@ fn run_direct(
         session.message = Some(format!(
             "{} unavailable: {}",
             direct_label(action),
-            if action == Action::CreateRemote {
-                "no GitHub provider has create in remote_actions"
-            } else if row.is_some_and(|row| row.worktree_of().is_some()) {
+            if row.is_some_and(|row| row.worktree_of().is_some()) {
                 model::WORKTREE_ROW
             } else {
                 "no GitHub provider for this row"

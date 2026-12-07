@@ -12,9 +12,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::application::git_dir;
 use crate::application::ports::{
-    ConfigStore, GitRemoval, GitState, HookRunner, Interaction, InteractionError, Mutation,
-    PathKind, ProviderAnswer, ProviderFailure, ProviderSource, RemoteRepositories, RemoteState,
-    RemovalFilesystem, RenamingStore, Visibility, WorktreeFilesystem, WorktreeGit,
+    ConfigStore, GitInit, GitRemoval, GitState, HookRunner, Interaction, InteractionError,
+    Mutation, PathKind, ProviderAnswer, ProviderFailure, ProviderSource, RemoteRepositories,
+    RemoteState, RemovalFilesystem, RenamingStore, Visibility, WorktreeFilesystem, WorktreeGit,
 };
 use crate::application::warehouse::{self, ExactRemovalError};
 use crate::domain::config::{Config, RemoteAction};
@@ -582,6 +582,22 @@ pub fn create(
     Ok(destination)
 }
 
+/// Creates an empty repository without a remote at `<root>/<owner>/<name>`, where publishing
+/// it later to a provider without a prefix leaves it. Each name is checked as one path segment
+/// before Git or the filesystem is touched.
+pub fn create_local(
+    git: &dyn GitInit,
+    home: &Path,
+    root: &Path,
+    owner: &str,
+    name: &str,
+) -> Result<PathBuf, String> {
+    check_owner_and_name(owner, name)?;
+    let destination = root.join(owner).join(name);
+    git.init_repository(home, root, &destination)?;
+    Ok(destination)
+}
+
 /// Publishes the local repository at `source` as `reference`, then moves it to its checkout
 /// path and returns that path. A source inside root is refused. Every refusal happens before
 /// the provider is touched.
@@ -998,6 +1014,20 @@ pub fn confirm_name(
     }
 }
 
+/// What `valid_name` asks for, as a refusal says it.
+pub const NAME_RULE: &str = "use letters, digits, -, _ and . without a leading -";
+
+/// Refuses an owner or a name that `valid_name` does not accept, naming the field.
+pub fn check_owner_and_name(owner: &str, name: &str) -> Result<(), String> {
+    match [("owner", owner), ("name", name)]
+        .into_iter()
+        .find(|(_, value)| !valid_name(value))
+    {
+        Some((field, _)) => Err(format!("{field}: {NAME_RULE}")),
+        None => Ok(()),
+    }
+}
+
 /// A repository name GitHub accepts: ASCII letters, digits, `-`, `_` and `.`, not starting with
 /// `-`, not ending in `.git`, and not `.` or `..`.
 pub fn valid_name(name: &str) -> bool {
@@ -1267,6 +1297,53 @@ mod tests {
     use std::sync::{Condvar, Mutex};
 
     use super::*;
+
+    /// Records each destination `git init` would run in.
+    #[derive(Default)]
+    struct InitLog(Mutex<Vec<PathBuf>>);
+
+    impl GitInit for InitLog {
+        fn init_repository(
+            &self,
+            _home: &Path,
+            _root: &Path,
+            destination: &Path,
+        ) -> Result<(), String> {
+            self.0.lock().unwrap().push(destination.to_path_buf());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn create_local_refuses_names_that_are_not_one_segment_before_git_runs() {
+        let git = InitLog::default();
+        let (home, root) = (Path::new("/home/me"), Path::new("/home/me/repos"));
+        for (owner, name, field) in [
+            ("", "demo", "owner"),
+            ("..", "demo", "owner"),
+            ("-x", "demo", "owner"),
+            ("a/b", "demo", "owner"),
+            ("org", "", "name"),
+            ("org", "..", "name"),
+            ("org", "-x", "name"),
+            ("org", "a/b", "name"),
+        ] {
+            assert_eq!(
+                create_local(&git, home, root, owner, name),
+                Err(format!("{field}: {NAME_RULE}")),
+                "{owner:?} / {name:?}"
+            );
+        }
+        assert!(git.0.lock().unwrap().is_empty());
+        assert_eq!(
+            create_local(&git, home, root, "org", "demo"),
+            Ok(PathBuf::from("/home/me/repos/org/demo"))
+        );
+        assert_eq!(
+            *git.0.lock().unwrap(),
+            [PathBuf::from("/home/me/repos/org/demo")]
+        );
+    }
 
     /// A provider source whose answers the test releases one by one.
     #[derive(Default)]

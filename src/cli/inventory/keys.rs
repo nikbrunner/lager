@@ -49,7 +49,7 @@ pub(super) enum Action {
     Archive,
     Visibility,
     DeleteRemote,
-    CreateRemote,
+    CreateRepository,
     Session,
     Lazygit,
     Filter,
@@ -102,7 +102,7 @@ impl Action {
             Self::Archive => "archive",
             Self::Visibility => "visibility",
             Self::DeleteRemote => "delete_remote",
-            Self::CreateRemote => "create_remote",
+            Self::CreateRepository => "create_repository",
             Self::Session => "session",
             Self::Lazygit => "lazygit",
             Self::Filter => "filter",
@@ -153,7 +153,7 @@ impl Action {
                     | Self::Archive
                     | Self::Visibility
                     | Self::DeleteRemote
-                    | Self::CreateRemote
+                    | Self::CreateRepository
                     | Self::Session
                     | Self::Lazygit
                     | Self::Filter
@@ -317,7 +317,7 @@ impl Bindings {
                     (Archive, vec![]),
                     (Visibility, vec![]),
                     (DeleteRemote, vec![]),
-                    (CreateRemote, vec![]),
+                    (CreateRepository, vec!["c"]),
                     (Session, vec!["Enter"]),
                     (Lazygit, vec!["g"]),
                     (Filter, vec!["f"]),

@@ -1734,7 +1734,7 @@ fn inventory_empty_and_partial_states_follow_the_canvas_at_both_sizes() {
         );
         assert_eq!(
             lines[rows - 1],
-            "  a add  Ctrl+r refresh  Ctrl+p palette  ? help  q quit",
+            "  c create  a add  Ctrl+r refresh  Ctrl+p palette  ? help  q quit",
             "{screen}"
         );
 
@@ -4248,7 +4248,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
         })
         .collect::<Vec<_>>();
     assert_eq!(
-        left[..15],
+        left[..16],
         [
             "Inventory",
             "j/k ↑/↓       move",
@@ -4258,6 +4258,7 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "f             filter",
             "Ctrl+s        only open sessions",
             "Ctrl+d        only dirty rows",
+            "c             create repository …",
             "a             add …",
             "t             toggle display …",
             "Ctrl+r        refresh all",
@@ -5606,6 +5607,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                     "pair: lazygit g",
                     "pair: … a",
                     "pair: Filter… f",
+                    "pair: repository… c",
                     "pair: all Ctrl+r",
                     "pair: Problems… none",
                     "absent: Cancel active batch",
@@ -5617,7 +5619,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Actions ·"], entry(25)),
+            (vec!["NORMAL", "absent: Actions ·"], entry(26)),
             (
                 vec!["Batch / Unregister", "pair: SUCCEEDED alpha"],
                 b"\x1b".to_vec(),
@@ -5625,7 +5627,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             // Cloning needs the observed checkout: wait out the refresh that follows a batch.
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                entry(11),
+                entry(12),
             ),
             (
                 vec!["Batch / Clone only", "pair: NO-OP alpha"],
@@ -5633,7 +5635,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             ),
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                entry(12),
+                entry(13),
             ),
             (
                 vec![
@@ -5646,7 +5648,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             // Removal needs the observed checkout too.
             (
                 vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
-                entry(13),
+                entry(14),
             ),
             (
                 vec![
@@ -5662,7 +5664,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
             ),
             (
                 vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
-                entry(14),
+                entry(15),
             ),
             (
                 vec!["[x] Checkout", "[x] Registration · explicit"],
@@ -5685,7 +5687,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 ],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: YANK"], entry(28)),
+            (vec!["NORMAL", "absent: YANK"], entry(29)),
             (
                 vec!["Open in browser unavailable: no URL opener found"],
                 entry(2),
@@ -5700,8 +5702,8 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL", "absent: Worktrees /"], entry(4)),
-            (vec!["lazygit not found on PATH"], entry(21)),
-            (vec!["Marked alpha", "1 marked · 0 hidden"], entry(24)),
+            (vec!["lazygit not found on PATH"], entry(22)),
+            (vec!["Marked alpha", "1 marked · 0 hidden"], entry(25)),
             (vec!["Cleared 1 mark", "absent: marked ·"], entry(5)),
             (vec!["URL or reference"], b"\x1b".to_vec()),
             (
@@ -5712,7 +5714,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 vec!["FILTER · 1 row", "absent: Actions ·"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Filter"], entry(19)),
+            (vec!["NORMAL", "absent: Filter"], entry(20)),
             // Without remote discovery the palette answers, as t r and Ctrl+r stand for it.
             (
                 vec!["Retry failed providers unavailable: remote is off"],
@@ -5722,7 +5724,15 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 vec!["Archived repositories included · applies when remote is on"],
                 entry(7),
             ),
-            (vec!["NORMAL", "absent: Actions ·"], entry(8)),
+            (
+                vec!["CREATE", "Create repository", "absent: Actions ·"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Create repository cancelled · nothing changed"],
+                entry(8),
+            ),
+            (vec!["NORMAL", "absent: Actions ·"], entry(9)),
             (
                 vec!["Problems unavailable: none", "Actions · alpha"],
                 b"\x0e\r".to_vec(),
@@ -5731,7 +5741,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                 vec!["Keyboard / effective bindings", "Inventory"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: Keyboard"], entry(10)),
+            (vec!["NORMAL", "absent: Keyboard"], entry(11)),
         ],
         26,
         80,
@@ -16340,10 +16350,9 @@ fn inventory_looks_up_declared_repositories_without_a_checkout_while_discovery_i
 
 #[cfg(unix)]
 #[test]
-fn inventory_creates_a_github_repository_and_clones_it_into_a_new_row() {
+fn inventory_c_creates_a_github_repository_and_clones_it_into_a_new_row() {
     let fixture = GhFixture::new(
-        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n\n\
-         [inventory.keys.normal]\ncreate_remote = [\"N\"]\n",
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
     );
     fs::write(fixture.state.join("missing"), "").unwrap();
     let remotes = fixture.temp.path().join("remotes");
@@ -16366,36 +16375,35 @@ fn inventory_creates_a_github_repository_and_clones_it_into_a_new_row() {
         &[
             (
                 vec!["NORMAL", "absent: Scanning"],
-                b"\x10new repository".to_vec(),
+                b"\x10create repository".to_vec(),
             ),
             (
-                vec!["PALETTE", "▸ New repository on GitHub…"],
+                vec!["PALETTE", "pair: repository… c", "absent: New repository"],
                 b"\x1b".to_vec(),
             ),
-            (vec!["NORMAL", "absent: PALETTE"], b"N".to_vec()),
+            (vec!["NORMAL", "absent: PALETTE"], b"c".to_vec()),
             (
                 vec![
-                    "New repository on GitHub",
-                    "github.com/",
-                    "[x] Private",
-                    "[x] Register",
-                    "absent: after cloning",
-                    "absent: Lager creates",
-                    "absent: Cancel",
-                    "Tab focus · Space toggle · Enter choose · Esc back",
+                    "CREATE",
+                    "Create repository",
+                    "on GitHub",
+                    "pair: [x] Remote",
+                    "github.com · private",
+                    "pair: [x] Clone",
+                    "pair: [x] Register",
+                    "absent: needs Remote",
+                    "absent: git init",
+                    "Tab next · Space tick · Enter create · Esc cancel",
                     "Scan complete · 0 repositories · 0 declarations",
                 ],
-                b"org/demo\tA demo".to_vec(),
+                b"org\tdemo".to_vec(),
             ),
             (
-                vec![
-                    "github.com/org/demo",
-                    "A demo█",
-                    "pair: to ~/repos/org/demo",
-                    "absent: Space toggles",
-                ],
-                b"\r".to_vec(),
+                vec!["demo█", "pair: Clone ~/repos/org/demo"],
+                b"\tv".to_vec(),
             ),
+            (vec!["github.com · public"], b"v".to_vec()),
+            (vec!["github.com · private"], b"\r".to_vec()),
             (
                 vec![
                     "Batch / Clone + register",
@@ -16413,11 +16421,156 @@ fn inventory_creates_a_github_repository_and_clones_it_into_a_new_row() {
         [
             "github.com auth status --hostname github.com",
             "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
-            "github.com repo create org/demo --private --description=A demo",
+            "github.com repo create org/demo --private",
         ]
     );
     assert!(fixture.home.join("repos/org/demo/.git").is_dir());
     assert!(fixture.config_text().contains("org/demo"));
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_c_creates_a_local_only_repository_without_a_provider() {
+    let fixture = GhFixture::new("");
+    let before = fixture.config_text();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec![
+                    "CREATE",
+                    "Create repository",
+                    "local only",
+                    "[ ] Remote",
+                    "no GitHub provider",
+                    "pair: Clone needs",
+                    "pair: Register needs",
+                    "Tab next · Space tick · Enter create · Esc cancel",
+                ],
+                b"org\tdemo".to_vec(),
+            ),
+            (vec!["git init at ~/repos/org/demo"], b"\r".to_vec()),
+            (
+                vec![
+                    "Created org/demo at ~/repos/org/demo",
+                    "absent: CREATE",
+                    "pair: demo org",
+                    "unregistered",
+                ],
+                b"i".to_vec(),
+            ),
+            (vec!["Inspect / demo", "No origin"], b"\x1b".to_vec()),
+            (vec!["NORMAL", "absent: Inspect /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(fixture.home.join("repos/org/demo/.git").is_dir());
+    assert_eq!(fixture.config_text(), before);
+    assert!(fixture.calls().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_c_refuses_a_local_only_repository_where_the_folder_is_taken() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    let taken = fixture.home.join("repos/org/taken");
+    fs::create_dir_all(taken.parent().unwrap()).unwrap();
+    fs::write(&taken, "keep\n").unwrap();
+    let folder = fixture.home.join("repos/org/folder");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("notes"), "keep\n").unwrap();
+    let before = fixture.config_text();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec!["on GitHub", "pair: [x] Remote"],
+                b"org\ttaken\t ".to_vec(),
+            ),
+            (
+                vec![
+                    "local only",
+                    "[ ] Remote",
+                    "pair: Clone needs",
+                    "git init at ~/repos/org/taken",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Rejected: destination already exists", "CREATE"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "Create repository cancelled · nothing changed"],
+                b"c".to_vec(),
+            ),
+            (
+                vec!["on GitHub", "pair: [x] Remote"],
+                b"org\tfolder\t ".to_vec(),
+            ),
+            (vec!["git init at ~/repos/org/folder"], b"\r".to_vec()),
+            (
+                vec!["Rejected: destination already exists", "CREATE"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "Create repository cancelled · nothing changed"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(fs::read_to_string(&taken).unwrap(), "keep\n");
+    assert_eq!(fs::read_to_string(folder.join("notes")).unwrap(), "keep\n");
+    assert!(!folder.join(".git").exists());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    assert_eq!(fixture.config_text(), before);
+    assert!(fixture.calls().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_c_refuses_an_owner_or_name_that_is_not_one_path_segment() {
+    let fixture = GhFixture::new("");
+    let before = fixture.config_text();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (vec!["local only"], b"-x\tdemo\r".to_vec()),
+            (
+                vec![
+                    "Rejected: owner: use letters, digits, -, _ and . without a",
+                    "leading -",
+                    "git init at …",
+                ],
+                b"\x1b[Z\x15a/b\r".to_vec(),
+            ),
+            (
+                vec!["Rejected: owner:", "a/b█"],
+                b"\x15org\t\x15..\r".to_vec(),
+            ),
+            (vec!["Rejected: name:", "..█"], b"\x15\r".to_vec()),
+            (
+                vec!["Rejected: name:", "absent: ..█", "absent: demo"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "Create repository cancelled · nothing changed"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(fs::read_dir(fixture.home.join("repos")).unwrap().count(), 0);
+    assert_eq!(fixture.config_text(), before);
 }
 
 #[cfg(unix)]
