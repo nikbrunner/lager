@@ -21,7 +21,7 @@ use super::{
 };
 use crate::application::batch::{self, AddChoice, Batch, BatchAction, Eligibility};
 use crate::application::ports::{
-    Desktop, Interaction, InteractionError, RemovalFilesystem, Visibility,
+    CreateOptions, Desktop, Interaction, InteractionError, RemovalFilesystem, Visibility,
 };
 use crate::application::remote::{self, ActionError, Done};
 use crate::application::warehouse;
@@ -132,6 +132,7 @@ enum Op {
     Delete,
     Create {
         visibility: Visibility,
+        options: CreateOptions,
         clone: bool,
         register: bool,
     },
@@ -147,14 +148,77 @@ enum Op {
 pub(super) struct Form {
     owner: TextInput,
     name: TextInput,
+    description: TextInput,
     /// Create on the first host whose github provider allows create; else `git init` locally.
     remote: bool,
     private: bool,
+    readme: bool,
+    gitignore: TextInput,
+    license: TextInput,
+    template: TextInput,
     clone: bool,
     register: bool,
-    /// Owner, Name, Remote, Clone, Register.
+    /// Owner, Name, Description, Remote, README, .gitignore, License, Template, Clone, Register.
     focus: usize,
     rejected: Option<String>,
+}
+
+impl Form {
+    const OWNER: usize = 0;
+    const NAME: usize = 1;
+    const DESCRIPTION: usize = 2;
+    const REMOTE: usize = 3;
+    const README: usize = 4;
+    const GITIGNORE: usize = 5;
+    const LICENSE: usize = 6;
+    const TEMPLATE: usize = 7;
+    const CLONE: usize = 8;
+    const REGISTER: usize = 9;
+    const LINES: usize = 10;
+
+    /// Why line `index` takes no input: every GitHub line needs Remote, and a template
+    /// replaces README, .gitignore and License, as gh refuses the mix.
+    fn waits(&self, index: usize) -> Option<&'static str> {
+        match index {
+            Self::OWNER | Self::NAME | Self::REMOTE => None,
+            _ if !self.remote => Some("needs Remote"),
+            Self::README | Self::GITIGNORE | Self::LICENSE if self.templated() => {
+                Some("not with Template")
+            }
+            _ => None,
+        }
+    }
+
+    fn templated(&self) -> bool {
+        !self.template.trim().is_empty()
+    }
+
+    /// Moves focus to the next line that takes input, Remote only with a provider that allows
+    /// create.
+    fn step(&mut self, provider: bool, forward: bool) {
+        let step = if forward { 1 } else { Self::LINES - 1 };
+        loop {
+            self.focus = (self.focus + step) % Self::LINES;
+            if (self.focus != Self::REMOTE || provider) && self.waits(self.focus).is_none() {
+                return;
+            }
+        }
+    }
+
+    /// The options gh gets: empty fields are left out, and so are the lines a template
+    /// disables.
+    fn options(&self) -> CreateOptions {
+        let value = |text: &TextInput| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
+        let template = value(&self.template);
+        let plain = template.is_none();
+        CreateOptions {
+            description: value(&self.description),
+            readme: plain && self.readme,
+            gitignore: value(&self.gitignore).filter(|_| plain),
+            license: value(&self.license).filter(|_| plain),
+            template,
+        }
+    }
 }
 
 pub(super) enum Dialog {
@@ -761,8 +825,13 @@ pub(super) fn activate(
             focus: usize::from(!owner.is_empty()),
             owner: owner.into(),
             name: TextInput::default(),
+            description: TextInput::default(),
             remote: create_refused(&session.config).is_none(),
             private: true,
+            readme: false,
+            gitignore: TextInput::default(),
+            license: TextInput::default(),
+            template: TextInput::default(),
             clone: true,
             register: true,
             rejected: None,
@@ -955,10 +1024,11 @@ fn start(
             .map(Done::Deleted),
             Op::Create {
                 visibility,
+                options,
                 register,
                 ..
-            } => remote::create(
-                &config, &providers, &NativeGit, &reference, visibility, None, &home,
+            } => remote::create_with(
+                &config, &providers, &NativeGit, &reference, visibility, &options, &home,
             )
             .map(|_| Done::Created { register }),
             Op::Publish {
@@ -1202,14 +1272,8 @@ pub(super) fn key(
     let backward = matches!(key.code, KeyCode::BackTab | KeyCode::Up);
     match dialog {
         Dialog::Repository(form) => {
-            // Tab walks only the lines that apply: the ticks need Remote, and Remote a provider.
-            let lines = if create_refused(&session.config).is_some() {
-                2
-            } else if form.remote {
-                5
-            } else {
-                3
-            };
+            // Tab walks only the lines that apply: GitHub lines need Remote, and Remote a provider.
+            let provider = create_refused(&session.config).is_none();
             match action {
                 Some(Action::Cancel) => {
                     selection.github = None;
@@ -1253,6 +1317,7 @@ pub(super) fn key(
                                     } else {
                                         Visibility::Public
                                     },
+                                    options: form.options(),
                                     clone: form.clone,
                                     register: form.register,
                                 };
@@ -1264,16 +1329,21 @@ pub(super) fn key(
                         }
                     }
                 }
-                None if forward => form.focus = (form.focus + 1) % lines,
-                None if backward => form.focus = (form.focus + lines - 1) % lines,
+                None if forward => form.step(provider, true),
+                None if backward => form.step(provider, false),
                 None => {
                     match (form.focus, key.code) {
-                        (0, _) => form.owner.edit(key),
-                        (1, _) => form.name.edit(key),
-                        (2, KeyCode::Char(' ')) => form.remote = !form.remote,
-                        (2, KeyCode::Char('v')) => form.private = !form.private,
-                        (3, KeyCode::Char(' ')) => form.clone = !form.clone,
-                        (4, KeyCode::Char(' ')) => form.register = !form.register,
+                        (Form::OWNER, _) => form.owner.edit(key),
+                        (Form::NAME, _) => form.name.edit(key),
+                        (Form::DESCRIPTION, _) => form.description.edit(key),
+                        (Form::REMOTE, KeyCode::Char(' ')) => form.remote = !form.remote,
+                        (Form::REMOTE, KeyCode::Char('v')) => form.private = !form.private,
+                        (Form::README, KeyCode::Char(' ')) => form.readme = !form.readme,
+                        (Form::GITIGNORE, _) => form.gitignore.edit(key),
+                        (Form::LICENSE, _) => form.license.edit(key),
+                        (Form::TEMPLATE, _) => form.template.edit(key),
+                        (Form::CLONE, KeyCode::Char(' ')) => form.clone = !form.clone,
+                        (Form::REGISTER, KeyCode::Char(' ')) => form.register = !form.register,
                         _ => {}
                     }
                     form.rejected = None;
@@ -1616,10 +1686,19 @@ pub(super) fn draw(
 fn draw_form(frame: &mut ratatui::Frame<'_>, form: &Form, session: &InventorySession, area: Rect) {
     let home = session.home.as_path();
     let width = usize::from(popup_body_width(area, POPUP));
-    let field = |label: &str, text: &TextInput, index: usize| {
-        let mut line = text_line(text, form.focus == index, &label.to_lowercase());
-        line.spans
-            .insert(0, Span::styled(format!("{label:<7}"), dim()));
+    // A field stays on one line, so long text never shifts the lines below it.
+    let field = |label: &str, text: &TextInput, placeholder: &str, index: usize| {
+        let label = format!("{label:<13}");
+        let room = width.saturating_sub(label.len());
+        let mut line = match form.waits(index) {
+            Some(reason) => Line::styled(reason, dim()),
+            None if form.focus == index => {
+                Line::from(text.spans_within(cursor(), room)).style(focus())
+            }
+            None if text.is_empty() => Line::styled(placeholder.to_owned(), dim()),
+            None => Line::raw(super::abbreviate(&escape(text.as_str()), room, false)),
+        };
+        line.spans.insert(0, Span::styled(label, dim()));
         line
     };
     let tick = |on: bool, label: &str, hint: &str, enabled: bool, index: usize| {
@@ -1653,33 +1732,43 @@ fn draw_form(frame: &mut ratatui::Frame<'_>, form: &Form, session: &InventorySes
                     if form.private { "private" } else { "public" }
                 ),
                 true,
-                2,
+                Form::REMOTE,
             )
         },
-        |reason| tick(form.remote, "Remote", &reason, false, 2),
+        |reason| tick(form.remote, "Remote", &reason, false, Form::REMOTE),
     );
+    let destination = RepositoryRef::parse(&format!("{host}/{owner}/{name}"))
+        .ok()
+        .filter(|_| valid)
+        .and_then(|reference| warehouse::destination(&session.config, &reference, home).ok())
+        .map_or("…".to_owned(), |path| shown(&path, home));
+    let waiting_tick = |on: bool, label: &str, hint: &str, index: usize| match form.waits(index) {
+        Some(reason) => tick(on, label, reason, false, index),
+        None => tick(on, label, hint, true, index),
+    };
     let mut lines = vec![
-        field("Owner", &form.owner, 0),
-        field("Name", &form.name, 1),
+        field("Owner", &form.owner, "owner", Form::OWNER),
+        field("Name", &form.name, "name", Form::NAME),
+        field(
+            "Description",
+            &form.description,
+            "description",
+            Form::DESCRIPTION,
+        ),
         Line::default(),
         remote_line,
+        waiting_tick(form.readme, "README", "", Form::README),
+        field(".gitignore", &form.gitignore, ".gitignore", Form::GITIGNORE),
+        field("License", &form.license, "license", Form::LICENSE),
+        field(
+            "Template",
+            &form.template,
+            "owner/repository",
+            Form::TEMPLATE,
+        ),
+        waiting_tick(form.clone, "Clone", &destination, Form::CLONE),
+        waiting_tick(form.register, "Register", "", Form::REGISTER),
     ];
-    if form.remote {
-        let destination = RepositoryRef::parse(&format!("{host}/{owner}/{name}"))
-            .ok()
-            .filter(|_| valid)
-            .and_then(|reference| warehouse::destination(&session.config, &reference, home).ok())
-            .map_or("…".to_owned(), |path| shown(&path, home));
-        lines.extend([
-            tick(form.clone, "Clone", &destination, true, 3),
-            tick(form.register, "Register", "", true, 4),
-        ]);
-    } else {
-        lines.extend([
-            tick(form.clone, "Clone", "needs Remote", false, 3),
-            tick(form.register, "Register", "needs Remote", false, 4),
-        ]);
-    }
     lines.extend(rejected_line(&form.rejected));
     if !form.remote {
         let path = if valid {

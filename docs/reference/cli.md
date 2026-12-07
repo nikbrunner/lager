@@ -319,31 +319,43 @@ Enter flips it; Esc or `q` closes the popup. While it is open the status line
 reads each line on or off, such as `Worktree rows on · Remotes off · Archived
 repositories off`. Without a configured provider, Remotes says `no providers
 configured`.
-`c` or Create repository… opens Create repository, which needs no row. Owner
-starts as the selected row's owner as the grid shows it, Name starts empty.
+`c` or Create repository… opens Create repository, which needs no row, and
+offers the flags of [`lager create`](#create). Owner starts as the selected
+row's owner as the grid shows it; Name and the other fields start empty.
 Remote creates the repository on the first host whose `github` provider has
 `create` in `remote_actions`, private until `v` on the Remote line makes it
-public; the title then reads `on GitHub`. Clone shows the checkout path, and
-Register declares the repository. With Remote ticked, Enter creates the
-repository on GitHub, then clones it, registers it, or both, through the batch
-Add uses; with neither ticked it only creates. That batch closes any popup
-opened while GitHub worked. Clone and Register need Remote
-and read `needs Remote` while it is off. Without Remote the title reads `local
-only`, and Enter runs `git init` at `<root>/<owner>/<name>`, which the form shows
-as `git init at PATH`; the status line reads `Created OWNER/NAME at PATH`. The
-new repository has no origin and no registration, so discovery shows it as an
-unregistered row with `No origin`, and `r p` publishes it later. Without a
-`github` provider that allows create, Remote is unticked and dimmed with `no
-GitHub provider` or `not in remote_actions (add "create")`. Tab and Shift+Tab
-walk Owner, Name and the lines that apply, Space ticks the focused line, Enter
-creates from any line, and Esc closes the form with `Create repository cancelled
-· nothing changed`. Owner and Name are one folder name each: letters, digits,
-`-`, `_` and `.`, without a leading `-`, not `.` or `..` and not ending in
-`.git`. Anything else is refused in the form, `Rejected: owner: …` or
-`Rejected: name: …`, before Git or GitHub is touched. A local create refuses a
-path that already holds anything, a file included, with `Rejected: destination
-already exists`, and leaves it as it is. While a batch or a GitHub action runs,
-Create repository… is unavailable with that reason.
+public; the title then reads `on GitHub`. Description, README, .gitignore,
+License and Template stand for `--description`, `--readme`, `--gitignore`,
+`--license` and `--template`: README is a tick, the others are text fields, and
+an empty field is left out. A filled Template dims README, .gitignore and
+License with `not with Template` and leaves them out, as gh takes those from the
+template. Clone shows the checkout path, and Register declares the repository.
+With Remote ticked, Enter creates the repository on GitHub with the same checks
+as `lager create`, so a template that is not `owner/name` or that GitHub cannot
+read comes back in the form as `Rejected: …` before anything is created. It
+then clones the repository, registers it, or both, through the batch Add uses;
+with neither ticked it only creates. That batch closes any popup opened while
+GitHub worked. Every GitHub line, Description, README, .gitignore, License,
+Template, Clone and Register, needs Remote and reads `needs Remote` while it is
+off. Without Remote the title reads `local only`, and Enter runs `git init` at
+`<root>/<owner>/<name>`, which the form shows as `git init at PATH`; the status
+line reads `Created OWNER/NAME at PATH`. The new repository has no origin and
+no registration, so discovery shows it as an unregistered row with `No origin`,
+and `r p` publishes it later. Without a `github` provider that allows create,
+Remote is unticked and dimmed with `no GitHub provider` or `not in
+remote_actions (add "create")`. Tab and Shift+Tab walk Owner, Name,
+Description, Remote, README, .gitignore, License, Template, Clone and Register,
+stepping over the dimmed lines, Space ticks the focused line, Enter creates from
+any line, and Esc closes the form with `Create repository cancelled · nothing
+changed`. Each field stays on one line: text wider than the form shows the part
+at the cursor while the field has focus and its start otherwise, cut with `…`.
+Owner and Name are one folder name each: letters, digits, `-`, `_` and `.`,
+without a leading `-`, not `.` or `..` and not ending in `.git`. Anything else
+is refused in the form, `Rejected: owner: …` or `Rejected: name: …`, before Git
+or GitHub is touched. A local create refuses a path that already holds anything,
+a file included, with `Rejected: destination already exists`, and leaves it as
+it is. While a batch or a GitHub action runs, Create repository… is unavailable
+with that reason.
 `r` opens Remote, `Remote · <row>` with the row's host on the right: five lines,
 each with a fixed letter, its value on the right, or the reason it is refused,
 dimmed. `j`/`k` select a line, Enter runs it, and Esc or `q` closes the popup.

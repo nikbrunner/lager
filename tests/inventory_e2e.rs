@@ -16422,8 +16422,14 @@ fn inventory_c_creates_a_github_repository_and_clones_it_into_a_new_row() {
                 b"org\tdemo".to_vec(),
             ),
             (
-                vec!["demo█", "pair: Clone ~/repos/org/demo"],
-                b"\tv".to_vec(),
+                vec![
+                    "demo█",
+                    "pair: Clone ~/repos/org/demo",
+                    "description",
+                    "owner/repository",
+                    "absent: not with Template",
+                ],
+                b"\t\tv".to_vec(),
             ),
             (vec!["github.com · public"], b"v".to_vec()),
             (vec!["github.com · private"], b"\r".to_vec()),
@@ -16513,6 +16519,244 @@ fn inventory_c_clone_after_a_create_closes_a_popup_opened_meanwhile() {
 
 #[cfg(unix)]
 #[test]
+fn inventory_c_passes_description_readme_gitignore_and_license_to_gh() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    let before = fixture.config_text();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec!["CREATE", "on GitHub", "pair: [x] Remote"],
+                b"org\tdemo\t-a demo".to_vec(),
+            ),
+            (vec!["-a demo█"], b"\t\t ".to_vec()),
+            (vec!["pair: [x] README"], b"\t-Rust\tmit\t\t \t ".to_vec()),
+            (
+                vec![
+                    "pair: .gitignore -Rust",
+                    "pair: License mit",
+                    "[ ] Clone",
+                    "[ ] Register",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["github.com/org/demo: created", "absent: CREATE"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        fixture.calls(),
+        [
+            "github.com auth status --hostname github.com",
+            "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
+            "github.com repo create org/demo --private --description=-a demo --add-readme --gitignore=-Rust --license=mit",
+        ]
+    );
+    assert_eq!(fixture.config_text(), before);
+}
+
+/// A filled Template disables README, .gitignore and License; their earlier values stay in the
+/// form and never reach gh, and Tab steps over them.
+#[cfg(unix)]
+#[test]
+fn inventory_c_template_disables_readme_gitignore_and_license() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    fs::write(fixture.state.join("readable"), "org/starter\n").unwrap();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec!["CREATE", "on GitHub"],
+                b"org\tdemo\t\t\t \tRust\t\torg/starter".to_vec(),
+            ),
+            (
+                vec![
+                    "org/starter█",
+                    "pair: README not",
+                    "pair: .gitignore not",
+                    "pair: License not",
+                    "absent: Rust",
+                ],
+                b"\x1b[Zv".to_vec(),
+            ),
+            (vec!["github.com · public"], b"\t\t \t ".to_vec()),
+            (vec!["[ ] Clone", "[ ] Register"], b"\r".to_vec()),
+            (
+                vec!["github.com/org/demo: created", "absent: CREATE"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        fixture.calls(),
+        [
+            "github.com auth status --hostname github.com",
+            "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
+            "github.com repo view org/starter --json nameWithOwner,isArchived,visibility",
+            "github.com repo create org/demo --public --template=org/starter",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_c_clearing_template_brings_back_readme_gitignore_and_license() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec!["CREATE", "on GitHub"],
+                b"org\tdemo\t\t\t \tRust\tmit\torg/starter".to_vec(),
+            ),
+            (
+                vec![
+                    "org/starter█",
+                    "pair: README not",
+                    "pair: License not",
+                    "absent: Rust",
+                    "absent: mit",
+                ],
+                b"\x15".to_vec(),
+            ),
+            (
+                vec![
+                    "[x] README",
+                    "pair: .gitignore Rust",
+                    "pair: License mit",
+                    "absent: not with Template",
+                ],
+                b"\t \t ".to_vec(),
+            ),
+            (vec!["[ ] Clone", "[ ] Register"], b"\r".to_vec()),
+            (
+                vec!["github.com/org/demo: created", "absent: CREATE"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(
+        fixture.calls(),
+        [
+            "github.com auth status --hostname github.com",
+            "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
+            "github.com repo create org/demo --private --add-readme --gitignore=Rust --license=mit",
+        ]
+    );
+}
+
+/// A description wider than the form stays on its line: focused it shows its end and the
+/// cursor, unfocused its start, and the lines below keep their place.
+#[cfg(unix)]
+#[test]
+fn inventory_c_keeps_a_long_description_on_one_line() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    let description = format!("{}end", "x".repeat(400));
+    let tail = format!("pair: Description …{}end█", "x".repeat(42));
+    let head = format!("pair: Description {}…", "x".repeat(46));
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec!["CREATE", "on GitHub"],
+                format!("org\tdemo\t{description}").into_bytes(),
+            ),
+            (
+                vec![
+                    &tail,
+                    "pair: [x] Register",
+                    "Tab next · Space tick · Enter create · Esc cancel",
+                ],
+                b"\t".to_vec(),
+            ),
+            (
+                vec![
+                    &head,
+                    "pair: [x] Register",
+                    "Tab next · Space tick · Enter create · Esc cancel",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "Create repository cancelled · nothing changed"],
+                b"q".to_vec(),
+            ),
+        ],
+        24,
+        80,
+    );
+    assert!(fixture.calls().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_c_refuses_an_unreadable_template_before_creating() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    // The refusal is recorded in Problems, so the inventory exits with 1.
+    run_inventory_pty_with_exit(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec!["CREATE", "on GitHub"],
+                b"org\tdemo\t\t\t\t\t\torg/nope\r".to_vec(),
+            ),
+            (
+                vec![
+                    "CREATE",
+                    "Rejected: template org/nope not found or not readable",
+                    "github.com/org/demo: failed, the form shows why",
+                    "org/nope",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "Create repository cancelled · nothing changed"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        1,
+        |_| {},
+    );
+    assert!(
+        !fixture
+            .calls()
+            .iter()
+            .any(|call| call.contains("repo create"))
+    );
+    assert!(!fixture.home.join("repos/org/demo").exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn inventory_c_creates_a_local_only_repository_without_a_provider() {
     let fixture = GhFixture::new("");
     let before = fixture.config_text();
@@ -16527,6 +16771,11 @@ fn inventory_c_creates_a_local_only_repository_without_a_provider() {
                     "local only",
                     "[ ] Remote",
                     "no GitHub provider",
+                    "pair: Description needs",
+                    "pair: README needs",
+                    "pair: .gitignore needs",
+                    "pair: License needs",
+                    "pair: Template needs",
                     "pair: Clone needs",
                     "pair: Register needs",
                     "Tab next · Space tick · Enter create · Esc cancel",
@@ -16573,12 +16822,17 @@ fn inventory_c_refuses_a_local_only_repository_where_the_folder_is_taken() {
             (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
             (
                 vec!["on GitHub", "pair: [x] Remote"],
-                b"org\ttaken\t ".to_vec(),
+                b"org\ttaken\t\t ".to_vec(),
             ),
             (
                 vec![
                     "local only",
                     "[ ] Remote",
+                    "pair: Description needs",
+                    "pair: README needs",
+                    "pair: .gitignore needs",
+                    "pair: License needs",
+                    "pair: Template needs",
                     "pair: Clone needs",
                     "git init at ~/repos/org/taken",
                 ],
@@ -16594,7 +16848,7 @@ fn inventory_c_refuses_a_local_only_repository_where_the_folder_is_taken() {
             ),
             (
                 vec!["on GitHub", "pair: [x] Remote"],
-                b"org\tfolder\t ".to_vec(),
+                b"org\tfolder\t\t ".to_vec(),
             ),
             (vec!["git init at ~/repos/org/folder"], b"\r".to_vec()),
             (
@@ -16632,6 +16886,7 @@ fn inventory_c_refuses_an_owner_or_name_that_is_not_one_path_segment() {
                     "Rejected: owner: use letters, digits, -, _ and . without a",
                     "leading -",
                     "git init at …",
+                    "Tab next · Space tick · Enter create · Esc cancel",
                 ],
                 b"\x1b[Z\x15a/b\r".to_vec(),
             ),
@@ -16649,8 +16904,9 @@ fn inventory_c_refuses_an_owner_or_name_that_is_not_one_path_segment() {
                 b"q".to_vec(),
             ),
         ],
-        32,
-        132,
+        // The tallest form, local only with a two-line rejection, fits 24 rows.
+        24,
+        80,
     );
     assert_eq!(fs::read_dir(fixture.home.join("repos")).unwrap().count(), 0);
     assert_eq!(fixture.config_text(), before);

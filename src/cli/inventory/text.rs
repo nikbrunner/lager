@@ -89,6 +89,21 @@ impl TextInput {
         spans
     }
 
+    /// `spans` on one line of `width` columns: text cut before the cursor keeps its end after
+    /// `…`, text cut after it ends in `…`.
+    pub(super) fn spans_within(&self, cursor: Style, width: usize) -> Vec<Span<'static>> {
+        let (before, after) = self.text.split_at(self.cursor);
+        let mut rest = after.chars();
+        let under = match rest.next() {
+            Some(under) => Span::styled(escape(under), cursor),
+            None => Span::raw("█"),
+        };
+        let before = super::abbreviate(&escape(before), width.saturating_sub(under.width()), true);
+        let room = width.saturating_sub(Span::raw(before.as_str()).width() + under.width());
+        let after = super::abbreviate(&escape(rest.as_str()), room, false);
+        vec![Span::raw(before), under, Span::raw(after)]
+    }
+
     fn remove(&mut self, from: usize, to: usize) {
         self.text.replace_range(from..to, "");
         self.cursor = from;
