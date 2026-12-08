@@ -4,10 +4,11 @@ pre-commit:
       run: cargo fmt --check
 
 pre-push:
+  follow: true
   commands:
     clippy:
       run: cargo clippy --locked --all-targets --all-features -- -D warnings
     test:
       run: |
         unset $(git rev-parse --local-env-vars)
-        cargo test --locked --all-targets
+        cargo nextest run --locked --all-targets

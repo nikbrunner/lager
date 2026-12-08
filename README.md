@@ -152,8 +152,9 @@ Out of scope:
 
 ## Development
 
-Install standalone [Lefthook](https://lefthook.dev/) before working on a clone,
-then install the Git hooks from the repository root:
+Install standalone [Lefthook](https://lefthook.dev/) and
+[cargo-nextest](https://nexte.st/) before working on a clone, then install the
+Git hooks from the repository root:
 
 ```sh
 lefthook install
@@ -165,7 +166,7 @@ and `pre-push` runs Clippy and tests.
 ```sh
 cargo fmt --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-targets
+cargo nextest run --locked --all-targets
 ```
 
 release-please cuts releases from `main` once CI passes on its tip. The release workflow builds archives
