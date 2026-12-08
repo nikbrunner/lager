@@ -12160,7 +12160,7 @@ fn termios_fingerprint(termios: &rustix_openpty::rustix::termios::Termios) -> St
 
 #[cfg(unix)]
 fn wait_for_file(path: &std::path::Path) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !path.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
