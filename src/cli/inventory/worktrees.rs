@@ -24,7 +24,7 @@ use super::{
     rows_hint, tint, wait_for_enter, warn,
 };
 use crate::application::branches::{
-    self, BranchDeletion, CheckOutError, CheckedOut, DeleteError, DeletionError,
+    self, BranchDeletion, CheckOutError, CheckedOut, DeletionError,
 };
 use crate::application::ports::Desktop;
 use crate::application::worktrees::{
@@ -633,12 +633,14 @@ pub(super) fn status(selection: &Selection) -> Option<String> {
 }
 
 /// Reports a finished fetch, and hands the branches it read to a popup open on the same
-/// repository; the tabs stay as they were.
+/// repository; the tabs stay as they were. A fetch that ends while a branch delete hides the
+/// popup waits until it shows again, so the job's status line and the popup keep it.
 pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
-    if !selection
-        .worktree_fetch
-        .as_ref()
-        .is_some_and(|fetch| fetch.handle.is_finished())
+    if selection.behind_job.is_some()
+        || !selection
+            .worktree_fetch
+            .as_ref()
+            .is_some_and(|fetch| fetch.handle.is_finished())
     {
         return;
     }
@@ -806,26 +808,22 @@ fn branch_target(popup: &Popup) -> Option<Result<BranchDeletion, String>> {
     )
 }
 
-/// Deletes the confirmed branch and reads the tabs again.
+/// Deletes the confirmed branch in the Job popup. The tabs wait behind it, and `restore` shows
+/// them again once it closes.
 pub(super) fn delete_branch(
     session: &mut InventorySession,
     selection: &mut Selection,
     target: BranchDeletion,
 ) {
-    let shown = escape(target.listed());
-    session.message = Some(match branches::delete(&GIT, &target) {
-        Ok(()) if target.remote.is_some() => format!("Deleted remote branch {shown}"),
-        Ok(()) => format!("Deleted branch {shown}"),
-        Err(DeleteError::Changed) => {
-            session.message = Some(format!(
-                "! Delete: {shown} changed since the popup opened · nothing deleted"
-            ));
-            return;
-        }
-        Err(DeleteError::Failed(reason)) => format!("! Delete failed: {}", escape(reason)),
-    });
-    if let Some(popup) = selection.worktrees.as_mut() {
+    selection.behind_job = selection.worktrees.take();
+    super::github::delete_branch(session, selection, target);
+}
+
+/// Shows the tabs a branch delete hid, read again.
+pub(super) fn restore(selection: &mut Selection) {
+    if let Some(mut popup) = selection.behind_job.take() {
         popup.reload();
+        selection.worktrees = Some(popup);
     }
 }
 

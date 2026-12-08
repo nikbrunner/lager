@@ -10646,8 +10646,11 @@ fn removal_held_at_its_second_target_exiting(
     .unwrap();
     fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
     let held = vec![
-        "BATCH · 3 rows",
+        "JOB · 3 rows",
         "Batch / Remove only",
+        // One of three targets done fills a third of the bar.
+        "████████████████",
+        "absent: █████████████████",
         "pair: only 1",
         "1 / 3",
         "pair: SUCCEEDED alpha",
@@ -10731,9 +10734,11 @@ fn cancelled_batch_outcomes() -> Vec<(Vec<&'static str>, Vec<u8>)> {
 }
 
 #[cfg(unix)]
-const FINISHED_REMOVAL: [&str; 9] = [
+const FINISHED_REMOVAL: [&str; 11] = [
     "RESULTS ·",
     "Batch / Remove only",
+    "████████████████████████████████████████████████",
+    "absent: █████████████████████████████████████████████████",
     "pair: only 3",
     "3 / 3",
     "Enter close · Esc close",
@@ -16476,11 +16481,11 @@ fn inventory_c_creates_a_github_repository_and_clones_it_into_a_new_row() {
     assert!(fixture.config_text().contains("org/demo"));
 }
 
-/// The batch view is modal: the clone that follows a finished create closes a popup opened
-/// while GitHub worked.
+/// The Job popup is modal: keys typed while GitHub works open no popup, and the clone batch
+/// follows the finished create in the same popup.
 #[cfg(unix)]
 #[test]
-fn inventory_c_clone_after_a_create_closes_a_popup_opened_meanwhile() {
+fn inventory_c_create_runs_in_the_job_popup_then_goes_on_to_its_clone_batch() {
     let fixture = GhFixture::new(
         "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
     );
@@ -16509,15 +16514,29 @@ fn inventory_c_clone_after_a_create_closes_a_popup_opened_meanwhile() {
             (vec!["CREATE", "Create repository"], b"org\tdemo".to_vec()),
             (vec!["demo█"], b"\r".to_vec()),
             (
-                vec!["Creating org/demo on github.com…", "absent: CREATE"],
-                b"\x10".to_vec(),
+                vec![
+                    "JOB",
+                    "Create · org/demo",
+                    "0 / 1",
+                    "▸ create on GitHub",
+                    "Creating org/demo on github.com…",
+                    "absent: CREATE",
+                ],
+                b"\x10\x1b".to_vec(),
             ),
-            // GitHub answers while the palette is open.
-            (vec!["PALETTE"], b"x".to_vec()),
+            // The palette key never opens the palette; Esc answers once it was read.
+            (
+                vec![
+                    "! Create finishes once GitHub has created",
+                    "absent: PALETTE",
+                ],
+                Vec::new(),
+            ),
             (
                 vec![
                     "Batch / Clone + register",
                     "pair: SUCCEEDED github.com/org/demo",
+                    "absent: Create ·",
                     "absent: PALETTE",
                 ],
                 b"\x1b".to_vec(),
@@ -16565,9 +16584,14 @@ fn inventory_c_passes_description_readme_gitignore_and_license_to_gh() {
                 b"\r".to_vec(),
             ),
             (
-                vec!["github.com/org/demo: created", "absent: CREATE"],
-                b"q".to_vec(),
+                vec![
+                    "github.com/org/demo: created",
+                    "absent: CREATE",
+                    "✓ create on GitHub",
+                ],
+                b"\r".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Create ·"], b"q".to_vec()),
         ],
         40,
         132,
@@ -16616,9 +16640,14 @@ fn inventory_c_template_disables_readme_gitignore_and_license() {
             (vec!["( ) private   (•) public"], b"\t\t \t ".to_vec()),
             (vec!["pair: Clone [", "pair: Register ["], b"\r".to_vec()),
             (
-                vec!["github.com/org/demo: created", "absent: CREATE"],
-                b"q".to_vec(),
+                vec![
+                    "github.com/org/demo: created",
+                    "absent: CREATE",
+                    "✓ create on GitHub",
+                ],
+                b"\r".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Create ·"], b"q".to_vec()),
         ],
         40,
         132,
@@ -16671,9 +16700,14 @@ fn inventory_c_clearing_template_brings_back_readme_gitignore_and_license() {
             ),
             (vec!["pair: Clone [", "pair: Register ["], b"\r".to_vec()),
             (
-                vec!["github.com/org/demo: created", "absent: CREATE"],
-                b"q".to_vec(),
+                vec![
+                    "github.com/org/demo: created",
+                    "absent: CREATE",
+                    "✓ create on GitHub",
+                ],
+                b"\r".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Create ·"], b"q".to_vec()),
         ],
         40,
         132,
@@ -17002,8 +17036,9 @@ fn inventory_c_owner_picker_takes_an_organization_from_gh() {
                     "github.com/black-atom-industries/some-longer-name-x: created",
                     "absent: CREATE",
                 ],
-                b"q".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Create ·"], b"q".to_vec()),
         ],
         40,
         100,
@@ -17361,9 +17396,14 @@ fn inventory_c_says_why_gh_lists_no_owners_and_still_creates() {
                 b"\r".to_vec(),
             ),
             (
-                vec!["github.com/org/demo: created", "absent: CREATE"],
-                b"q".to_vec(),
+                vec![
+                    "github.com/org/demo: created",
+                    "absent: CREATE",
+                    "✓ create on GitHub",
+                ],
+                b"\r".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Create ·"], b"q".to_vec()),
         ],
         40,
         132,
@@ -17417,8 +17457,15 @@ fn inventory_renames_a_github_repository_and_moves_its_row() {
                 vec![
                     "renamed to org/demo-cli, moved, redeclared",
                     "absent: Rename on",
+                    "Rename · org/demo",
+                    "4 / 4",
+                    "✓ rename on GitHub",
+                    "renamed to org/demo-cli",
+                    "✓ set origin",
+                    "✓ move the checkout",
+                    "✓ rename the declaration",
                 ],
-                Vec::new(),
+                b"\r".to_vec(),
             ),
             (
                 vec!["NORMAL · 1 row", "absent: Scanning", "selected: demo-cli"],
@@ -17598,9 +17645,20 @@ fn inventory_r_v_a_and_m_change_visibility_archive_and_rename_on_github() {
                 vec!["Make private / org/demo", "absent: REMOTE"],
                 b"j\r".to_vec(),
             ),
-            (vec!["github.com/org/demo: made private"], b"r".to_vec()),
+            (
+                vec![
+                    "github.com/org/demo: made private",
+                    "Make private · org/demo",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Make private ·"], b"r".to_vec()),
             (vec!["REMOTE", "pair: Visibility private"], b"a".to_vec()),
-            (vec!["github.com/org/demo: archived"], b"r".to_vec()),
+            (
+                vec!["github.com/org/demo: archived", "Archive · org/demo"],
+                b"\r".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Archive ·"], b"r".to_vec()),
             (vec!["REMOTE", "pair: a Unarchive"], b"m".to_vec()),
             (
                 vec!["Rename on github.com", "absent: REMOTE"],
@@ -17611,9 +17669,11 @@ fn inventory_r_v_a_and_m_change_visibility_archive_and_rename_on_github() {
                 vec![
                     "renamed to org/demo-cli, moved, redeclared",
                     "absent: Rename on",
+                    "Rename · org/demo",
                 ],
-                b"q".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Rename ·"], b"q".to_vec()),
         ],
         32,
         132,
@@ -17776,8 +17836,13 @@ fn inventory_r_p_publishes_a_local_repository_moves_it_to_its_path_and_registers
                 vec![
                     "github.com/org/demo: published",
                     "absent: Publish to GitHub",
+                    "Publish · org/demo",
+                    "3 / 3",
+                    "✓ create and push",
+                    "✓ move into ~/repos/org/demo",
+                    "✓ register",
                 ],
-                Vec::new(),
+                b"\r".to_vec(),
             ),
             (
                 vec!["NORMAL · 1 row", "absent: nested", "explicit"],
@@ -17847,7 +17912,18 @@ fn inventory_r_p_publishes_a_repository_at_its_path_in_place_without_registering
                 b"\t\t\t ".to_vec(),
             ),
             (vec!["[ ] Register"], b"\t\r".to_vec()),
-            (vec!["github.com/org/demo: published"], Vec::new()),
+            // In place and unregistered, the publish is one step.
+            (
+                vec![
+                    "github.com/org/demo: published",
+                    "Publish · org/demo",
+                    "1 / 1",
+                    "✓ create and push",
+                    "absent: move into",
+                    "absent: ✓ register",
+                ],
+                b"\r".to_vec(),
+            ),
             (vec!["NORMAL · 1 row", "unregistered"], b"q".to_vec()),
         ],
         32,
@@ -17873,6 +17949,52 @@ fn inventory_r_p_publishes_a_repository_at_its_path_in_place_without_registering
     assert_eq!(
         String::from_utf8_lossy(&origin.stdout).trim(),
         "git@github.com:org/demo.git"
+    );
+    assert_eq!(fixture.config_text(), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_r_p_whose_push_fails_after_gh_created_shows_the_failed_board_with_its_finish() {
+    let (fixture, gitconfig) = publish_fixture();
+    fs::write(fixture.state.join("push-fails"), "").unwrap();
+    let checkout = fixture.home.join("repos/org/demo");
+    init_repo_without_origin(&checkout);
+    let original = fixture.config_text();
+    let mut command = fixture.command();
+    command.env("GIT_CONFIG_GLOBAL", &gitconfig);
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: demo"],
+                b"rp".to_vec(),
+            ),
+            (
+                vec!["Publish to GitHub", "stays at ~/repos/org/demo"],
+                b"\t\t\t ".to_vec(),
+            ),
+            (vec!["[ ] Register"], b"\t\r".to_vec()),
+            // GitHub has the repository, so the form does not come back.
+            (
+                vec![
+                    "org/demo: failed, see Problems",
+                    "Publish · org/demo",
+                    "failed",
+                    "✗ create and push",
+                    "created github.com/org/demo; push failed",
+                    "Finish with: set origin, push, then `lager register github.com/org/demo`",
+                    "Enter close · Esc close",
+                    "absent: Rejected:",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: Publish ·"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        1,
+        |_| {},
     );
     assert_eq!(fixture.config_text(), original);
 }
@@ -17914,13 +18036,26 @@ fn inventory_delete_stays_disabled_until_the_typed_name_matches() {
                 vec!["! Delete: the typed name does not match yet", "org/jq█"],
                 b"k\r".to_vec(),
             ),
+            // The outcome stays in the Job popup until Enter.
             (
                 vec![
                     "org/jqk: deleted remote, removed, unregistered",
-                    "absent: Delete ·",
+                    "RESULTS ·",
+                    "absent: Delete · jqk",
+                    "Delete · org/jqk",
+                    "3 / 3",
+                    "████████████████████████████████████████████████",
+                    "✓ delete on GitHub",
+                    "deleted permanently",
+                    "✓ remove ~/",
+                    "removed",
+                    "✓ unregister",
+                    "unregistered",
+                    "Enter close · Esc close",
                 ],
-                b"q".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Delete ·"], b"q".to_vec()),
         ],
         32,
         132,
@@ -17938,6 +18073,126 @@ fn inventory_delete_stays_disabled_until_the_typed_name_matches() {
     );
     assert!(!checkout.exists());
     assert!(!fixture.config_text().contains("org/jqk"));
+}
+
+/// Registered org/jqk with a clean checkout, on a provider allowed to delete it.
+#[cfg(unix)]
+fn github_delete_fixture() -> (GhFixture, std::path::PathBuf) {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/jqk\"\n",
+    );
+    fs::write(fixture.state.join("scopes"), "repo, delete_repo").unwrap();
+    let checkout = fixture.checkout("jqk");
+    (fixture, checkout)
+}
+
+/// Opens Delete everywhere… on jqk and confirms it with the typed name.
+#[cfg(unix)]
+fn github_delete_steps() -> Vec<(Vec<&'static str>, Vec<u8>)> {
+    vec![
+        (
+            vec!["NORMAL · 1 row", "absent: Scanning", "selected: jqk"],
+            b"\x10everywhere\r".to_vec(),
+        ),
+        (
+            vec!["Delete · jqk", "Type org/jqk to confirm"],
+            b"org/jqk\r".to_vec(),
+        ),
+    ]
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_running_github_delete_shows_its_steps_and_keeps_every_key() {
+    let (fixture, checkout) = github_delete_fixture();
+    let hold = fixture.state.join("hold");
+    fs::write(&hold, "").unwrap();
+    let mut steps = github_delete_steps();
+    steps.extend([
+        (
+            vec![
+                "JOB · 1 row",
+                "Delete · org/jqk",
+                "0 / 3",
+                // The running third pulses; the two pending thirds stay empty.
+                "░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░",
+                "▸ delete on GitHub",
+                "deleting",
+                "· remove ~/repos/org/jqk",
+                "· unregister",
+                "Deleting org/jqk on github.com…",
+                "absent: quitting waits",
+                "absent: Esc close",
+                "absent: cancel",
+            ],
+            b"\r/\x1b".to_vec(),
+        ),
+        // Enter and `/` did nothing, and Esc answers after both were read; the popup stays.
+        (
+            vec![
+                "! Delete finishes once GitHub has deleted",
+                "Delete · org/jqk",
+                "▸ delete on GitHub",
+                "absent: SEARCH",
+            ],
+            // Typed as GitHub answers: it never closes the outcome unseen.
+            b"\r".to_vec(),
+        ),
+        (
+            vec![
+                "org/jqk: deleted remote, removed, unregistered",
+                "RESULTS",
+                "3 / 3",
+                "✓ remove ~/repos/org/jqk",
+                "Enter close · Esc close",
+            ],
+            b"\r".to_vec(),
+        ),
+        (vec!["NORMAL", "absent: Delete ·"], b"q".to_vec()),
+    ]);
+    run_inventory_pty_actions_with_hook(&mut fixture.command(), &steps, 32, 132, |action| {
+        if action == 3 {
+            fs::remove_file(&hold).unwrap();
+        }
+    });
+    assert!(!checkout.exists());
+    assert!(!fixture.config_text().contains("org/jqk"));
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_github_delete_failing_after_github_names_the_command_that_finishes_it() {
+    let (fixture, checkout) = github_delete_fixture();
+    fs::write(
+        fixture.state.join("dirty-on-delete"),
+        checkout.join("late.txt").to_str().unwrap(),
+    )
+    .unwrap();
+    let mut steps = github_delete_steps();
+    steps.extend([
+        (
+            vec![
+                "org/jqk: failed, see Problems",
+                "Delete · org/jqk",
+                "failed",
+                "▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒░░░░░░░░░░░░░░░░",
+                "✓ delete on GitHub",
+                "deleted permanently",
+                "✗ remove ~/repos/org/jqk",
+                "local removal failed",
+                "· unregister",
+                "not attempted",
+                "Finish with `lager remove github.com/org/jqk --unregister`",
+                "Enter close · Esc close",
+            ],
+            b"\r".to_vec(),
+        ),
+        (vec!["NORMAL", "absent: Delete ·"], b"q".to_vec()),
+    ]);
+    run_inventory_pty_with_exit(&mut fixture.command(), &steps, 32, 132, 1, |_| {});
+    assert!(checkout.join("late.txt").exists());
+    assert!(fixture.config_text().contains("org/jqk"));
 }
 
 #[cfg(unix)]
@@ -18089,10 +18344,20 @@ fn inventory_d_on_a_remote_candidate_ticks_github_and_deletes_it_after_the_typed
                 vec!["! Delete: the typed name does not match yet", "org/la█"],
                 b"b\r".to_vec(),
             ),
+            // Without a checkout the delete has two steps.
             (
-                vec!["org/lab: deleted remote", "absent: Delete ·"],
-                b"q".to_vec(),
+                vec![
+                    "org/lab: deleted remote",
+                    "absent: Delete · lab",
+                    "Delete · org/lab",
+                    "2 / 2",
+                    "✓ delete on GitHub",
+                    "✓ unregister",
+                    "absent: remove ~",
+                ],
+                b"\r".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Delete ·"], b"q".to_vec()),
         ],
         32,
         132,
@@ -18415,7 +18680,11 @@ fn inventory_bound_archive_key_archives_the_current_row() {
         &mut fixture.command(),
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"A".to_vec()),
-            (vec!["org/demo: archived"], b"r".to_vec()),
+            (
+                vec!["org/demo: archived", "Enter close · Esc close"],
+                b"\r".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Archive ·"], b"r".to_vec()),
             (vec!["REMOTE", "pair: a Unarchive"], b"\x1b".to_vec()),
             (vec!["NORMAL", "absent: REMOTE"], b"q".to_vec()),
         ],
@@ -18457,9 +18726,16 @@ fn inventory_github_failure_names_the_fix_in_session_problems_and_exits_one() {
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"A".to_vec()),
             (
-                vec!["org/demo: failed, see Problems", "1 problem"],
-                b"p".to_vec(),
+                vec![
+                    "org/demo: failed, see Problems",
+                    "1 problem",
+                    "Archive · org/demo",
+                    "✗ archive on GitHub",
+                    "Enter close · Esc close",
+                ],
+                b"\x1b".to_vec(),
             ),
+            (vec!["NORMAL", "absent: Archive ·"], b"p".to_vec()),
             (
                 vec!["Problems / 1", "gh auth login --hostname github.com"],
                 b"\x1b".to_vec(),
@@ -18479,7 +18755,7 @@ fn inventory_github_failure_names_the_fix_in_session_problems_and_exits_one() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_batches_wait_while_a_github_action_runs() {
+fn inventory_keys_never_reach_the_table_while_a_github_action_runs() {
     let fixture = GhFixture::new(
         "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"archive\"]\n\n\
          [inventory.keys.normal]\narchive = [\"A\"]\n\n\
@@ -18487,16 +18763,45 @@ fn inventory_batches_wait_while_a_github_action_runs() {
     );
     let hold = fixture.state.join("hold");
     fs::write(&hold, "").unwrap();
+    let before = fixture.config_text();
     run_inventory_pty_actions_with_hook(
         &mut fixture.command(),
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"A".to_vec()),
-            (vec!["Archiving org/demo on github.com…"], b"R".to_vec()),
             (
-                vec!["A GitHub action is running", "absent: Batch /"],
+                vec![
+                    "JOB · 1 row",
+                    "Archive · org/demo",
+                    "0 / 1",
+                    "▸ archive on GitHub",
+                    "archiving",
+                    "Archiving org/demo on github.com…",
+                    "absent: quitting waits",
+                ],
+                b"Rq\x1b".to_vec(),
+            ),
+            // Esc answers after R and q were read: R toggled no registration and q quit nothing.
+            (
+                vec![
+                    "! Archive finishes once GitHub has archived",
+                    "JOB · 1 row",
+                    "Archive · org/demo",
+                    "absent: Batch /",
+                    "absent: A GitHub action is running",
+                ],
                 Vec::new(),
             ),
-            (vec!["org/demo: archived"], b"q".to_vec()),
+            (
+                vec![
+                    "org/demo: archived",
+                    "RESULTS · 1 row",
+                    "1 / 1",
+                    "✓ archive on GitHub",
+                    "Enter close · Esc close",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Archive ·"], b"q".to_vec()),
         ],
         32,
         132,
@@ -18506,12 +18811,12 @@ fn inventory_batches_wait_while_a_github_action_runs() {
             }
         },
     );
-    assert!(fixture.config_text().contains("org/demo"));
+    assert_eq!(fixture.config_text(), before);
 }
 
 #[cfg(unix)]
 #[test]
-fn inventory_quit_waits_for_a_running_github_action() {
+fn inventory_ctrl_c_during_a_github_action_exits_130_once_it_finishes() {
     let fixture = GhFixture::new(
         "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"archive\"]\n\n\
          [inventory.keys.normal]\narchive = [\"A\"]\n\n\
@@ -18519,19 +18824,24 @@ fn inventory_quit_waits_for_a_running_github_action() {
     );
     let hold = fixture.state.join("hold");
     fs::write(&hold, "").unwrap();
-    let transcript = run_inventory_pty_actions_with_hook(
+    let transcript = run_inventory_pty_with_exit(
         &mut fixture.command(),
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"A".to_vec()),
-            (vec!["Archiving org/demo on github.com…"], b"q".to_vec()),
-            // The held action keeps quitting waiting until the test releases it.
             (
-                vec!["printed: lager: waiting for the GitHub action on github.com/org/demo"],
+                vec!["JOB · 1 row", "Archiving org/demo on github.com…"],
+                b"\x03".to_vec(),
+            ),
+            // The screen is gone at once; the held action keeps the exit waiting until the
+            // test releases it.
+            (
+                vec!["printed: lager: waiting for the archive of org/demo to finish…"],
                 Vec::new(),
             ),
         ],
         32,
         132,
+        130,
         |action| {
             if action == 2 {
                 fs::remove_file(&hold).unwrap();
@@ -18539,14 +18849,148 @@ fn inventory_quit_waits_for_a_running_github_action() {
         },
     );
     assert!(
-        transcript.contains("waiting for the GitHub action on github.com/org/demo to finish"),
+        transcript.contains("lager: github.com/org/demo: archived · completed changes remain"),
         "{transcript}"
     );
-    assert!(transcript.contains("lager: github.com/org/demo: archived"));
     assert_eq!(
         fs::read_to_string(fixture.state.join("archived")).unwrap(),
         "true"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_ctrl_c_during_a_github_action_its_checks_refuse_names_no_completed_changes() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"rename\"]\n\n\
+         [inventory.keys.normal]\nrename = [\"N\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n",
+    );
+    let hold = fixture.state.join("hold-view");
+    let transcript = run_inventory_pty_with_exit(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"N".to_vec()),
+            (vec!["Rename on github.com", "demo█"], b"-cli\r".to_vec()),
+            (
+                vec!["JOB", "Rename · org/demo", "▸ rename on GitHub"],
+                b"\x03".to_vec(),
+            ),
+            // The held lookup keeps the exit waiting until the test releases it.
+            (
+                vec!["printed: lager: waiting for the rename of org/demo to finish…"],
+                Vec::new(),
+            ),
+        ],
+        32,
+        132,
+        130,
+        |action| match action {
+            1 => fs::write(&hold, "").unwrap(),
+            3 => fs::remove_file(&hold).unwrap(),
+            _ => {}
+        },
+    );
+    assert!(
+        transcript.contains(
+            "lager: github.com/org/demo: github.com/org/demo-cli already exists on github.com"
+        ),
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("completed changes remain"),
+        "{transcript}"
+    );
+    assert!(
+        !fixture
+            .calls()
+            .iter()
+            .any(|call| call.contains("repo rename"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_ctrl_c_during_a_github_delete_github_refuses_names_no_completed_changes() {
+    let (fixture, checkout) = github_delete_fixture();
+    let hold = fixture.state.join("hold");
+    fs::write(&hold, "").unwrap();
+    fs::write(fixture.state.join("fail-delete"), "").unwrap();
+    let mut steps = github_delete_steps();
+    steps.extend([
+        (
+            vec!["JOB · 1 row", "Delete · org/jqk", "▸ delete on GitHub"],
+            b"\x03".to_vec(),
+        ),
+        // The held delete keeps the exit waiting until the test releases it.
+        (
+            vec!["printed: lager: waiting for the delete of org/jqk to finish…"],
+            Vec::new(),
+        ),
+    ]);
+    let transcript =
+        run_inventory_pty_with_exit(&mut fixture.command(), &steps, 32, 132, 130, |action| {
+            if action == 3 {
+                fs::remove_file(&hold).unwrap();
+            }
+        });
+    assert!(
+        transcript.contains("lager: github.com/org/jqk: "),
+        "{transcript}"
+    );
+    assert!(
+        transcript.contains("Must have admin rights to Repository."),
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("completed changes remain"),
+        "{transcript}"
+    );
+    assert!(checkout.exists());
+    assert!(fixture.config_text().contains("org/jqk"));
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_rename_github_refuses_reopens_its_form_with_the_reason() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"rename\"]\n\n\
+         [inventory.keys.normal]\nrename = [\"N\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n",
+    );
+    fs::write(fixture.state.join("free"), "org/demo-cli").unwrap();
+    fs::write(fixture.state.join("fail-rename"), "").unwrap();
+    run_inventory_pty_with_exit(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"N".to_vec()),
+            (vec!["Rename on github.com", "demo█"], b"-cli\r".to_vec()),
+            (
+                vec![
+                    "Rename on github.com",
+                    "demo-cli█",
+                    "Rejected: ",
+                    "Must have admin rights",
+                    "org/demo: failed, the form shows why",
+                    "absent: Rename · org/demo",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Rename on"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        1,
+        |_| {},
+    );
+    assert!(
+        fixture
+            .calls()
+            .iter()
+            .any(|call| call.contains("repo rename"))
+    );
+    assert!(!fixture.state.join("renamed").exists());
+    assert!(fixture.config_text().contains("org/demo\""));
 }
 
 #[cfg(unix)]
@@ -18580,7 +19024,15 @@ fn inventory_make_private_asks_first_with_its_consequences() {
                 b"j".to_vec(),
             ),
             (vec!["Make private / org/demo"], b"\r".to_vec()),
-            (vec!["org/demo: made private"], b"r".to_vec()),
+            (
+                vec![
+                    "org/demo: made private",
+                    "Make private · org/demo",
+                    "✓ make private on GitHub",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Make private ·"], b"r".to_vec()),
             (vec!["REMOTE", "pair: Visibility private"], b"\x1b".to_vec()),
             (vec!["NORMAL", "absent: REMOTE"], b"q".to_vec()),
         ],
@@ -18601,17 +19053,27 @@ fn inventory_a_refused_rename_reopens_its_form_with_the_reason() {
          [inventory.keys.normal]\nrename = [\"N\"]\n\n\
          [[repositories]]\nurl = \"github.com/org/demo\"\n",
     );
+    let hold = fixture.state.join("hold-view");
     run_inventory_pty_with_exit(
         &mut fixture.command(),
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"N".to_vec()),
             (vec!["Rename on github.com", "demo█"], b"-cli\r".to_vec()),
+            // Enter typed during the checks is read by the Job popup.
+            (
+                vec!["JOB", "Rename · org/demo", "▸ rename on GitHub"],
+                b"\r".to_vec(),
+            ),
+            // Typed as GitHub answers: it never resubmits the reopened form.
+            (vec!["Rename · org/demo"], b"\r".to_vec()),
             (
                 vec![
                     "Rename on github.com",
                     "demo-cli█",
-                    "already exists on github.com",
+                    "Rejected: github.com/org/demo-cli already exists on github.com",
                     "org/demo: failed, the form shows why",
+                    "INPUT",
+                    "absent: Rename · org/demo",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -18620,13 +19082,28 @@ fn inventory_a_refused_rename_reopens_its_form_with_the_reason() {
         32,
         132,
         1,
-        |_| {},
+        |action| match action {
+            1 => fs::write(&hold, "").unwrap(),
+            3 => fs::remove_file(&hold).unwrap(),
+            _ => {}
+        },
     );
     assert!(
         !fixture
             .calls()
             .iter()
             .any(|call| call.contains("repo rename"))
+    );
+    // One submission looked the new name up once.
+    assert_eq!(
+        fixture
+            .calls()
+            .iter()
+            .filter(|call| call.contains("repo view org/demo-cli"))
+            .count(),
+        1,
+        "{:?}",
+        fixture.calls()
     );
 }
 
@@ -19677,6 +20154,18 @@ fn inventory_branch_delete_removes_a_merged_branch() {
             (
                 vec![
                     "Deleted branch merged",
+                    "RESULTS",
+                    "Delete branch · merged",
+                    "1 / 1",
+                    "████████",
+                    "✓ delete merged  deleted",
+                    "Enter close · Esc close",
+                    "absent: [Local]",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
                     "[Local]",
                     "No branch matches the filter",
                     "absent: Delete branch",
@@ -19735,9 +20224,10 @@ fn inventory_branch_delete_needs_accept_losing_for_commits_no_other_branch_holds
             ),
             (vec!["[x] Accept losing 2 commits"], b"\r".to_vec()),
             (
-                vec!["Deleted branch spike", "[Local]", "absent: Delete branch"],
-                b"\x1b".to_vec(),
+                vec!["Deleted branch spike", "✓ delete spike  deleted"],
+                b"\r".to_vec(),
             ),
+            (vec!["[Local]", "absent: Delete branch"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
                 b"q".to_vec(),
@@ -19768,8 +20258,15 @@ fn inventory_branch_delete_keeps_a_branch_that_changed_after_the_popup_opened() 
             (
                 vec![
                     "! Delete: spike changed since the popup opened · nothing deleted",
-                    "[Local]",
+                    "Delete branch · spike",
+                    "failed",
+                    "✗ delete spike  changed since the popup opened · nothing deleted",
+                    "Enter close · Esc close",
                 ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["[Local]", "spike", "absent: Delete branch"],
                 b"d".to_vec(),
             ),
             (vec!["[ ] Accept losing 2 commits"], b" ".to_vec()),
@@ -19778,10 +20275,11 @@ fn inventory_branch_delete_keeps_a_branch_that_changed_after_the_popup_opened() 
             (
                 vec![
                     "! Delete: spike changed since the popup opened · nothing deleted",
-                    "[Local]",
+                    "✗ delete spike",
                 ],
-                b"\x1b".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["[Local]", "absent: Delete branch"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
                 b"q".to_vec(),
@@ -19791,7 +20289,7 @@ fn inventory_branch_delete_keeps_a_branch_that_changed_after_the_popup_opened() 
         132,
         |index| match index {
             3 => commit_on_branch(&core, "spike", "spike: late"),
-            6 => {
+            7 => {
                 run_git(&core, &["update-ref", "refs/heads/spike", "main"]);
                 commit_on_branch(&core, "spike", "spike: rewritten one");
                 commit_on_branch(&core, "spike", "spike: rewritten two");
@@ -19842,7 +20340,11 @@ fn inventory_branch_delete_lists_the_newest_200_commits_and_accepts_them_all() {
                 b" ".to_vec(),
             ),
             (vec!["[x] Accept losing 205 commits"], b"\r".to_vec()),
-            (vec!["Deleted branch spike", "[Local]"], b"\x1b".to_vec()),
+            (
+                vec!["Deleted branch spike", "✓ delete spike  deleted"],
+                b"\r".to_vec(),
+            ),
+            (vec!["[Local]", "absent: Delete branch"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
                 b"q".to_vec(),
@@ -19888,7 +20390,11 @@ fn inventory_branch_delete_accepts_losing_commits_only_once_every_one_was_shown(
             ),
             (vec!["spike step 1", "absent: more lines"], b" ".to_vec()),
             (vec!["[x] Accept losing 30 commits"], b"\r".to_vec()),
-            (vec!["Deleted branch spike", "[Local]"], b"\x1b".to_vec()),
+            (
+                vec!["Deleted branch spike", "✓ delete spike  deleted"],
+                b"\r".to_vec(),
+            ),
+            (vec!["[Local]", "absent: Delete branch"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
                 b"q".to_vec(),
@@ -19975,9 +20481,18 @@ fn inventory_branch_delete_on_remote_pushes_the_delete_after_the_confirm() {
             (
                 vec![
                     "Deleted remote branch upstream/feat/gone",
-                    "[Remote]",
-                    "No branch matches the filter",
+                    "RESULTS",
+                    "Delete branch · upstream/feat/gone",
+                    "1 / 1",
+                    "████████",
+                    "✓ delete upstream/feat/gone on upstream  deleted",
+                    "Enter close · Esc close",
+                    "absent: [Remote]",
                 ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["[Remote]", "No branch matches the filter"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -19993,6 +20508,154 @@ fn inventory_branch_delete_on_remote_pushes_the_delete_after_the_confirm() {
         git_stdout(&bare, &["branch", "--list", "feat/remote"]),
         "feat/remote"
     );
+}
+
+/// A `git` stub in the returned tools directory that holds every `git push --delete` until the
+/// release file exists, after it wrote the holding file; returns tools, holding, release.
+#[cfg(unix)]
+fn held_push_git(
+    temp: &std::path::Path,
+) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let tools = temp.join("tools");
+    let holding = temp.join("holding");
+    let release = temp.join("release");
+    fs::create_dir_all(&tools).unwrap();
+    fs::write(
+        tools.join("git"),
+        format!(
+            "#!/bin/sh\nfor arg in \"$@\"; do if [ \"$arg\" = --delete ]; then : > {}; while [ ! -f {} ]; do /bin/sleep 0.02; done; fi; done\nexec {} \"$@\"\n",
+            shell_word(&holding),
+            shell_word(&release),
+            shell_word(&support::real_tool("git")),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    (tools, holding, release)
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_held_branch_push_runs_in_the_job_popup_and_keeps_every_key() {
+    let temp = temp_dir();
+    let (home, config, core, bare) = upstream_fixture(temp.path());
+    run_git(&core, &["push", "-q", "upstream", "main:feat/gone"]);
+    let (tools, holding, release) = held_push_git(temp.path());
+
+    run_inventory_pty_actions_with_hook(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b]".to_vec()),
+            (vec!["[Remote]", "upstream/feat/gone"], b"/gone\rd".to_vec()),
+            (vec!["Delete branch · core", "remote"], b"\r".to_vec()),
+            (
+                vec![
+                    "JOB · 1 row",
+                    "Delete branch · upstream/feat/gone",
+                    "0 / 1",
+                    "▸ delete upstream/feat/gone on upstream  deleting",
+                    "Deleting remote branch upstream/feat/gone…",
+                    "absent: [Remote]",
+                    "absent: Esc close",
+                    "absent: cancel",
+                ],
+                // `[` would switch the tab behind, `/` open its filter, `q` quit.
+                b"[/q\x1b".to_vec(),
+            ),
+            (
+                vec![
+                    "! Delete branch finishes once Git has pushed",
+                    "JOB · 1 row",
+                    "▸ delete upstream/feat/gone on upstream  deleting",
+                    "absent: [Local]",
+                    "absent: [Remote]",
+                    "absent: SEARCH",
+                ],
+                Vec::new(),
+            ),
+            (
+                vec![
+                    "Deleted remote branch upstream/feat/gone",
+                    "RESULTS",
+                    "1 / 1",
+                    "✓ delete upstream/feat/gone on upstream  deleted",
+                    "Enter close · Esc close",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "BRANCHES",
+                    "[Remote]",
+                    "No branch matches the filter",
+                    "absent: Delete branch",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 3 {
+                // The keys are written only once Git holds the push.
+                wait_for_file(&holding);
+            }
+            if action == 4 {
+                fs::write(&release, "go").unwrap();
+            }
+        },
+    );
+    assert_eq!(git_stdout(&bare, &["branch", "--list", "feat/gone"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_ctrl_c_during_a_branch_push_exits_130_once_it_finishes() {
+    let temp = temp_dir();
+    let (home, config, core, bare) = upstream_fixture(temp.path());
+    run_git(&core, &["push", "-q", "upstream", "main:feat/gone"]);
+    let (tools, holding, release) = held_push_git(temp.path());
+
+    let transcript = run_inventory_pty_with_exit(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b]".to_vec()),
+            (vec!["[Remote]", "upstream/feat/gone"], b"/gone\rd".to_vec()),
+            (vec!["Delete branch · core", "remote"], b"\r".to_vec()),
+            (
+                vec!["JOB · 1 row", "Delete branch · upstream/feat/gone"],
+                b"\x03".to_vec(),
+            ),
+            // The held push keeps the exit waiting until the test releases it.
+            (
+                vec![
+                    "printed: lager: waiting for the branch delete of upstream/feat/gone to finish…",
+                ],
+                Vec::new(),
+            ),
+        ],
+        32,
+        132,
+        130,
+        |action| {
+            if action == 3 {
+                wait_for_file(&holding);
+            }
+            if action == 4 {
+                fs::write(&release, "go").unwrap();
+            }
+        },
+    );
+    assert!(
+        transcript
+            .contains("lager: Deleted remote branch upstream/feat/gone · completed changes remain"),
+        "{transcript}"
+    );
+    assert_eq!(git_stdout(&bare, &["branch", "--list", "feat/gone"]), "");
 }
 
 #[cfg(unix)]
@@ -20031,9 +20694,13 @@ fn inventory_branch_delete_on_remote_needs_accept_losing_for_commits_only_it_hol
             ),
             (vec!["[x] Accept losing 1 commit"], b"\r".to_vec()),
             (
-                vec!["Deleted remote branch upstream/feat/lonely", "[Remote]"],
-                b"\x1b".to_vec(),
+                vec![
+                    "Deleted remote branch upstream/feat/lonely",
+                    "✓ delete upstream/feat/lonely on upstream  deleted",
+                ],
+                b"\r".to_vec(),
             ),
+            (vec!["[Remote]", "absent: Delete branch"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
                 b"q".to_vec(),
@@ -20085,11 +20752,14 @@ fn inventory_branch_delete_on_remote_deletes_nothing_once_the_remote_moved() {
             (
                 vec![
                     "! Delete failed: ! [rejected] (delete) -> feat/remote (stale info)",
-                    "[Remote]",
-                    "upstream/feat/remote",
+                    "Delete branch · upstream/feat/remote",
+                    "failed",
+                    "✗ delete upstream/feat/remote on upstream  ! [rejected] (delete) -> feat/remote (stale info)",
+                    "Enter close · Esc close",
                 ],
-                b"\x1b".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["[Remote]", "upstream/feat/remote"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
                 b"q".to_vec(),
@@ -20126,10 +20796,11 @@ fn inventory_branch_delete_on_remote_keeps_a_branch_whose_holder_went_after_the_
             (
                 vec![
                     "! Delete: upstream/feat/lonely changed since the popup opened · nothing deleted",
-                    "[Remote]",
+                    "✗ delete upstream/feat/lonely on upstream  changed since the popup opened",
                 ],
-                b"\x1b".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["[Remote]", "upstream/feat/lonely"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
                 b"q".to_vec(),
@@ -20172,7 +20843,11 @@ fn inventory_branch_delete_needs_no_tick_for_a_branch_another_branch_holds() {
                 ],
                 b"\r".to_vec(),
             ),
-            (vec!["Deleted branch spike", "[Local]"], b"\x1b".to_vec()),
+            (
+                vec!["Deleted branch spike", "✓ delete spike  deleted"],
+                b"\r".to_vec(),
+            ),
+            (vec!["[Local]", "absent: Delete branch"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
                 b"q".to_vec(),
@@ -21904,10 +22579,13 @@ fn inventory_github_delete_closes_the_checkouts_session_when_ticked() {
         (
             vec![
                 "org/jqk: deleted remote, removed, unregistered · Closed session jqk",
-                "absent: Delete ·",
+                "absent: Delete · jqk",
+                "Delete · org/jqk",
+                "3 / 3",
             ],
-            b"q".to_vec(),
+            b"\r".to_vec(),
         ),
+        (vec!["NORMAL", "absent: Delete ·"], b"q".to_vec()),
     ]);
 
     run_inventory_pty_with_exit(&mut command, &steps, 32, 132, 0, |_| {});
@@ -21917,29 +22595,29 @@ fn inventory_github_delete_closes_the_checkouts_session_when_ticked() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_quit_during_a_github_delete_still_closes_the_ticked_session() {
+fn inventory_ctrl_c_during_a_github_delete_still_closes_the_ticked_session() {
     let (fixture, checkout, rex_state, mut command) = github_session_fixture();
     let hold = fixture.state.join("hold");
     fs::write(&hold, "").unwrap();
     let mut steps = github_close_steps();
     steps.extend([
         (vec!["[x] Close session"], b"org/jqk\r".to_vec()),
-        (vec!["Deleting org/jqk on github.com…"], b"q".to_vec()),
-        // The held delete keeps quitting waiting until the test releases it.
+        (vec!["Deleting org/jqk on github.com…"], b"\x03".to_vec()),
+        // The held delete keeps the exit waiting until the test releases it.
         (
-            vec!["printed: lager: waiting for the GitHub action on github.com/org/jqk"],
+            vec!["printed: lager: waiting for the delete of org/jqk to finish…"],
             Vec::new(),
         ),
     ]);
 
-    let transcript = run_inventory_pty_with_exit(&mut command, &steps, 32, 132, 0, |action| {
+    let transcript = run_inventory_pty_with_exit(&mut command, &steps, 32, 132, 130, |action| {
         if action == 4 {
             fs::remove_file(&hold).unwrap();
         }
     });
     assert!(
         transcript.contains(
-            "lager: github.com/org/jqk: deleted remote, removed, unregistered · Closed session jqk"
+            "lager: github.com/org/jqk: deleted remote, removed, unregistered · Closed session jqk · completed changes remain"
         ),
         "{transcript}"
     );

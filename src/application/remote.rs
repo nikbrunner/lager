@@ -14,7 +14,7 @@ use crate::application::git_dir;
 use crate::application::ports::{
     ConfigStore, CreateOptions, GitInit, GitRemoval, GitState, HookRunner, Interaction,
     InteractionError, Mutation, Owner, PathKind, ProviderAnswer, ProviderFailure, ProviderSource,
-    RemoteRepositories, RemoteState, RemovalFilesystem, RenamingStore, Visibility,
+    RemoteRepositories, RemoteState, RemoteStep, RemovalFilesystem, RenamingStore, Visibility,
     WorktreeFilesystem, WorktreeGit,
 };
 use crate::application::warehouse::{self, ExactRemovalError};
@@ -674,6 +674,24 @@ pub fn local_owners(fs: &dyn WorktreeFilesystem, root: &Path) -> Result<Vec<Stri
     Ok(owners)
 }
 
+/// The interaction of the publish variants that report no step; they never ask.
+struct Unwatched;
+
+impl Interaction for Unwatched {
+    fn confirm(&mut self, _message: &str, _default: bool) -> Result<bool, InteractionError> {
+        Err(InteractionError::Failed("publish never asks".to_owned()))
+    }
+
+    fn input(
+        &mut self,
+        _message: &str,
+        _placeholder: &str,
+        _default: Option<&str>,
+    ) -> Result<String, InteractionError> {
+        Err(InteractionError::Failed("publish never asks".to_owned()))
+    }
+}
+
 /// Publishes the local repository at `source` as `reference`, then moves it to its checkout
 /// path and returns that path. A source inside root is refused. Every refusal happens before
 /// the provider is touched.
@@ -694,6 +712,7 @@ pub fn publish(
         remote,
         git,
         fs,
+        &mut Unwatched,
         reference,
         visibility,
         description,
@@ -717,11 +736,41 @@ pub fn publish_into_root(
     source: &Path,
     home: &Path,
 ) -> Result<PathBuf, ActionError> {
+    publish_into_root_reporting(
+        config,
+        remote,
+        git,
+        fs,
+        &mut Unwatched,
+        reference,
+        visibility,
+        description,
+        source,
+        home,
+    )
+}
+
+/// Publishes as `publish_into_root` does and tells `interaction` each step right before it
+/// starts.
+#[allow(clippy::too_many_arguments)]
+pub fn publish_into_root_reporting(
+    config: &Config,
+    remote: &dyn RemoteRepositories,
+    git: &dyn WorktreeGit,
+    fs: &dyn WorktreeFilesystem,
+    interaction: &mut dyn Interaction,
+    reference: &RepositoryRef,
+    visibility: Visibility,
+    description: Option<&str>,
+    source: &Path,
+    home: &Path,
+) -> Result<PathBuf, ActionError> {
     publish_checked(
         config,
         remote,
         git,
         fs,
+        interaction,
         reference,
         visibility,
         description,
@@ -737,6 +786,7 @@ fn publish_checked(
     remote: &dyn RemoteRepositories,
     git: &dyn WorktreeGit,
     fs: &dyn WorktreeFilesystem,
+    interaction: &mut dyn Interaction,
     reference: &RepositoryRef,
     visibility: Visibility,
     description: Option<&str>,
@@ -834,6 +884,7 @@ fn publish_checked(
             ),
         )
     };
+    interaction.step(RemoteStep::GitHub);
     if let Err(error) = remote.publish(reference, visibility, description, &source) {
         // gh can create the repository and then fail to push.
         return Err(match remote.state(reference) {
@@ -847,7 +898,7 @@ fn publish_checked(
                     ("origin is not set", "set origin, push")
                 };
                 format!(
-                    "created {identity}; push failed: {error}; {state}{moved}; {push}, {finish}"
+                    "created {identity}; push failed: {error}; {state}{moved}; finish with: {push}, {finish}"
                 )
             }
             _ => error,
@@ -857,6 +908,7 @@ fn publish_checked(
     if in_place {
         return Ok(destination);
     }
+    interaction.step(RemoteStep::Move);
     fs.create_dir_all(parent)
         .and_then(|()| fs.rename(&source, &destination))
         .map_err(|error| {
@@ -880,6 +932,32 @@ pub fn settle_published<S: ConfigStore, H: HookRunner>(
     source: &Path,
     destination: &Path,
 ) -> Result<(), ActionError> {
+    settle_published_reporting(
+        store,
+        hooks,
+        &mut Unwatched,
+        config_path,
+        repository,
+        register,
+        post_clone,
+        source,
+        destination,
+    )
+}
+
+/// Settles as `settle_published` does and tells `interaction` each step right before it starts.
+#[allow(clippy::too_many_arguments)]
+pub fn settle_published_reporting<S: ConfigStore, H: HookRunner>(
+    store: &S,
+    hooks: &H,
+    interaction: &mut dyn Interaction,
+    config_path: &Path,
+    repository: &str,
+    register: bool,
+    post_clone: Option<&str>,
+    source: &Path,
+    destination: &Path,
+) -> Result<(), ActionError> {
     let fail = |error: String| {
         ActionError::from(format!(
             "published {repository} from {}; moved to {}; {error}",
@@ -888,17 +966,19 @@ pub fn settle_published<S: ConfigStore, H: HookRunner>(
         ))
     };
     if register {
+        interaction.step(RemoteStep::Declaration);
         store
             .register(config_path, &[repository.to_owned()], post_clone)
             .map_err(|error| fail(format!("could not persist declaration: {error}")))?;
     }
-    if let Some(command) = post_clone
-        && let Err(error) = hooks.run_hook(command, destination)
-    {
-        if hooks.is_cancelled(&error) {
-            return Err(ActionError::Cancelled);
+    if let Some(command) = post_clone {
+        interaction.step(RemoteStep::PostClone);
+        if let Err(error) = hooks.run_hook(command, destination) {
+            if hooks.is_cancelled(&error) {
+                return Err(ActionError::Cancelled);
+            }
+            return Err(fail(format!("post_clone failed: {error}")));
         }
-        return Err(fail(format!("post_clone failed: {error}")));
     }
     Ok(())
 }
@@ -1043,9 +1123,11 @@ pub fn delete<S: ConfigStore, G: GitRemoval, F: RemovalFilesystem>(
             lost.join("; ")
         ));
     }
+    interaction.step(RemoteStep::GitHub);
     remote.delete(reference)?;
     let shown = destination.display();
     if let Some(confirmed) = &checkout {
+        interaction.step(RemoteStep::Checkout);
         warehouse::remove_exact(git, filesystem, &root, &destination, &reference.clone_url, confirmed)
             .map_err(|error| match error {
                 ExactRemovalError::Stale(error) => format!(
@@ -1056,6 +1138,7 @@ pub fn delete<S: ConfigStore, G: GitRemoval, F: RemovalFilesystem>(
                 ),
             })?;
     }
+    interaction.step(RemoteStep::Declaration);
     let mutations = store
         .remove(config_path, std::slice::from_ref(&identity))
         .map_err(|error| {
@@ -1314,6 +1397,7 @@ pub fn rename<S: RenamingStore>(
     }
     // The prompt can stay open for a while; the move must never replace what appeared meanwhile.
     taken()?;
+    interaction.step(RemoteStep::GitHub);
     remote.rename(reference, name)?;
     // Every later failure names what is done and what is left; GitHub redirects the old URL.
     let mut done = vec![format!("renamed {identity} to {new_identity}")];
@@ -1343,8 +1427,10 @@ pub fn rename<S: RenamingStore>(
         ))
     };
     if let Some(url) = &checkout {
+        interaction.step(RemoteStep::Origin);
         git.set_origin_url(&source, url)
             .map_err(|error| failed(0, "setting origin", error))?;
+        interaction.step(RemoteStep::Move);
         fs.create_dir_all(destination.parent().unwrap_or(&destination))
             .and_then(|()| match fs.kind(&destination)? {
                 PathKind::Missing => fs.rename(&source, &destination),
@@ -1352,6 +1438,7 @@ pub fn rename<S: RenamingStore>(
             })
             .map_err(|error| failed(1, "moving the checkout", error))?;
     }
+    interaction.step(RemoteStep::Declaration);
     let mutation = store
         .rename(config_path, &identity, &new_identity)
         .map_err(|error| {
@@ -2468,6 +2555,7 @@ mod tests {
         typed: Result<String, InteractionError>,
         losses: Arc<Mutex<Vec<String>>>,
         appears: Option<&'static str>,
+        steps: Vec<RemoteStep>,
     }
 
     impl Typing {
@@ -2476,6 +2564,7 @@ mod tests {
                 typed: Ok(typed.to_owned()),
                 losses: Arc::default(),
                 appears: None,
+                steps: Vec::new(),
             }
         }
     }
@@ -2483,6 +2572,9 @@ mod tests {
     impl Interaction for Typing {
         fn confirm(&mut self, _: &str, _: bool) -> Result<bool, InteractionError> {
             unreachable!()
+        }
+        fn step(&mut self, step: RemoteStep) {
+            self.steps.push(step);
         }
         fn input(&mut self, _: &str, _: &str, _: Option<&str>) -> Result<String, InteractionError> {
             if let Some(loss) = self.appears {
@@ -2540,6 +2632,18 @@ mod tests {
             );
             let deleted = *remote.0.lock().unwrap();
             let removed = *checkout.removed.lock().unwrap();
+            if result.is_ok() {
+                assert_eq!(
+                    interaction.steps,
+                    [
+                        RemoteStep::GitHub,
+                        RemoteStep::Checkout,
+                        RemoteStep::Declaration
+                    ]
+                );
+            } else {
+                assert_eq!(interaction.steps, []);
+            }
             (result, deleted, removed)
         };
 

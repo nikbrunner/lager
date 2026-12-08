@@ -3,7 +3,9 @@
 //! comes from the remote service the CLI verbs use; a dialog only stands in for the CLI's prompt.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -15,14 +17,15 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 use super::keys::{Action, Mode};
 use super::text::TextInput;
 use super::{
-    Available, Entry, InventorySession, POPUP, Selection, View, WIDE_POPUP, choice_line, cursor,
-    dim, exact_field_lines, faint, field_lines, first_key_hint, focus, home_relative, model,
-    popup_body_width, refresh, rows_hint, start_batch, tint,
+    Available, Entry, InventorySession, POPUP, Segment, Selection, View, WIDE_POPUP, choice_line,
+    cursor, dim, exact_field_lines, faint, field_lines, first_key_hint, focus, home_relative,
+    model, popup_body_width, progress_bar, refresh, rows_hint, start_batch, tint, warn,
 };
 use crate::application::batch::{self, AddChoice, Batch, BatchAction, Eligibility};
+use crate::application::branches::{self, BranchDeletion, DeleteError};
 use crate::application::ports::{
-    CreateOptions, Desktop, Interaction, InteractionError, Owner, OwnerKind, RemovalFilesystem,
-    Visibility,
+    CreateOptions, Desktop, Interaction, InteractionError, Owner, OwnerKind, RemoteStep,
+    RemovalFilesystem, Visibility,
 };
 use crate::application::remote::{self, ActionError, Done};
 use crate::application::warehouse;
@@ -108,14 +111,62 @@ impl Popup {
 #[derive(Default)]
 pub(super) struct Remote {
     job: Option<Job>,
+    /// The finished action, shown in the Job popup until it closes.
+    outcome: Option<Board>,
     /// Archive and visibility as the last action left them, by identity.
     known: HashMap<String, (Option<bool>, Option<Visibility>)>,
 }
 
+/// What the Job popup shows of an action: its steps, the one running, and how it ended.
+struct Board {
+    title: String,
+    steps: Vec<Step>,
+    /// The running step; once the action failed, the failed one.
+    current: usize,
+    /// `None` while the action runs.
+    ended: Option<Ended>,
+}
+
+enum Ended {
+    Done,
+    /// The reason, and the command that finishes the local side when the service names one.
+    Failed(String, Option<String>),
+}
+
+/// One change of an action, with what its note says while it runs and once it is done.
+struct Step {
+    /// The step the service reports; `None` for a job that reports none.
+    kind: Option<RemoteStep>,
+    label: String,
+    running: &'static str,
+    done: String,
+}
+
+/// What runs in the Job popup apart from a batch: a GitHub action or a branch delete.
 struct Job {
-    identity: String,
+    /// What it acts on, as the waiting line on exit names it: `owner/name` or the branch.
+    path: String,
     status: String,
+    /// What the waiting line on exit calls the job.
+    noun: &'static str,
+    /// What Esc answers while the job runs.
+    refusal: String,
+    board: Board,
+    kind: Kind,
+}
+
+enum Kind {
+    GitHub(Box<GitHub>),
+    /// The confirmed delete of a branch.
+    Branch(JoinHandle<Result<(), DeleteError>>, BranchDeletion),
+}
+
+struct GitHub {
+    identity: String,
     handle: JoinHandle<Result<Done, ActionError>>,
+    steps: mpsc::Receiver<RemoteStep>,
+    /// The service reported a step after the GitHub one, so GitHub has changed.
+    changed: bool,
     /// The form that started the action, reopened when the action is refused.
     dialog: Option<Dialog>,
     /// A publish, which reports `published` and clones nothing.
@@ -339,14 +390,20 @@ impl Dialog {
     }
 }
 
-/// The dialogs confirm before an action starts, so the service never prompts.
-struct Unattended;
+/// The dialogs confirm before an action starts, so the service never prompts. Each step the
+/// service starts goes to the Job popup.
+struct Unattended(mpsc::Sender<RemoteStep>);
 
 impl Interaction for Unattended {
     fn confirm(&mut self, _message: &str, _default: bool) -> Result<bool, InteractionError> {
         Err(InteractionError::Failed(
             "the inventory confirms before an action starts".to_owned(),
         ))
+    }
+
+    fn step(&mut self, step: RemoteStep) {
+        // The inventory may have exited already; the action finishes regardless.
+        let _ = self.0.send(step);
     }
 
     fn input(
@@ -386,6 +443,20 @@ fn create_hosts(config: &Config) -> Vec<&str> {
 impl Remote {
     pub(super) fn running(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// The Job popup shows a GitHub action or a branch delete, running or finished.
+    pub(super) fn shown(&self) -> bool {
+        self.job.is_some() || self.outcome.is_some()
+    }
+
+    pub(super) fn close_outcome(&mut self) {
+        self.outcome = None;
+    }
+
+    /// What Esc answers while an action runs.
+    pub(super) fn refusal(&self) -> Option<String> {
+        self.job.as_ref().map(|job| job.refusal.clone())
     }
 }
 
@@ -959,7 +1030,7 @@ pub(super) fn activate(
     };
     match act {
         Act::Archive(archived) => {
-            start(session, reference, Op::Archive(archived), None);
+            start(session, selection, reference, Op::Archive(archived), None);
         }
         Act::Visibility(target) => {
             selection.preview_fresh = true;
@@ -1023,14 +1094,335 @@ pub(super) fn checkout(
 /// `close`, the session recorded there closes once the checkout is removed.
 pub(super) fn delete(
     session: &mut InventorySession,
+    selection: &mut Selection,
     reference: RepositoryRef,
     close: Option<PathBuf>,
 ) {
-    if start(session, reference, Op::Delete, None)
-        && let Some(job) = session.github.job.as_mut()
+    if start(session, selection, reference, Op::Delete, None)
+        && let Some(Job {
+            kind: Kind::GitHub(action),
+            ..
+        }) = session.github.job.as_mut()
     {
-        job.close = close;
+        action.close = close;
     }
+}
+
+/// The action as the popup title names it, as the waiting line on exit calls it, and what
+/// GitHub has done once Esc could take effect.
+fn names(op: &Op) -> (&'static str, &'static str, &'static str) {
+    match op {
+        Op::Archive(true) => ("Archive", "archive", "archived"),
+        Op::Archive(false) => ("Unarchive", "unarchive", "unarchived"),
+        Op::Visibility(target) => (
+            visibility_label(*target),
+            "visibility change",
+            "changed the visibility",
+        ),
+        Op::Rename(_) => ("Rename", "rename", "renamed"),
+        Op::Delete => ("Delete", "delete", "deleted"),
+        Op::Create { .. } => ("Create", "create", "created"),
+        Op::Publish { .. } => ("Publish", "publish", "published"),
+    }
+}
+
+/// The steps of `op` on `reference`, in order; a step that does not apply is left out.
+fn steps(
+    session: &InventorySession,
+    reference: &RepositoryRef,
+    op: &Op,
+    dialog: Option<&Dialog>,
+) -> Vec<Step> {
+    let step = |kind, label: &str, running, done: &str| Step {
+        kind: Some(kind),
+        label: label.to_owned(),
+        running,
+        done: done.to_owned(),
+    };
+    let home = session.home.as_path();
+    let destination = warehouse::destination(&session.config, reference, home).ok();
+    match op {
+        Op::Archive(true) => vec![step(
+            RemoteStep::GitHub,
+            "archive on GitHub",
+            "archiving",
+            "archived",
+        )],
+        Op::Archive(false) => vec![step(
+            RemoteStep::GitHub,
+            "unarchive on GitHub",
+            "unarchiving",
+            "unarchived",
+        )],
+        Op::Visibility(target) => vec![step(
+            RemoteStep::GitHub,
+            &format!("{} on GitHub", visibility_label(*target).to_lowercase()),
+            "changing",
+            "changed",
+        )],
+        Op::Rename(_) => {
+            let mut steps = vec![step(
+                RemoteStep::GitHub,
+                "rename on GitHub",
+                "renaming",
+                "renamed",
+            )];
+            if matches!(
+                dialog,
+                Some(Dialog::Rename {
+                    checkout: Some(_),
+                    ..
+                })
+            ) {
+                steps.push(step(RemoteStep::Origin, "set origin", "setting", "set"));
+                steps.push(step(
+                    RemoteStep::Move,
+                    "move the checkout",
+                    "moving",
+                    "moved",
+                ));
+            }
+            steps.push(step(
+                RemoteStep::Declaration,
+                "rename the declaration",
+                "rewriting",
+                "rewritten",
+            ));
+            steps
+        }
+        Op::Delete => {
+            let mut steps = vec![step(
+                RemoteStep::GitHub,
+                "delete on GitHub",
+                "deleting",
+                "deleted permanently",
+            )];
+            if let Some(path) = destination
+                .as_deref()
+                .filter(|path| Filesystem.metadata_exists(path).unwrap_or(false))
+            {
+                steps.push(step(
+                    RemoteStep::Checkout,
+                    &format!("remove {}", shown(path, home)),
+                    "removing",
+                    "removed",
+                ));
+            }
+            steps.push(step(
+                RemoteStep::Declaration,
+                "unregister",
+                "unregistering",
+                "unregistered",
+            ));
+            steps
+        }
+        Op::Create { .. } => vec![step(
+            RemoteStep::GitHub,
+            "create on GitHub",
+            "creating",
+            "created",
+        )],
+        Op::Publish {
+            source, register, ..
+        } => {
+            let mut steps = vec![step(
+                RemoteStep::GitHub,
+                "create and push",
+                "publishing",
+                "pushed",
+            )];
+            let canonical = |path: &Path| std::fs::canonicalize(path).unwrap_or(path.to_owned());
+            if let Some(path) = destination
+                .as_deref()
+                .filter(|path| canonical(source) != canonical(path))
+            {
+                steps.push(step(
+                    RemoteStep::Move,
+                    &format!("move into {}", shown(path, home)),
+                    "moving",
+                    "moved",
+                ));
+            }
+            if *register {
+                steps.push(step(
+                    RemoteStep::Declaration,
+                    "register",
+                    "registering",
+                    "registered",
+                ));
+            }
+            steps
+        }
+    }
+}
+
+impl Board {
+    /// Marks the steps before `step` done and `step` running; a step not listed changes nothing.
+    fn reached(&mut self, step: RemoteStep) {
+        if let Some(index) = self
+            .steps
+            .iter()
+            .position(|listed| listed.kind == Some(step))
+        {
+            self.current = self.current.max(index);
+        }
+    }
+
+    /// Takes the action's result: every step done, or the running one failed.
+    fn end(&mut self, result: &Result<Done, ActionError>) {
+        let note = |steps: &mut [Step], kind, text: String| {
+            if let Some(step) = steps.iter_mut().find(|step| step.kind == Some(kind)) {
+                step.done = text;
+            }
+        };
+        self.ended = Some(match result {
+            Ok(done) => {
+                match done {
+                    Done::Archived(..) | Done::Visibility(..) => {
+                        note(&mut self.steps, RemoteStep::GitHub, done.outcome());
+                    }
+                    Done::Renamed(renamed) => {
+                        note(
+                            &mut self.steps,
+                            RemoteStep::GitHub,
+                            format!("renamed to {}", escape(&renamed.reference.path)),
+                        );
+                        if !renamed.redeclared {
+                            note(
+                                &mut self.steps,
+                                RemoteStep::Declaration,
+                                "not declared".to_owned(),
+                            );
+                        }
+                    }
+                    Done::Deleted(deleted) if !deleted.unregistered => {
+                        note(
+                            &mut self.steps,
+                            RemoteStep::Declaration,
+                            "not registered".to_owned(),
+                        );
+                    }
+                    Done::Deleted(_) | Done::Created { .. } => {}
+                }
+                self.current = self.steps.len();
+                Ended::Done
+            }
+            Err(ActionError::Declined | ActionError::Cancelled) => {
+                Ended::Failed("cancelled".to_owned(), None)
+            }
+            Err(ActionError::Failed(error)) => {
+                let (reason, finish) = split_finish(error);
+                Ended::Failed(
+                    escape(reason),
+                    finish.map(|finish| escape(capitalized(finish))),
+                )
+            }
+        });
+    }
+
+    fn segments(&self) -> Vec<Segment> {
+        (0..self.steps.len())
+            .map(|index| match &self.ended {
+                Some(Ended::Done) => Segment::Done,
+                _ if index < self.current => Segment::Done,
+                None if index == self.current => Segment::Running,
+                Some(Ended::Failed(..)) if index == self.current => Segment::Failed,
+                _ => Segment::Pending,
+            })
+            .collect()
+    }
+
+    /// The bar, then one line per step: a mark, the step and its note.
+    fn lines(&self, width: u16) -> Vec<Line<'static>> {
+        let column = self
+            .steps
+            .iter()
+            .map(|step| Line::raw(step.label.as_str()).width())
+            .max()
+            .unwrap_or(0);
+        let segments = self.segments();
+        let mut lines = vec![progress_bar(&segments, width), Line::default()];
+        for (index, (step, &segment)) in self.steps.iter().zip(&segments).enumerate() {
+            let failed = match &self.ended {
+                Some(Ended::Failed(reason, _)) if index == self.current => Some(reason.clone()),
+                _ => None,
+            };
+            let attempted = !matches!(self.ended, Some(Ended::Failed(..))) || index <= self.current;
+            let (mark, style, note) = match segment {
+                Segment::Done => ("✓", focus(), Span::styled(step.done.clone(), dim())),
+                Segment::Running => ("▸", warn(), Span::styled(step.running, warn())),
+                Segment::Failed => (
+                    "✗",
+                    tint(Color::Red),
+                    Span::styled(failed.unwrap_or_default(), tint(Color::Red)),
+                ),
+                Segment::Pending if !attempted => {
+                    ("·", dim(), Span::styled("not attempted", dim()))
+                }
+                Segment::Pending => ("·", dim(), Span::raw("")),
+            };
+            let padding = column.saturating_sub(Line::raw(step.label.as_str()).width());
+            let label = format!("{}{}  ", step.label, " ".repeat(padding));
+            lines.push(Line::from(vec![
+                Span::styled(format!("{mark} "), style),
+                if segment == Segment::Pending {
+                    Span::styled(label, dim())
+                } else {
+                    Span::raw(label)
+                },
+                note,
+            ]));
+        }
+        if let Some(Ended::Failed(_, Some(finish))) = &self.ended {
+            lines.extend([Line::default(), Line::raw(finish.clone())]);
+        }
+        lines
+    }
+
+    /// The right of the title: the steps done of all, or that the action failed.
+    fn count(&self) -> String {
+        match self.ended {
+            Some(Ended::Failed(..)) => "failed".to_owned(),
+            _ => format!("{} / {}", self.current, self.steps.len()),
+        }
+    }
+}
+
+/// The service ends a failure after a change with `; finish with …`, the command that finishes
+/// the local side. Splits off that part, when there is one.
+fn split_finish(error: &str) -> (&str, Option<&str>) {
+    match error.find("; finish with") {
+        Some(at) => (&error[..at], Some(&error[at + "; ".len()..])),
+        None => (error, None),
+    }
+}
+
+/// `text` with its first character in upper case.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// The Job popup of the running or finished GitHub action: its title, its body and whether
+/// the action has ended.
+pub(super) fn board(
+    session: &InventorySession,
+    width: u16,
+) -> Option<([String; 2], Paragraph<'static>, bool)> {
+    let board = session
+        .github
+        .job
+        .as_ref()
+        .map(|job| &job.board)
+        .or(session.github.outcome.as_ref())?;
+    Some((
+        [board.title.clone(), board.count()],
+        Paragraph::new(board.lines(width)).wrap(Wrap { trim: false }),
+        board.ended.is_some(),
+    ))
 }
 
 fn verb(op: &Op) -> &'static str {
@@ -1046,10 +1438,11 @@ fn verb(op: &Op) -> &'static str {
     }
 }
 
-/// Runs `op` off the UI loop; the status line shows it until `poll` reports the outcome.
-/// Returns whether it started.
+/// Runs `op` off the UI loop in the Job popup, which shows its steps until `poll` reports the
+/// outcome. Returns whether it started.
 fn start(
     session: &mut InventorySession,
+    selection: &mut Selection,
     reference: RepositoryRef,
     op: Op,
     dialog: Option<Dialog>,
@@ -1060,20 +1453,29 @@ fn start(
     }
     let identity = reference.identity();
     let status = format!(
-        "{} {} on {}… · quitting waits for it",
+        "{} {} on {}…",
         verb(&op),
         escape(&reference.path),
         escape(&reference.host)
     );
+    let (action, noun, done) = names(&op);
+    let board = Board {
+        title: format!("{action} · {}", escape(&reference.path)),
+        steps: steps(session, &reference, &op, dialog.as_ref()),
+        current: 0,
+        ended: None,
+    };
+    let path = reference.path.clone();
     let publish = matches!(op, Op::Publish { .. });
     let clone = matches!(op, Op::Create { clone: true, .. });
     let config = session.config.clone();
     let config_path = session.config_path.clone();
     let home = session.home.clone();
+    let (sender, steps) = mpsc::channel();
     let handle = std::thread::spawn(move || {
         let providers = ConfiguredProviders::from_config(&config)?;
         let store = CommandConfigStore::quiet();
-        let mut unattended = Unattended;
+        let mut unattended = Unattended(sender);
         match op {
             Op::Archive(archived) => remote::archive(&config, &providers, &reference, archived)
                 .map(|mutation| Done::Archived(archived, mutation)),
@@ -1129,11 +1531,12 @@ fn start(
                 visibility,
                 description,
                 register,
-            } => remote::publish_into_root(
+            } => remote::publish_into_root_reporting(
                 &config,
                 &providers,
                 &NativeGit,
                 &Filesystem,
+                &mut unattended,
                 &reference,
                 visibility,
                 description.as_deref(),
@@ -1141,9 +1544,10 @@ fn start(
                 &home,
             )
             .and_then(|destination| {
-                remote::settle_published(
+                remote::settle_published_reporting(
                     &store,
                     &Shell,
+                    &mut unattended,
                     &config_path,
                     &reference.identity(),
                     register,
@@ -1155,16 +1559,103 @@ fn start(
             .map(|()| Done::Created { register }),
         }
     });
+    selection.close_popups(session);
+    selection.job = true;
+    selection.batch_fresh = true;
+    session.github.outcome = None;
     session.github.job = Some(Job {
-        identity,
+        path,
         status,
-        handle,
-        dialog,
-        publish,
-        clone,
-        close: None,
+        noun,
+        refusal: format!("! {action} finishes once GitHub has {done}"),
+        board,
+        kind: Kind::GitHub(Box::new(GitHub {
+            identity,
+            handle,
+            steps,
+            changed: false,
+            dialog,
+            publish,
+            clone,
+            close: None,
+        })),
     });
     true
+}
+
+/// Deletes the confirmed branch off the UI loop in the Job popup, which keeps the outcome until
+/// it closes. A push asks for nothing: Git runs it without a terminal.
+pub(super) fn delete_branch(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    target: BranchDeletion,
+) {
+    let listed = target.listed();
+    let shown = escape(&listed);
+    let (label, status) = match &target.remote {
+        Some(remote) => (
+            format!("delete {shown} on {}", escape(remote)),
+            format!("Deleting remote branch {shown}…"),
+        ),
+        None => (
+            format!("delete {shown}"),
+            format!("Deleting branch {shown}…"),
+        ),
+    };
+    let board = Board {
+        title: format!("Delete branch · {shown}"),
+        steps: vec![Step {
+            kind: None,
+            label,
+            running: "deleting",
+            done: "deleted".to_owned(),
+        }],
+        current: 0,
+        ended: None,
+    };
+    let deletion = target.clone();
+    let handle = std::thread::spawn(move || branches::delete(&NativeGit, &deletion));
+    selection.close_popups(session);
+    selection.job = true;
+    selection.batch_fresh = true;
+    session.github.outcome = None;
+    session.github.job = Some(Job {
+        path: listed,
+        status,
+        noun: "branch delete",
+        refusal: branch_refusal(&target),
+        board,
+        kind: Kind::Branch(handle, target),
+    });
+}
+
+/// What Esc answers while a branch delete runs.
+fn branch_refusal(target: &BranchDeletion) -> String {
+    let done = if target.remote.is_some() {
+        "pushed"
+    } else {
+        "deleted it"
+    };
+    format!("! Delete branch finishes once Git has {done}")
+}
+
+/// The status line of a finished branch delete.
+fn branch_report(target: &BranchDeletion, result: &Result<(), DeleteError>) -> String {
+    let shown = escape(target.listed());
+    match result {
+        Ok(()) if target.remote.is_some() => format!("Deleted remote branch {shown}"),
+        Ok(()) => format!("Deleted branch {shown}"),
+        Err(DeleteError::Changed) => {
+            format!("! Delete: {shown} changed since the popup opened · nothing deleted")
+        }
+        Err(DeleteError::Failed(reason)) => format!("! Delete failed: {}", escape(reason)),
+    }
+}
+
+fn joined_branch(handle: JoinHandle<Result<(), DeleteError>>) -> Result<(), DeleteError> {
+    handle
+        .join()
+        .unwrap_or_else(|_| Err(DeleteError::Failed("the delete panicked".to_owned())))
 }
 
 /// The status line of the running action.
@@ -1187,19 +1678,48 @@ fn report(identity: &str, result: &Result<Done, ActionError>, publish: bool) -> 
 /// the clone batch Add uses.
 pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
     poll_owners(session, selection);
-    if !session
-        .github
-        .job
-        .as_ref()
-        .is_some_and(|job| job.handle.is_finished())
-    {
+    let Some(job) = session.github.job.as_mut() else {
+        return;
+    };
+    let finished = match &mut job.kind {
+        Kind::GitHub(action) => {
+            receive(&action.steps, &mut action.changed, &mut job.board);
+            action.handle.is_finished()
+        }
+        Kind::Branch(handle, _) => handle.is_finished(),
+    };
+    if !finished {
         return;
     }
-    let job = session.github.job.take().expect("a finished job");
+    let Job {
+        mut board, kind, ..
+    } = session.github.job.take().expect("a finished job");
+    let mut job = match kind {
+        Kind::GitHub(action) => *action,
+        Kind::Branch(handle, target) => {
+            let result = joined_branch(handle);
+            session.message = Some(branch_report(&target, &result));
+            board.ended = Some(match result {
+                Ok(()) => {
+                    board.current = board.steps.len();
+                    Ended::Done
+                }
+                Err(DeleteError::Changed) => Ended::Failed(
+                    "changed since the popup opened · nothing deleted".to_owned(),
+                    None,
+                ),
+                Err(DeleteError::Failed(reason)) => Ended::Failed(escape(reason), None),
+            });
+            session.github.outcome = Some(board);
+            return;
+        }
+    };
     let result = job
         .handle
         .join()
         .unwrap_or_else(|_| Err(ActionError::Failed("the action panicked".to_owned())));
+    // The last steps can arrive after the check above.
+    receive(&job.steps, &mut job.changed, &mut board);
     let known = session
         .github
         .known
@@ -1210,9 +1730,13 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
         Ok(Done::Visibility(visibility, _)) => known.1 = Some(*visibility),
         _ => {}
     }
+    let mut refused = false;
     let mut message = match (&result, job.dialog) {
-        // A refused form comes back with what was typed and the whole reason.
-        (Err(ActionError::Failed(error)), Some(mut dialog)) if selection.github.is_none() => {
+        // A form refused before any change, by the checks or by GitHub itself, comes back
+        // with what was typed and the whole reason, in place of the Job popup.
+        (Err(ActionError::Failed(error)), Some(mut dialog))
+            if !github_changed(&result, job.changed) && selection.github.is_none() =>
+        {
             if let Dialog::Repository(Form { rejected, .. })
             | Dialog::Publish { rejected, .. }
             | Dialog::Rename { rejected, .. } = &mut dialog
@@ -1220,6 +1744,8 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
                 *rejected = Some(error.clone());
             }
             selection.github = Some(dialog);
+            selection.job = false;
+            refused = true;
             session.problems.record("github", escape(error));
             format!("{}: failed, the form shows why", escape(&job.identity))
         }
@@ -1238,15 +1764,47 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
         message = session.close_removed(message, checkout);
     }
     session.message = Some(message);
+    if !refused {
+        board.end(&result);
+        session.github.outcome = Some(board);
+    }
     // A failure can follow a change on GitHub, so the rows are read again either way.
     refresh(session);
     if session.remote.enabled() {
         session.remote.refresh();
     }
+    // Keys typed during the checks never resubmit the reopened form unseen.
+    if refused {
+        super::discard_input();
+    }
     if let Ok(Done::Created { register }) = result
         && !job.publish
     {
         clone_created(session, selection, &job.identity, job.clone, register);
+    }
+}
+
+/// Marks the steps the action has reached, and whether one follows the GitHub step.
+fn receive(steps: &mpsc::Receiver<RemoteStep>, changed: &mut bool, board: &mut Board) {
+    for step in steps.try_iter() {
+        *changed |= past_github(step);
+        board.reached(step);
+    }
+}
+
+/// GitHub's step comes first and the service reports the next one only once GitHub has
+/// changed, so any other step means a change remains even if the action then fails.
+fn past_github(step: RemoteStep) -> bool {
+    step != RemoteStep::GitHub
+}
+
+/// GitHub has changed: the action succeeded, reported a step `past` GitHub's, or failed with
+/// the command that finishes the local side.
+fn github_changed(result: &Result<Done, ActionError>, past: bool) -> bool {
+    past || match result {
+        Ok(_) => true,
+        Err(ActionError::Failed(error)) => split_finish(error).1.is_some(),
+        Err(ActionError::Declined | ActionError::Cancelled) => false,
     }
 }
 
@@ -1355,29 +1913,51 @@ fn clone_created(
     }
 }
 
-/// A confirmed action always finishes: quitting waits for the running one and prints its
-/// outcome, so a rename or delete is never cut between GitHub and the checkout.
+/// A confirmed action always finishes: leaving the screen while one runs waits for it and
+/// prints its outcome, so a rename or delete is never cut between GitHub and the checkout.
 pub(super) fn finish(session: &mut InventorySession) {
     let Some(job) = session.github.job.take() else {
         return;
     };
-    if !job.handle.is_finished() {
-        eprintln!(
-            "lager: waiting for the GitHub action on {} to finish…",
-            escape(&job.identity)
+    let finished = match &job.kind {
+        Kind::GitHub(action) => action.handle.is_finished(),
+        Kind::Branch(handle, _) => handle.is_finished(),
+    };
+    // A closed terminal fails the write; the job is still waited for.
+    if !finished {
+        let _ = writeln!(
+            std::io::stderr(),
+            "lager: waiting for the {} of {} to finish…",
+            job.noun,
+            escape(&job.path)
         );
     }
-    let result = job
-        .handle
-        .join()
-        .unwrap_or_else(|_| Err(ActionError::Failed("the action panicked".to_owned())));
-    let mut message = report(&job.identity, &result, job.publish);
-    if let Some(checkout) = removed(&job.close, &result) {
-        message = session.close_removed(message, checkout);
-    }
+    let (message, completed) = match job.kind {
+        Kind::GitHub(action) => {
+            let result = action
+                .handle
+                .join()
+                .unwrap_or_else(|_| Err(ActionError::Failed("the action panicked".to_owned())));
+            let changed = action.changed || action.steps.try_iter().any(past_github);
+            let mut message = report(&action.identity, &result, action.publish);
+            if let Some(checkout) = removed(&action.close, &result) {
+                message = session.close_removed(message, checkout);
+            }
+            (message, github_changed(&result, changed))
+        }
+        Kind::Branch(handle, target) => {
+            let result = joined_branch(handle);
+            (branch_report(&target, &result), result.is_ok())
+        }
+    };
     // The status line marks a failure with `!`; on stderr the `lager:` prefix stands alone.
     let message = message.strip_prefix("! ").unwrap_or(&message);
-    eprintln!("lager: {message}");
+    let suffix = if completed {
+        " · completed changes remain"
+    } else {
+        ""
+    };
+    let _ = writeln!(std::io::stderr(), "lager: {message}{suffix}");
 }
 
 /// The session record to close once a delete has removed its checkout.
@@ -1457,7 +2037,7 @@ pub(super) fn key(
                                 };
                                 form.rejected = None;
                                 let dialog = selection.github.take();
-                                start(session, reference, op, dialog);
+                                start(session, selection, reference, op, dialog);
                             }
                             Err(error) => form.rejected = Some(error.to_string()),
                         }
@@ -1546,7 +2126,7 @@ pub(super) fn key(
                         };
                         *rejected = None;
                         let dialog = selection.github.take();
-                        start(session, reference, op, dialog);
+                        start(session, selection, reference, op, dialog);
                     }
                     Ok(_) => *rejected = Some("one repository, no wildcards".to_owned()),
                     Err(error) => *rejected = Some(error.to_string()),
@@ -1583,7 +2163,7 @@ pub(super) fn key(
                 let (reference, name) = (reference.clone(), text.as_str().to_owned());
                 *rejected = None;
                 let dialog = selection.github.take();
-                start(session, reference, Op::Rename(name), dialog);
+                start(session, selection, reference, Op::Rename(name), dialog);
             }
             None => {
                 text.edit(key);
@@ -1600,7 +2180,7 @@ pub(super) fn key(
             Some(Action::Accept) if *confirm => {
                 let (reference, target) = (reference.clone(), *target);
                 selection.github = None;
-                start(session, reference, Op::Visibility(target), None);
+                start(session, selection, reference, Op::Visibility(target), None);
             }
             Some(Action::Accept | Action::Cancel) => {
                 let what = visibility_label(*target);
@@ -2198,5 +2778,96 @@ fn draw_form(frame: &mut ratatui::Frame<'_>, form: &Form, session: &InventorySes
                 frame.render_widget(Paragraph::new(line), area);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{
+        ActionError, BranchDeletion, branch_refusal, capitalized, github_changed, split_finish,
+    };
+
+    #[test]
+    fn a_failure_naming_its_finish_command_means_github_changed() {
+        let created = Err(ActionError::Failed(
+            "created github.com/org/demo; push failed: rejected; origin is not set; \
+             finish with: set origin, push, then `lager register github.com/org/demo`"
+                .to_owned(),
+        ));
+        assert!(github_changed(&created, false));
+        let refused = Err(ActionError::Failed(
+            "HTTP 403: Must have admin rights".to_owned(),
+        ));
+        assert!(!github_changed(&refused, false));
+        assert!(github_changed(&refused, true));
+        assert!(!github_changed(&Err(ActionError::Cancelled), false));
+    }
+
+    #[test]
+    fn esc_during_a_branch_delete_says_what_git_finishes() {
+        let local = BranchDeletion {
+            checkout: PathBuf::from("/home/repos/org/core"),
+            name: "feat/x".to_owned(),
+            remote: None,
+            commit: "0123456".to_owned(),
+            count: 0,
+            commits: Vec::new(),
+        };
+        assert_eq!(
+            branch_refusal(&local),
+            "! Delete branch finishes once Git has deleted it"
+        );
+        let remote = BranchDeletion {
+            remote: Some("origin".to_owned()),
+            ..local
+        };
+        assert_eq!(
+            branch_refusal(&remote),
+            "! Delete branch finishes once Git has pushed"
+        );
+    }
+
+    #[test]
+    fn a_failure_after_a_change_splits_off_the_command_that_finishes_it() {
+        let deleted = "deleted github.com/org/demo; local removal failed: local state changed; \
+             /home/repos/org/demo and its declaration remain; \
+             finish with `lager remove github.com/org/demo --unregister`";
+        let (reason, finish) = split_finish(deleted);
+        assert_eq!(
+            reason,
+            "deleted github.com/org/demo; local removal failed: local state changed; \
+             /home/repos/org/demo and its declaration remain"
+        );
+        assert_eq!(
+            finish.map(capitalized).as_deref(),
+            Some("Finish with `lager remove github.com/org/demo --unregister`")
+        );
+
+        let renamed = "renamed github.com/org/demo to github.com/org/demo-cli; \
+             origin set to git@github.com:org/demo-cli.git; moving the checkout failed: busy; \
+             GitHub redirects the old URL meanwhile; finish with: move /home/repos/org/demo to \
+             /home/repos/org/demo-cli, then replace github.com/org/demo with \
+             github.com/org/demo-cli in /home/config.toml";
+        let (reason, finish) = split_finish(renamed);
+        assert_eq!(
+            reason,
+            "renamed github.com/org/demo to github.com/org/demo-cli; \
+             origin set to git@github.com:org/demo-cli.git; moving the checkout failed: busy; \
+             GitHub redirects the old URL meanwhile"
+        );
+        assert_eq!(
+            finish.map(capitalized).as_deref(),
+            Some(
+                "Finish with: move /home/repos/org/demo to /home/repos/org/demo-cli, then \
+                 replace github.com/org/demo with github.com/org/demo-cli in /home/config.toml"
+            )
+        );
+
+        assert_eq!(
+            split_finish("already exists on github.com"),
+            ("already exists on github.com", None)
+        );
     }
 }

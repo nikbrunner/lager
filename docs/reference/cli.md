@@ -347,14 +347,14 @@ choices; pass them to `lager create`. Clone shows the checkout path, and
 Register declares the repository.
 With Remote ticked, Enter creates the repository on GitHub with the same checks
 as `lager create`, so a template that is not `owner/name` or that GitHub cannot
-read comes back in the form as `Rejected: …` before anything is created. It
-then clones the repository, registers it, or both, through the batch Add uses;
-with neither ticked it only creates. That batch closes any popup opened while
-GitHub worked. Every GitHub line, Description, Visibility, README, .gitignore,
-License, Template, Clone and Register, needs Remote and reads `needs Remote`
-while it is off. Without Remote the title reads `local only`, and Enter runs
-`git init` at `<root>/<owner>/<name>`, which the form shows as `git init at
-PATH`; the status line reads `Created OWNER/NAME at PATH`. The new repository
+read comes back in the form as `Rejected: …` before anything is created. The
+create runs in the Job popup, as every GitHub action does (see below); it then
+clones the repository, registers it, or both, through the batch Add uses, which
+takes over the same popup; with neither ticked it only creates. Every GitHub
+line, Description, Visibility, README, Clone and Register, needs Remote and
+reads `needs Remote` while it is off. Without Remote the title reads `local only`, and Enter runs `git init` at
+`<root>/<owner>/<name>`, which the form shows as `git init at PATH`; the status
+line reads `Created OWNER/NAME at PATH`. The new repository
 has no origin and no registration, so discovery shows it as an unregistered row
 with `No origin`, and `r p` publishes it later. Without a `github` provider
 that allows create, Remote is unticked and dimmed with `no GitHub provider` or
@@ -374,8 +374,7 @@ without a leading `-`, not `.` or `..` and not ending in `.git`. Anything else
 is refused in the form, `Rejected: owner: …` or `Rejected: name: …`, before Git
 or GitHub is touched. A local create refuses a path that already holds anything,
 a file included, with `Rejected: destination already exists`, and leaves it as
-it is. While a batch or a GitHub action runs, Create repository… is unavailable
-with that reason.
+it is.
 `r` opens Remote, `Remote · <row>` with the row's host on the right: five lines,
 each with a fixed letter, its value on the right, or the reason it is refused,
 dimmed. `j`/`k` select a line, Enter runs it, and Esc or `q` closes the popup.
@@ -416,6 +415,36 @@ forms and confirmations, and the Create repository and Publish to GitHub
 forms, change nothing on GitHub until their choice is made; Esc closes them
 with `<Action> cancelled · nothing changed`. After a rename, GitHub redirects
 the old URL to the new name.
+A confirmed GitHub action runs in the Job popup: archive, visibility, rename,
+the GitHub delete, publish, and the GitHub step of Create repository. Its title
+reads `<Action> · OWNER/NAME`, such as `Delete · org/tool`, with the steps done
+of all on the right, `1 / 3`, or `failed` once a step fails. Below a progress
+bar of one segment per step it lists the steps in order, each marked `✓` done,
+`▸` running or `·` not yet reached, with a note on the right. Archive,
+visibility and create have one step on GitHub. A rename renames on GitHub, sets
+origin and moves the checkout when there is one, and renames the declaration. A
+delete deletes on GitHub, removes the checkout when there is one, and
+unregisters. A publish creates and pushes, moves the folder into root unless it
+already sits at its checkout path, and registers when Register is ticked. The
+checks before the first change count as the first step running. While the
+action runs, the header reads `JOB`, the status line `<Verbing> OWNER/NAME on
+HOST…`, and the popup takes every key and shows no key row: Esc answers on the
+status line, such as `! Delete finishes once GitHub has deleted`, and the popup
+stays, since the action cannot stop between GitHub and the checkout. A
+confirmed GitHub action and a branch delete always finish ([ADR
+3](../adr/0003-a-confirmed-github-action-finishes.md)). A form whose action
+fails before GitHub has changed, at its checks or at the call to GitHub itself,
+closes the popup and comes back with `Rejected: …` and what was typed. When the
+action ends, the header reads `RESULTS`, the status line its outcome, and the
+popup stays until Enter or Esc closes it; keys typed while it ran are
+discarded. A failed step reads `✗` with its reason in red, the steps after it
+read `not attempted`, and when GitHub has changed already a line below names
+the command that finishes the local side, such as ``Finish with `lager remove
+github.com/org/tool --unregister` ``; the failure is listed as a problem.
+Ctrl-C leaves the screen at once and exits `130`: the action still finishes,
+and lager prints `lager: waiting for the <action> of OWNER/NAME to finish…` and
+then the outcome on stderr, followed by `· completed changes remain` when the
+action succeeded or failed after GitHub had changed.
 `w` or Worktrees & branches … opens the worktrees and branches of the current
 row's checkout on the Worktrees tab; `b` or … on Local opens the same popup on
 the Local tab. Marks are not used. On a worktree row both open the popup of its
@@ -487,16 +516,30 @@ commits and `… and N more`. With such commits the popup adds `Accept losing N
 commits`, which follows the losses rule of the Delete popup; Enter is refused
 with `! Delete: tick Accept losing N commits first` until it is ticked. A local
 branch is deleted with `git branch -D`, since the popup counted what it loses.
-Enter reads the branch again first, on Local and on Remote, and a branch that
-points at another commit or holds more commits alone than the popup opened with
-stays: `! Delete: BRANCH changed since the popup opened · nothing deleted`. On
-Remote, Enter then runs `git push --delete` with
-`--force-with-lease` at the commit the remote-tracking branch showed, with no
-terminal for Git to ask for credentials on: `Deleted remote branch
-REMOTE/BRANCH`. When the remote branch moved since the last fetch, Git rejects
-the push and nothing is deleted. A Git command that fails reports its reason on
-the status line, such as `! Delete failed: ! [rejected] (delete) -> BRANCH
-(stale info)`.
+Enter runs the delete in the Job popup, titled `Delete branch · BRANCH` as the
+tab lists the branch, with one step: `delete BRANCH` on Local, `delete
+REMOTE/BRANCH on REMOTE` on Remote. The delete reads the branch again first, on
+Local and on Remote, and a branch that points at another commit or holds more
+commits alone than the popup opened with stays: the step reads `✗` with
+`changed since the popup opened · nothing deleted`, the status line `! Delete:
+BRANCH changed since the popup opened · nothing deleted`. On Remote, the delete
+then runs `git push --delete` with `--force-with-lease` at the commit the
+remote-tracking branch showed, with no terminal for Git to ask for credentials
+on. While it runs, the header reads `JOB`, the status line `Deleting branch
+BRANCH…` or `Deleting remote branch REMOTE/BRANCH…`, and the popup takes every
+key: Esc answers `! Delete branch finishes once Git has pushed` on Remote and
+`! Delete branch finishes once Git has deleted it` on Local, and the popup
+stays: there is no cancel, since a push may have reached the remote already. A
+deleted branch's step reads `✓` with `deleted`, the status line `Deleted branch
+BRANCH` or `Deleted remote branch REMOTE/BRANCH`. When the remote branch moved
+since the last fetch, Git rejects the push and nothing is deleted. A Git command
+that fails shows its reason at the step and on the status line, such as
+`! Delete failed: ! [rejected] (delete) -> BRANCH (stale info)`. The outcome
+stays until Enter or Esc, which shows the tab again, read anew; a fetch that
+ended meanwhile reports then. Ctrl-C while the delete runs exits `130` once it
+finishes: lager prints `lager: waiting for the branch delete of BRANCH to
+finish…`, then the outcome on stderr, followed by `· completed changes remain`
+when the branch is gone.
 
 The footer of each tab shows the hints that fit the popup, in order, and drops
 the rest from its end; help lists every key.
@@ -531,9 +574,9 @@ row's checkout. The program is `lazygit` from `PATH`; marks are not used. When
 lazygit exits, whatever its status, the inventory takes the terminal back and
 observes that row's branch and changes again, without scanning the other rows;
 the cursor stays on the row. A row without a checkout (missing, remote only,
-wildcard pattern, unreadable) reports `Open lazygit unavailable: …`, a running
-batch reports `a batch is running`, and without `lazygit` on `PATH` the status
-line reads `lazygit not found on PATH`. None of these starts a process.
+wildcard pattern, unreadable) reports `Open lazygit unavailable: …`, and
+without `lazygit` on `PATH` the status line reads `lazygit not found on PATH`.
+Neither starts a process.
 `R` (Register / unregister in the palette) acts on the marked rows, hidden
 ones included, or on the current row when nothing is marked. It registers or
 unregisters each target and changes the configuration only, through the same
@@ -649,7 +692,8 @@ GitHub is ticked. A row whose checkout sits away from its configured destination
 shows GitHub dim with `checkout is not at its configured destination`, since the
 GitHub delete removes only the checkout at the destination; Space on it repeats
 the reason, and Delete everywhere… opens the popup with the row's own first tick
-and the reason on the status line.
+and the reason on the status line. Once the name matches, Enter runs the delete
+in the Job popup, which shows its steps and has no cancel.
 Worktree runs the guards of [`worktree remove`](#worktree-remove) and removes
 the worktree as that command does, its branch kept; a worktree with losses needs
 Accept losing ticked, and a blocker reports `Delete unavailable: REASON`. `Close
@@ -695,11 +739,15 @@ Originless rows, patterns, and conflicting, unreadable or unobserved
 destinations have no place to delete. A deletion whose configuration write then fails reports
 `removed` in the disk cell and `write failed` in the registration cell; the checkout
 is not restored.
-While a batch runs, its progress popup takes every key: the header reads
-`BATCH`, the status line `Batch running`, the popup's title counts the targets
-done as `n / m`, and the targets not yet attempted are dimmed. A target is never
-interrupted midway: keys typed while it runs are read once it has finished,
-before the next target starts. Esc stops the batch before its next target:
+A batch runs in the Job popup, which keeps the batch's table under the progress
+bar, titled `Batch / <action>`. While a batch runs, the popup takes every key:
+the header reads `JOB`, the status line `Batch running`, the popup's title
+counts the targets done as `n / m`, and the targets not yet attempted are
+dimmed. A progress bar above the table holds one segment per target: `█` done
+or a no-op, `▒` failed or blocked (red), `░` not attempted, and the running
+target's segment pulses between `▒` and `░`. A target is never interrupted
+midway: keys typed while it runs are read once it has finished, before the next
+target starts. Esc stops the batch before its next target:
 completed targets keep their outcomes, the rest stay `UNATTEMPTED`, the
 inventory refreshes, and the cancellation is not a problem. Esc and the key
 typed after it while a target runs arrive from the terminal as one Alt+key; the
@@ -801,7 +849,6 @@ The inventory stays open in these cases:
 | --- | --- | --- |
 | The row has no checkout, or Git cannot name its repository | `Open session unavailable: REASON`, such as `no checkout at the destination` | No |
 | Another session is opening | `Open session unavailable: a session is opening` | No |
-| A batch or a GitHub action is running | `Open session unavailable: a batch is running` or `a GitHub action is running` | No |
 | Rex is missing or stopped | `Open session unavailable: REASON` | No |
 | A call fails on a running Rex, or the session record cannot be read or written | `! Open session failed: REASON` | Yes |
 

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::{self, IsTerminal, Stdout};
+use std::io::{self, IsTerminal, Stdout, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
@@ -136,7 +136,11 @@ pub fn run(config_path: &Path, args: InventoryArgs, interrupted: impl Fn() -> Op
     // The terminal is restored before the session waits for background work to end.
     drop(terminal);
     if session.running() || session.batch_cancelled() {
-        eprintln!("\nlager: batch interrupted; completed changes remain");
+        // A closed terminal fails the write; the background work is still waited for.
+        let _ = writeln!(
+            io::stderr(),
+            "\nlager: batch interrupted; completed changes remain"
+        );
     }
     session.stop_background();
     session.finish_open();
@@ -1173,6 +1177,11 @@ impl InventorySession {
         self.batch.as_ref().is_some_and(|batch| !batch.finished())
     }
 
+    /// A batch, a GitHub action or a branch delete runs in the Job popup.
+    fn job_running(&self) -> bool {
+        self.running() || self.github.running()
+    }
+
     /// Why no batch can start now: one is running, or a GitHub action may move what it touches.
     fn batch_blocked(&self) -> Option<&'static str> {
         if self.running() {
@@ -1572,7 +1581,7 @@ impl TerminalSession {
                 return code;
             }
             session.receive_events();
-            if session.farewell.is_some() && !session.running() {
+            if session.farewell.is_some() && !session.job_running() && !session.github.shown() {
                 return quit(session);
             }
             github::poll(session, &mut selection);
@@ -1658,16 +1667,20 @@ impl TerminalSession {
                 discard_input();
                 held = None;
             }
-            // A batch's outcome closes only on a key typed once it is on screen.
-            if selection.view() == View::Batch
-                && !session.running()
+            // A job's outcome closes only on a key typed once it is on screen.
+            if selection.view() == View::Job
+                && !session.job_running()
                 && std::mem::take(&mut selection.batch_fresh)
             {
                 discard_input();
                 held = None;
             }
             if let Err(error) = self.draw_report(&report, &visible_rows, session, &mut selection) {
-                eprintln!("lager: terminal render failed: {}", escape(error));
+                let _ = writeln!(
+                    io::stderr(),
+                    "lager: terminal render failed: {}",
+                    escape(error)
+                );
                 // A closed terminal fails the draw around the moment its SIGHUP lands.
                 return interrupted().unwrap_or(1);
             }
@@ -1722,22 +1735,26 @@ impl TerminalSession {
                             key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
                         }
                         match session.bindings.action(mode, key) {
-                            // A running batch's popup takes every key: a key that quits the
-                            // table never cancels it.
+                            // A running job's popup takes every key: a key that quits the
+                            // table never cancels it. A GitHub action or a branch delete has
+                            // no cancel.
                             Some(Action::Cancel)
-                                if view == View::Batch
-                                    && session.running()
+                                if view == View::Job
+                                    && session.job_running()
                                     && session.bindings.action(Mode::Normal, key)
                                         != Some(Action::Quit) =>
                             {
-                                session.cancel_batch();
+                                match session.github.refusal() {
+                                    Some(refusal) => session.message = Some(refusal),
+                                    None => session.cancel_batch(),
+                                }
                             }
                             Some(
                                 action @ (Action::Up
                                 | Action::Down
                                 | Action::PageUp
                                 | Action::PageDown),
-                            ) if view == View::Batch => {
+                            ) if view == View::Job => {
                                 let limit = self.batch_scroll_limit(session);
                                 let scroll = selection.batch_scroll;
                                 selection.batch_scroll = match action {
@@ -1747,10 +1764,10 @@ impl TerminalSession {
                                     _ => scroll.saturating_add(10).min(limit),
                                 };
                             }
-                            _ if view == View::Batch && session.running() => {}
-                            // Quitting waits for a running batch, even one started under another
-                            // popup.
-                            Some(Action::Quit) if session.running() => {}
+                            _ if view == View::Job && session.job_running() => {}
+                            // Quitting waits for a running job, even a batch started under
+                            // another popup.
+                            Some(Action::Quit) if session.job_running() => {}
                             Some(Action::Quit) => return quit(session),
                             // The Delete popup of a worktree replaces the Worktrees popup until
                             // it closes.
@@ -2172,8 +2189,10 @@ impl TerminalSession {
                                     .saturating_add(page)
                                     .min(self.preview_scroll_limit(&selection, session));
                             }
-                            Some(Action::Cancel | Action::Accept) if view == View::Batch => {
-                                selection.batch = false;
+                            Some(Action::Cancel | Action::Accept) if view == View::Job => {
+                                selection.job = false;
+                                session.github.close_outcome();
+                                worktrees::restore(&mut selection);
                             }
                             Some(Action::Cancel | Action::Accept) if view == View::Inspect => {
                                 selection.close_inspection();
@@ -2285,13 +2304,21 @@ impl TerminalSession {
                     }
                     Ok(_) => {}
                     Err(error) => {
-                        eprintln!("lager: terminal input failed: {}", escape(error));
+                        let _ = writeln!(
+                            io::stderr(),
+                            "lager: terminal input failed: {}",
+                            escape(error)
+                        );
                         return 1;
                     }
                 },
                 Ok(false) => {}
                 Err(error) => {
-                    eprintln!("lager: terminal input failed: {}", escape(error));
+                    let _ = writeln!(
+                        io::stderr(),
+                        "lager: terminal input failed: {}",
+                        escape(error)
+                    );
                     return 1;
                 }
             }
@@ -2371,6 +2398,9 @@ impl TerminalSession {
     }
 
     fn batch_scroll_limit(&self, session: &InventorySession) -> u16 {
+        if session.github.shown() {
+            return 0;
+        }
         session.batch.as_ref().map_or(0, |batch| {
             let area = self.area();
             popup_scroll_limit(
@@ -2541,7 +2571,7 @@ impl TerminalSession {
                         &format!(
                             "{} · {} {}{}{problems}",
                             match (view, &shown.worktrees) {
-                                (View::Batch, _) if session.running() => "BATCH".to_owned(),
+                                (View::Job, _) if session.job_running() => "JOB".to_owned(),
                                 (View::Worktrees | View::WorktreeBlocked, Some(popup)) => {
                                     popup.label().to_uppercase()
                                 }
@@ -2970,8 +3000,29 @@ impl TerminalSession {
                             );
                         }
                     }
-                    View::Batch => {
-                        if let Some(batch) = &session.batch {
+                    View::Job => {
+                        let close = || {
+                            [Action::Accept, Action::Cancel]
+                                .map(|action| {
+                                    first_key_hint(bindings, Mode::Inspection, action, "close")
+                                })
+                                .into_iter()
+                                .filter(|hint| !hint.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" · ")
+                        };
+                        if let Some(([title, count], body, ended)) =
+                            github::board(session, popup_body_width(area, WIDE_POPUP))
+                        {
+                            draw_titled_popup(
+                                frame,
+                                frame.area(),
+                                WIDE_POPUP,
+                                [&title, &count],
+                                body,
+                                if ended { close() } else { String::new() },
+                            )
+                        } else if let Some(batch) = &session.batch {
                             draw_titled_popup(
                                 frame,
                                 frame.area(),
@@ -2983,19 +3034,7 @@ impl TerminalSession {
                                 batch_widget(batch, popup_body_width(area, WIDE_POPUP))
                                     .scroll((shown.batch_scroll, 0)),
                                 if batch.finished() {
-                                    [Action::Accept, Action::Cancel]
-                                        .map(|action| {
-                                            first_key_hint(
-                                                bindings,
-                                                Mode::Inspection,
-                                                action,
-                                                "close",
-                                            )
-                                        })
-                                        .into_iter()
-                                        .filter(|hint| !hint.is_empty())
-                                        .collect::<Vec<_>>()
-                                        .join(" · ")
+                                    close()
                                 } else {
                                     batch_cancel_keys(bindings)
                                         .first()
@@ -3161,7 +3200,7 @@ enum View {
     Filter,
     Problems,
     Preview,
-    Batch,
+    Job,
     Help,
     AddInput,
     AddPreview,
@@ -3194,7 +3233,7 @@ impl View {
             Self::Delete | Self::DeleteName => "DELETE",
             Self::AddInput | Self::AddPreview => "ADD",
             Self::Worktrees | Self::WorktreeBlocked => "WORKTREES",
-            Self::Batch => "RESULTS",
+            Self::Job => "RESULTS",
             Self::Help => "HELP",
             Self::CreateInput => "CREATE",
             Self::WorktreeInput
@@ -3211,7 +3250,7 @@ impl View {
             Self::Palette => Mode::Palette,
             Self::Toggle | Self::Yank | Self::Remote | Self::Session | Self::Delete => Mode::Popup,
             Self::Filter => Mode::Filter,
-            Self::Inspect | Self::Problems | Self::Batch | Self::Help | Self::WorktreeBlocked => {
+            Self::Inspect | Self::Problems | Self::Job | Self::Help | Self::WorktreeBlocked => {
                 Mode::Inspection
             }
             Self::Preview
@@ -5934,7 +5973,8 @@ fn choose_add(session: &mut InventorySession, selection: &mut Selection) {
 
 fn start_batch(session: &mut InventorySession, selection: &mut Selection, batch: Batch) {
     session.batch = Some(batch);
-    selection.batch = true;
+    session.github.close_outcome();
+    selection.job = true;
     selection.batch_fresh = true;
     selection.batch_scroll = 0;
 }
@@ -6269,6 +6309,90 @@ fn outcome_label(outcome: Outcome) -> &'static str {
     }
 }
 
+/// One unit of a job's progress bar: a batch target or a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Segment {
+    Done,
+    Running,
+    Failed,
+    Pending,
+}
+
+/// The widest a progress bar gets, in cells.
+const PROGRESS_WIDTH: usize = 48;
+
+/// One segment per unit, in order, sharing the cells evenly. With more units than cells, a cell
+/// shows the most telling of its units, so a failure or the running unit never drops out. The
+/// running segment alternates ▒ and ░ with the clock, since a running unit reports no progress of
+/// its own. The characters carry the state without color: █ done, ▒ running or failed, ░ pending.
+pub(super) fn progress_bar(segments: &[Segment], width: u16) -> Line<'static> {
+    let cells = usize::from(width).min(PROGRESS_WIDTH);
+    if segments.is_empty() || cells == 0 {
+        return Line::default();
+    }
+    let pulse = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() / 500)
+        % 2
+        == 1;
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut run = (None, 0);
+    let units = segments.len();
+    for cell in 0..cells {
+        let first = cell * units / cells;
+        let last = ((cell + 1) * units / cells).max(first + 1);
+        let segment = segments[first..last]
+            .iter()
+            .copied()
+            .max_by_key(|segment| match segment {
+                Segment::Done => 0,
+                Segment::Pending => 1,
+                Segment::Running => 2,
+                Segment::Failed => 3,
+            })
+            .unwrap_or(Segment::Pending);
+        if run.0 == Some(segment) {
+            run.1 += 1;
+            continue;
+        }
+        if let (Some(previous), count) = run {
+            spans.push(progress_span(previous, count, pulse));
+        }
+        run = (Some(segment), 1);
+    }
+    if let (Some(last), count) = run {
+        spans.push(progress_span(last, count, pulse));
+    }
+    Line::from(spans)
+}
+
+fn progress_span(segment: Segment, count: usize, pulse: bool) -> Span<'static> {
+    let (glyph, style) = match segment {
+        Segment::Done => ('█', focus()),
+        Segment::Running if pulse => ('░', warn()),
+        Segment::Running => ('▒', warn()),
+        Segment::Failed => ('▒', tint(Color::Red)),
+        Segment::Pending => ('░', dim()),
+    };
+    Span::styled(glyph.to_string().repeat(count), style)
+}
+
+/// The progress of a batch: one segment per target.
+fn batch_segments(batch: &Batch) -> Vec<Segment> {
+    let active = batch.active();
+    batch
+        .results
+        .iter()
+        .enumerate()
+        .map(|(index, result)| match result.outcome {
+            _ if Some(index) == active => Segment::Running,
+            Outcome::Succeeded | Outcome::Noop => Segment::Done,
+            Outcome::Failed | Outcome::Blocked => Segment::Failed,
+            Outcome::Cancelled | Outcome::Unattempted => Segment::Pending,
+        })
+        .collect()
+}
+
 /// Every target of a batch with its outcome; the targets not yet attempted are dimmed.
 fn batch_widget(batch: &Batch, width: u16) -> Paragraph<'static> {
     let active = batch.active();
@@ -6293,14 +6417,18 @@ fn batch_widget(batch: &Batch, width: u16) -> Paragraph<'static> {
         let padding = name_width.saturating_sub(Line::raw(name.to_owned()).width());
         format!("{name}{} {disk:<9} {config:<13} ", " ".repeat(padding))
     };
-    let mut lines = vec![Line::styled(
-        format!(
-            "{:<12} {}reason",
-            "outcome",
-            cells("repository", "disk", "registration")
+    let mut lines = vec![
+        progress_bar(&batch_segments(batch), width),
+        Line::default(),
+        Line::styled(
+            format!(
+                "{:<12} {}reason",
+                "outcome",
+                cells("repository", "disk", "registration")
+            ),
+            dim(),
         ),
-        dim(),
-    )];
+    ];
     let reason_column = 13 + Line::raw(cells("", "", "")).width();
     for (index, result) in batch.results.iter().enumerate() {
         let (label, style) = match result.outcome {
@@ -6674,8 +6802,9 @@ struct Selection {
     query: TextInput,
     problems: bool,
     problems_scroll: u16,
-    batch: bool,
-    /// The batch's outcome has not been drawn yet; input typed before it is discarded.
+    /// The Job popup is open, with a batch, a GitHub action or a branch delete.
+    job: bool,
+    /// The job's outcome has not been drawn yet; input typed before it is discarded.
     batch_fresh: bool,
     batch_scroll: u16,
     /// Targets frozen for a batch that has not started; refreshes never change them.
@@ -6688,6 +6817,8 @@ struct Selection {
     add: Option<AddForm>,
     /// The open Worktrees popup; it keeps the repository it was opened on.
     worktrees: Option<worktrees::Popup>,
+    /// The Worktrees popup a branch delete hides until its Job popup closes.
+    behind_job: Option<worktrees::Popup>,
     /// The running fetch of a repository's remotes; it outlives the popup that started it.
     worktree_fetch: Option<worktrees::Fetch>,
     /// The open GitHub dialog.
@@ -6839,8 +6970,8 @@ impl Selection {
             }
         } else if self.preview.is_some() {
             View::Preview
-        } else if self.batch {
-            View::Batch
+        } else if self.job {
+            View::Job
         } else if self.problems {
             View::Problems
         } else if self.inspection {
@@ -6852,7 +6983,7 @@ impl Selection {
         }
     }
 
-    /// Closes every popup the batch view ranks below, so a batch that starts on its own shows
+    /// Closes every popup the Job view ranks below, so a job that starts on its own shows
     /// and takes the keys. What turning Remotes off hid goes to the status line.
     fn close_popups(&mut self, session: &mut InventorySession) {
         self.help = false;
@@ -7449,6 +7580,32 @@ mod tests {
     use std::path::Path;
     use std::rc::Rc;
     use std::sync::mpsc;
+
+    #[test]
+    fn progress_bar_keeps_a_failure_among_more_targets_than_cells() {
+        use super::{Segment, progress_bar};
+        let mut segments = vec![Segment::Done; 100];
+        segments[1] = Segment::Failed;
+        let text: String = progress_bar(&segments, 80)
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(text.chars().count(), 48);
+        assert!(text.starts_with('▒'), "{text}");
+        assert_eq!(text.chars().filter(|glyph| *glyph == '█').count(), 47);
+    }
+
+    #[test]
+    fn progress_bar_gives_three_steps_a_third_each() {
+        use super::{Segment, progress_bar};
+        let text: String = progress_bar(&[Segment::Done, Segment::Pending, Segment::Pending], 80)
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(text, format!("{}{}", "█".repeat(16), "░".repeat(32)));
+    }
 
     use super::{
         Action, Bindings, InventorySession, Selection, StartupError, TerminalRestore,

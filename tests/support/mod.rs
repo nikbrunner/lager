@@ -23,6 +23,8 @@ case "$1 $2" in
     fi
     ;;
   "repo view")
+    # Stands in for a slow lookup until the test removes the hold-view file.
+    while [ -e "$GH_STATE/hold-view" ]; do sleep 0.05; done
     if [ -e "$GH_STATE/free" ] && [ "$3" = "$(cat "$GH_STATE/free")" ]; then
       printf '%s\n' "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2
       exit 1
@@ -97,11 +99,19 @@ case "$1 $2" in
     ;;
   "repo delete")
     while [ -e "$GH_STATE/hold" ]; do sleep 0.05; done
+    if [ -e "$GH_STATE/fail-delete" ]; then
+      printf '%s\n' "HTTP 403: Must have admin rights to Repository." >&2
+      exit 1
+    fi
     : > "$GH_STATE/deleted"
     # Stands in for work arriving in the checkout while GitHub deletes.
     if [ -e "$GH_STATE/dirty-on-delete" ]; then : > "$(cat "$GH_STATE/dirty-on-delete")"; fi
     ;;
   "repo rename")
+    if [ -e "$GH_STATE/fail-rename" ]; then
+      printf '%s\n' "HTTP 403: Must have admin rights to Repository." >&2
+      exit 1
+    fi
     : > "$GH_STATE/renamed"
     # Stands in for something changing locally while GitHub renames.
     if [ -e "$GH_STATE/on-rename" ]; then eval "$(cat "$GH_STATE/on-rename")"; fi

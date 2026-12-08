@@ -20,10 +20,23 @@ pub enum InteractionError {
     Failed(String),
 }
 
+/// A change a provider action makes, reported right before it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteStep {
+    GitHub,
+    Origin,
+    Move,
+    Checkout,
+    Declaration,
+    PostClone,
+}
+
 pub trait Interaction {
     fn confirm(&mut self, message: &str, default: bool) -> Result<bool, InteractionError>;
     /// Tells the user what a command is about to do without asking.
     fn notice(&mut self, _message: &str) {}
+    /// `step` starts now; every step before it is done.
+    fn step(&mut self, _step: RemoteStep) {}
     /// Asks `question` below `heading` and one line per item.
     fn confirm_list(
         &mut self,

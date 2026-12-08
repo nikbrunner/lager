@@ -1247,6 +1247,7 @@ fn a_push_failing_after_gh_created_the_repository_says_it_was_created() {
         stderr.contains("org/demo: created github.com/org/demo; push failed: ")
             && stderr.contains("rejected push")
             && stderr.contains("origin is not set and ")
+            && stderr.contains("; finish with: set origin, push, move it to ")
             && stderr.contains("then `lager register github.com/org/demo`"),
         "{stderr}"
     );

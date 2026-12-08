@@ -776,7 +776,7 @@ fn accept(
         .clone()
         .filter(|_| open.ticked(Place::CloseSession));
     if let Some((reference, _)) = open.github.clone().filter(|_| open.naming()) {
-        github::delete(session, reference, close);
+        github::delete(session, selection, reference, close);
         return None;
     }
     if let Some(inspection) = open
