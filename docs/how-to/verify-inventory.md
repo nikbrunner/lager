@@ -1,8 +1,7 @@
 # Verify inventory in a disposable sandbox
 
 This is the owner walkthrough for the inventory TUI and `status`. It covers
-listing, search, Inspect and `status --json`; repository actions, providers and
-native Git handoff have their own checklists in `HOW_TO_TEST.md`. Use an ordinary
+listing, search, Inspect and `status --json`. Use an ordinary
 macOS or Linux account and a real terminal. Human checkboxes remain unchecked
 until the tester verifies them.
 

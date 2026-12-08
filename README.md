@@ -168,10 +168,6 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --all-targets
 ```
 
-Use the sandboxed [human acceptance checklist](HOW_TO_TEST.md) to verify the
-repository-management journeys. Its results come from macOS; Linux acceptance is
-still open.
-
 release-please cuts releases from `main` once CI passes on its tip. The release workflow builds archives
 for Linux and macOS on x86_64 and ARM64, checks the tag against the crate version
 and `lager --version`, and publishes checksums and build provenance. Before a
