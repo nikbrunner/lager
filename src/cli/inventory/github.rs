@@ -203,6 +203,14 @@ impl Form {
     const CLONE: usize = 9;
     const REGISTER: usize = 10;
     const LINES: usize = 11;
+    /// Lines the form keeps but neither draws nor focuses. They are free text until the popup
+    /// offers GitHub's lists, and GitHub matches .gitignore names case-sensitively. An empty
+    /// list shows them again.
+    const HIDDEN: &[usize] = &[Self::GITIGNORE, Self::LICENSE, Self::TEMPLATE];
+
+    fn hidden(index: usize) -> bool {
+        Self::HIDDEN.contains(&index)
+    }
 
     /// The owner picker while Owner has focus. `None` leaves Owner a plain field: the provider
     /// failed to list owners, or there are none to offer. An exact match comes first.
@@ -268,7 +276,10 @@ impl Form {
         let step = if forward { 1 } else { Self::LINES - 1 };
         loop {
             self.focus = (self.focus + step) % Self::LINES;
-            if (self.focus != Self::REMOTE || provider) && self.waits(self.focus).is_none() {
+            if !Self::hidden(self.focus)
+                && (self.focus != Self::REMOTE || provider)
+                && self.waits(self.focus).is_none()
+            {
                 return;
             }
         }
@@ -1892,7 +1903,7 @@ impl Grid {
             if group > 0 {
                 row += 1;
             }
-            for &index in *lines {
+            for &index in lines.iter().filter(|&&index| !Form::hidden(index)) {
                 row += u16::from(stacked);
                 tops[index] = row;
                 row += Self::height(index);
@@ -2020,7 +2031,7 @@ fn draw_form(frame: &mut ratatui::Frame<'_>, form: &Form, session: &InventorySes
     let room = usize::from(grid.control_width.saturating_sub(4));
     // The picker takes the place of every line below Owner.
     let shown_lines = if picker.is_some() { 1 } else { Form::LINES };
-    for index in 0..shown_lines {
+    for index in (0..shown_lines).filter(|&index| !Form::hidden(index)) {
         let (top, bottom) = grid.rows(index);
         if !fits(top, bottom) {
             continue;

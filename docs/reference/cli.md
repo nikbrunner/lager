@@ -339,12 +339,12 @@ creates the repository on the first host whose `github` provider has `create`
 in `remote_actions`; the line shows the address it gets, `HOST/OWNER/NAME`,
 dimmed while Remote is off, and the title reads `on GitHub`. Visibility below
 it chooses `private` or `public`
-with ←, → or Space and starts at private. Description, README, .gitignore,
-License and Template stand for `--description`, `--readme`, `--gitignore`,
-`--license` and `--template`: README is a tick, the others are text fields, and
-an empty field is left out. A filled Template dims README, .gitignore and
-License with `not with Template` and leaves them out, as gh takes those from the
-template. Clone shows the checkout path, and Register declares the repository.
+with ←, → or Space and starts at private. Description and README stand for
+`--description` and `--readme`: README is a tick, Description a text field, and
+an empty field is left out. The popup offers no field for `--gitignore`,
+`--license` and `--template`, which are free text until it lists GitHub's
+choices; pass them to `lager create`. Clone shows the checkout path, and
+Register declares the repository.
 With Remote ticked, Enter creates the repository on GitHub with the same checks
 as `lager create`, so a template that is not `owner/name` or that GitHub cannot
 read comes back in the form as `Rejected: …` before anything is created. It
@@ -359,13 +359,13 @@ has no origin and no registration, so discovery shows it as an unregistered row
 with `No origin`, and `r p` publishes it later. Without a `github` provider
 that allows create, Remote is unticked and dimmed with `no GitHub provider` or
 `not in remote_actions (add "create")`. Tab and Shift+Tab walk Owner, Name,
-Description, Remote, Visibility, README, .gitignore, License, Template, Clone
-and Register, stepping over the dimmed lines, Space ticks the focused line,
+Description, Remote, Visibility, README, Clone and Register, stepping over the
+dimmed lines, Space ticks the focused line,
 Enter creates from any line, Owner included, and Esc closes the form with
 `Create repository cancelled · nothing changed`. A text field is a box with one
 row of text: text wider than the box shows the part at the cursor while the
 field has focus and its start otherwise, cut with `…`. The form lists Owner,
-Name and Description, then Remote to Template, then Clone and Register, each
+Name and Description, then Remote to README, then Clone and Register, each
 group set off by a blank row. Labels stand left of their controls; on a
 terminal under 72 columns each label stands above its control instead. A form
 taller than the terminal scrolls to keep the focused line in view.
