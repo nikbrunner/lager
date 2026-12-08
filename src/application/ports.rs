@@ -419,6 +419,31 @@ impl CreateOptions {
     }
 }
 
+/// An account a new repository can belong to on a provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Owner {
+    pub login: String,
+    pub kind: OwnerKind,
+}
+
+impl Owner {
+    pub fn new(login: impl Into<String>, kind: OwnerKind) -> Self {
+        Self {
+            login: login.into(),
+            kind,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OwnerKind {
+    /// The logged-in user.
+    User,
+    Organization,
+}
+
 /// Changes to repositories on their provider. Every call blocks until the provider answered.
 pub trait RemoteRepositories {
     /// Whether the provider's CLI is installed and logged in for `host`; the error names the fix.
@@ -468,6 +493,11 @@ pub trait RemoteRepositories {
     fn delete(&self, reference: &RepositoryRef) -> Result<(), String>;
     /// Renames `reference` to `name` under the same owner.
     fn rename(&self, reference: &RepositoryRef, name: &str) -> Result<(), String>;
+    /// The accounts the login for `host` can create repositories under: the user first, then
+    /// its organizations. The default refuses, for a provider that cannot list them.
+    fn owners(&self, host: &str) -> Result<Vec<Owner>, String> {
+        Err(format!("listing owners is not supported for `{host}`"))
+    }
 }
 
 pub fn config_path(override_path: Option<&Path>) -> PathBuf {

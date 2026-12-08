@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde::Deserialize;
 
-use crate::application::ports::{CreateOptions, RemoteState, Visibility};
+use crate::application::ports::{CreateOptions, Owner, OwnerKind, RemoteState, Visibility};
 use crate::domain::config::ProviderConfig;
 use crate::domain::repository::{RepositoryRef, RepositorySummary};
 use crate::infrastructure::inventory::{ProbeError, command_output};
@@ -380,6 +380,36 @@ impl Github {
             .map(drop)
             .map_err(gh_error)
     }
+
+    /// The logged-in user, then the organizations it belongs to.
+    pub fn owners(&self) -> Result<Vec<Owner>, String> {
+        let host = self.host.as_str();
+        let user = self
+            .gh(&["api", "user", "--hostname", host, "--jq", ".login"])
+            .map_err(gh_error)?;
+        let organizations = self
+            .gh(&[
+                "api",
+                "user/orgs",
+                "--hostname",
+                host,
+                "--paginate",
+                "--jq",
+                ".[].login",
+            ])
+            .map_err(gh_error)?;
+        let logins = |output: String, kind| {
+            output
+                .lines()
+                .map(str::trim)
+                .filter(|login| !login.is_empty())
+                .map(|login| Owner::new(login, kind))
+                .collect::<Vec<_>>()
+        };
+        let mut owners = logins(user, OwnerKind::User);
+        owners.extend(logins(organizations, OwnerKind::Organization));
+        Ok(owners)
+    }
 }
 
 /// The scopes in the `X-OAuth-Scopes` header of a `gh api -i` response, `None` without one.
@@ -508,6 +538,40 @@ JSON
         );
         let error = provider.catalog(false).unwrap_err();
         assert!(error.contains("auth fixture diagnostic"));
+    }
+
+    #[test]
+    fn owners_lists_the_user_then_its_organizations() {
+        let temp = tempfile::tempdir().unwrap();
+        let executable = temp.path().join("gh-owners");
+        let log = temp.path().join("args");
+        std::fs::write(
+            &executable,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$2\" in\n  user) printf 'me\\n' ;;\n  user/orgs) printf 'one\\n\\ntwo\\n' ;;\nesac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let provider = Github::with_executable(
+            "ghe.example".to_owned(),
+            ProviderConfig::default(),
+            executable,
+        );
+        assert_eq!(
+            provider.owners().unwrap(),
+            [
+                Owner::new("me", OwnerKind::User),
+                Owner::new("one", OwnerKind::Organization),
+                Owner::new("two", OwnerKind::Organization),
+            ]
+        );
+        assert_eq!(
+            std::fs::read_to_string(log).unwrap(),
+            "api user --hostname ghe.example --jq .login\n\
+             api user/orgs --hostname ghe.example --paginate --jq .[].login\n"
+        );
     }
 
     #[test]

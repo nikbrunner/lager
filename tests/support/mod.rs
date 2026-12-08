@@ -6,7 +6,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
-/// Logs `$GH_HOST $*` per call and keeps the repository's state in `$GH_STATE`.
+/// Logs `$GH_HOST $*` per call and keeps the repository's state, the login and its
+/// organizations in `$GH_STATE`.
 #[allow(dead_code)]
 pub const FAKE_GH: &str = r##"#!/bin/sh
 printf '%s %s\n' "$GH_HOST" "$*" >> "$GH_ARGS_LOG"
@@ -77,6 +78,17 @@ case "$1 $2" in
   "api graphql")
     # The catalog pages, or none.
     if [ -e "$GH_STATE/catalog" ]; then cat "$GH_STATE/catalog"; else printf '[]\n'; fi
+    ;;
+  "api user")
+    # The login, `org` unless `user` names another; `owners-fails` holds gh's error instead.
+    # Stands in for a slow GitHub until the test removes the hold-owners file.
+    while [ -e "$GH_STATE/hold-owners" ]; do sleep 0.05; done
+    if [ -e "$GH_STATE/owners-fails" ]; then cat "$GH_STATE/owners-fails" >&2; exit 1; fi
+    if [ -e "$GH_STATE/user" ]; then cat "$GH_STATE/user"; else printf 'org\n'; fi
+    ;;
+  "api user/orgs")
+    # One organization per line, none without `orgs`.
+    if [ -e "$GH_STATE/orgs" ]; then cat "$GH_STATE/orgs"; fi
     ;;
   "api --hostname")
     printf 'HTTP/2.0 200 OK\r\n'

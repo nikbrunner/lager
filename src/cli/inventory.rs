@@ -3269,6 +3269,11 @@ fn dim() -> Style {
     Style::default().add_modifier(Modifier::DIM)
 }
 
+/// Fainter than `dim`: the outline of a field that takes no input.
+fn faint() -> Style {
+    tint(Color::DarkGray).add_modifier(Modifier::DIM)
+}
+
 fn warn() -> Style {
     tint(Color::Yellow)
 }
@@ -3775,10 +3780,15 @@ fn status_lines(
 /// Returns the popup, its title row, body and footer row. The popup fits its body up to the
 /// screen height, so scroll limits and drawing share this one calculation.
 fn popup_regions(area: Rect, cap: u16, body: &Paragraph) -> [Rect; 4] {
-    let width = area.width.saturating_sub(2).min(cap);
     let lines = body
-        .line_count(width.saturating_sub(6))
+        .line_count(popup_body_width(area, cap))
         .min(usize::from(u16::MAX)) as u16;
+    popup_regions_for(area, cap, lines)
+}
+
+/// The regions of a popup whose body is `lines` rows high.
+fn popup_regions_for(area: Rect, cap: u16, lines: u16) -> [Rect; 4] {
+    let width = area.width.saturating_sub(2).min(cap);
     let height = lines.saturating_add(5).min(area.height.saturating_sub(2));
     let popup = Rect::new(
         area.x + area.width.saturating_sub(width) / 2,
@@ -3848,12 +3858,29 @@ fn draw_titled_popup(
     body: Paragraph<'static>,
     footer: String,
 ) {
-    let [popup, title_area, content, footer_area] = popup_regions(area, cap, &body);
+    let lines = body
+        .line_count(popup_body_width(area, cap))
+        .min(usize::from(u16::MAX)) as u16;
+    let content = draw_popup_frame(frame, area, cap, [left, right], lines, footer);
+    frame.render_widget(body, content);
+}
+
+/// Draws a popup's frame, title bar and footer around a body `lines` rows high, and returns the
+/// body's region.
+fn draw_popup_frame(
+    frame: &mut ratatui::Frame<'_>,
+    area: Rect,
+    cap: u16,
+    [left, right]: [&str; 2],
+    lines: u16,
+    footer: String,
+) -> Rect {
+    let [popup, title_area, content, footer_area] = popup_regions_for(area, cap, lines);
     frame.render_widget(Clear, popup);
     frame.render_widget(Block::bordered().border_style(focus()), popup);
     frame.render_widget(bar(left, right, title_area.width), title_area);
-    frame.render_widget(body, content);
     frame.render_widget(Paragraph::new(footer).style(dim()), footer_area);
+    content
 }
 
 /// Help for `mode` in a body `width` columns wide. Normal mode shows the inventory's keys

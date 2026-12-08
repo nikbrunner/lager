@@ -10,18 +10,19 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use super::keys::{Action, Mode};
 use super::text::TextInput;
 use super::{
     Available, Entry, InventorySession, POPUP, Selection, View, WIDE_POPUP, choice_line, cursor,
-    dim, exact_field_lines, field_lines, first_key_hint, focus, home_relative, model,
+    dim, exact_field_lines, faint, field_lines, first_key_hint, focus, home_relative, model,
     popup_body_width, refresh, rows_hint, start_batch, tint,
 };
 use crate::application::batch::{self, AddChoice, Batch, BatchAction, Eligibility};
 use crate::application::ports::{
-    CreateOptions, Desktop, Interaction, InteractionError, RemovalFilesystem, Visibility,
+    CreateOptions, Desktop, Interaction, InteractionError, Owner, OwnerKind, RemovalFilesystem,
+    Visibility,
 };
 use crate::application::remote::{self, ActionError, Done};
 use crate::application::warehouse;
@@ -144,6 +145,18 @@ enum Op {
     },
 }
 
+/// The Create repository popup is wide enough for a long `host/owner/name`.
+const CREATE_POPUP: u16 = 104;
+
+/// The owners the provider lists for the create host, asked once when the form opens.
+enum Owners {
+    Loading(JoinHandle<Result<Vec<Owner>, String>>),
+    Ready(Vec<Owner>),
+    /// Owner is a plain field: the provider could not list owners, with gh's reason, or no
+    /// provider allows create.
+    Failed(Option<String>),
+}
+
 /// The Create repository form on `c`.
 pub(super) struct Form {
     owner: TextInput,
@@ -158,9 +171,23 @@ pub(super) struct Form {
     template: TextInput,
     clone: bool,
     register: bool,
-    /// Owner, Name, Description, Remote, README, .gitignore, License, Template, Clone, Register.
+    /// Owner, Name, Description, Remote, Visibility, README, .gitignore, License, Template,
+    /// Clone, Register.
     focus: usize,
     rejected: Option<String>,
+    /// What Owner offers while Remote is on.
+    owners: Owners,
+    /// What Owner offers while Remote is off: the owner folders under root.
+    folders: Vec<String>,
+    /// The highlighted owner among those matching the typed text.
+    pick: usize,
+}
+
+/// What Owner offers while it has focus: owners still loading, or those matching the typed text
+/// with their label.
+enum Picker {
+    Loading,
+    Owners(Vec<(String, &'static str)>),
 }
 
 impl Form {
@@ -168,13 +195,54 @@ impl Form {
     const NAME: usize = 1;
     const DESCRIPTION: usize = 2;
     const REMOTE: usize = 3;
-    const README: usize = 4;
-    const GITIGNORE: usize = 5;
-    const LICENSE: usize = 6;
-    const TEMPLATE: usize = 7;
-    const CLONE: usize = 8;
-    const REGISTER: usize = 9;
-    const LINES: usize = 10;
+    const VISIBILITY: usize = 4;
+    const README: usize = 5;
+    const GITIGNORE: usize = 6;
+    const LICENSE: usize = 7;
+    const TEMPLATE: usize = 8;
+    const CLONE: usize = 9;
+    const REGISTER: usize = 10;
+    const LINES: usize = 11;
+
+    /// The owner picker while Owner has focus. `None` leaves Owner a plain field: the provider
+    /// failed to list owners, or there are none to offer. An exact match comes first.
+    fn picker(&self) -> Option<Picker> {
+        if self.focus != Self::OWNER {
+            return None;
+        }
+        let owners: Vec<(String, &'static str)> = if self.remote {
+            match &self.owners {
+                Owners::Loading(_) => return Some(Picker::Loading),
+                Owners::Failed(_) => return None,
+                Owners::Ready(owners) => owners
+                    .iter()
+                    .map(|owner| {
+                        let label = if owner.kind == OwnerKind::User {
+                            "you"
+                        } else {
+                            "org"
+                        };
+                        (owner.login.clone(), label)
+                    })
+                    .collect(),
+            }
+        } else {
+            self.folders
+                .iter()
+                .map(|folder| (folder.clone(), ""))
+                .collect()
+        };
+        if owners.is_empty() {
+            return None;
+        }
+        let typed = self.owner.trim().to_lowercase();
+        let mut matching: Vec<_> = owners
+            .into_iter()
+            .filter(|(login, _)| login.to_lowercase().contains(&typed))
+            .collect();
+        matching.sort_by_key(|(login, _)| login.to_lowercase() != typed);
+        Some(Picker::Owners(matching))
+    }
 
     /// Why line `index` takes no input: every GitHub line needs Remote, and a template
     /// replaces README, .gitignore and License, as gh refuses the mix.
@@ -196,6 +264,7 @@ impl Form {
     /// Moves focus to the next line that takes input, Remote only with a provider that allows
     /// create.
     fn step(&mut self, provider: bool, forward: bool) {
+        self.pick = 0;
         let step = if forward { 1 } else { Self::LINES - 1 };
         loop {
             self.focus = (self.focus + step) % Self::LINES;
@@ -821,12 +890,25 @@ pub(super) fn activate(
         let owner = row
             .and_then(|row| super::owner(row, &session.root))
             .unwrap_or_default();
+        let remote = create_refused(&session.config).is_none();
+        let owners = if remote {
+            let config = session.config.clone();
+            let host = host.trim_end_matches('/').to_owned();
+            Owners::Loading(std::thread::spawn(move || {
+                remote::owners(&ConfiguredProviders::from_config(&config)?, &host)
+            }))
+        } else {
+            Owners::Failed(None)
+        };
         selection.github = Some(Dialog::Repository(Form {
             focus: usize::from(!owner.is_empty()),
             owner: owner.into(),
             name: TextInput::default(),
             description: TextInput::default(),
-            remote: create_refused(&session.config).is_none(),
+            remote,
+            owners,
+            folders: remote::local_owners(&Filesystem, &session.root).unwrap_or_default(),
+            pick: 0,
             private: true,
             readme: false,
             gitignore: TextInput::default(),
@@ -1093,6 +1175,7 @@ fn report(identity: &str, result: &Result<Done, ActionError>, publish: bool) -> 
 /// Reports a finished action and refreshes what it changed. A created repository goes on to
 /// the clone batch Add uses.
 pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
+    poll_owners(session, selection);
     if !session
         .github
         .job
@@ -1153,6 +1236,42 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
         && !job.publish
     {
         clone_created(session, selection, &job.identity, job.clone, register);
+    }
+}
+
+/// Takes the owners the provider listed into the open Create repository form; a failure leaves
+/// Owner a plain field and says why on the status line.
+fn poll_owners(session: &mut InventorySession, selection: &mut Selection) {
+    let Some(Dialog::Repository(form)) = selection.github.as_mut() else {
+        return;
+    };
+    if !matches!(&form.owners, Owners::Loading(handle) if handle.is_finished()) {
+        return;
+    }
+    let Owners::Loading(handle) = std::mem::replace(&mut form.owners, Owners::Failed(None)) else {
+        return;
+    };
+    form.owners = match handle
+        .join()
+        .unwrap_or_else(|_| Err("the lookup panicked".to_owned()))
+    {
+        Ok(owners) => Owners::Ready(owners),
+        Err(error) => {
+            session.message = None;
+            Owners::Failed(Some(error))
+        }
+    };
+    keep_owners_reason(session, selection);
+}
+
+/// Every key clears the status line, so the reason gh listed no owners comes back while the
+/// Create repository form stays open.
+fn keep_owners_reason(session: &mut InventorySession, selection: &Selection) {
+    if session.message.is_none()
+        && let Some(Dialog::Repository(form)) = &selection.github
+        && let Owners::Failed(Some(reason)) = &form.owners
+    {
+        session.message = Some(format!("Owners unavailable: {}", escape(reason)));
     }
 }
 
@@ -1274,6 +1393,10 @@ pub(super) fn key(
         Dialog::Repository(form) => {
             // Tab walks only the lines that apply: GitHub lines need Remote, and Remote a provider.
             let provider = create_refused(&session.config).is_none();
+            // While the owner picker shows, ↑/↓ move its highlight and Tab takes it.
+            let picker = form
+                .picker()
+                .filter(|_| matches!(key.code, KeyCode::Up | KeyCode::Down | KeyCode::Tab));
             match action {
                 Some(Action::Cancel) => {
                     selection.github = None;
@@ -1329,15 +1452,42 @@ pub(super) fn key(
                         }
                     }
                 }
+                None if picker.is_some() => {
+                    let owners = match picker {
+                        Some(Picker::Owners(owners)) => owners,
+                        _ => Vec::new(),
+                    };
+                    let last = owners.len().saturating_sub(1);
+                    form.rejected = None;
+                    match key.code {
+                        KeyCode::Up => form.pick = form.pick.min(last).saturating_sub(1),
+                        KeyCode::Down => form.pick = (form.pick + 1).min(last),
+                        _ => {
+                            // A typed name that matches no owner is taken as typed.
+                            if let Some((login, _)) = owners.into_iter().nth(form.pick.min(last)) {
+                                form.owner = login.into();
+                            }
+                            form.step(provider, true);
+                        }
+                    }
+                }
                 None if forward => form.step(provider, true),
                 None if backward => form.step(provider, false),
                 None => {
                     match (form.focus, key.code) {
-                        (Form::OWNER, _) => form.owner.edit(key),
+                        (Form::OWNER, _) => {
+                            form.owner.edit(key);
+                            form.pick = 0;
+                        }
                         (Form::NAME, _) => form.name.edit(key),
                         (Form::DESCRIPTION, _) => form.description.edit(key),
-                        (Form::REMOTE, KeyCode::Char(' ')) => form.remote = !form.remote,
-                        (Form::REMOTE, KeyCode::Char('v')) => form.private = !form.private,
+                        (Form::REMOTE, KeyCode::Char(' ')) => {
+                            form.remote = !form.remote;
+                            form.pick = 0;
+                        }
+                        (Form::VISIBILITY, KeyCode::Char(' ')) => form.private = !form.private,
+                        (Form::VISIBILITY, KeyCode::Left) => form.private = true,
+                        (Form::VISIBILITY, KeyCode::Right) => form.private = false,
                         (Form::README, KeyCode::Char(' ')) => form.readme = !form.readme,
                         (Form::GITIGNORE, _) => form.gitignore.edit(key),
                         (Form::LICENSE, _) => form.license.edit(key),
@@ -1449,6 +1599,7 @@ pub(super) fn key(
             _ => {}
         },
     }
+    keep_owners_reason(session, selection);
 }
 
 fn visibility_label(target: Visibility) -> &'static str {
@@ -1681,111 +1832,138 @@ pub(super) fn draw(
     );
 }
 
+/// Where the Create repository lines sit in the popup body, in rows from its top. Three groups
+/// of lines, a blank row between them; a text field is a 3-row box, the rest one row. A wide
+/// body puts each label in a column left of its control, a narrow one stacks the label above.
+struct Grid {
+    stacked: bool,
+    margin_x: u16,
+    margin_y: u16,
+    width: u16,
+    control_x: u16,
+    control_width: u16,
+    /// The first row of each line's control.
+    tops: [u16; Form::LINES],
+    /// The first row below the last line.
+    end: u16,
+}
+
+impl Grid {
+    const GROUPS: [&[usize]; 3] = [
+        &[Form::OWNER, Form::NAME, Form::DESCRIPTION],
+        &[
+            Form::REMOTE,
+            Form::VISIBILITY,
+            Form::README,
+            Form::GITIGNORE,
+            Form::LICENSE,
+            Form::TEMPLATE,
+        ],
+        &[Form::CLONE, Form::REGISTER],
+    ];
+    const LABELS: [&str; Form::LINES] = [
+        "Owner",
+        "Name",
+        "Description",
+        "Remote",
+        "Visibility",
+        "README",
+        ".gitignore",
+        "License",
+        "Template",
+        "Clone",
+        "Register",
+    ];
+    const LABEL: u16 = 12;
+    const GAP: u16 = 2;
+    /// A body whose wide layout leaves a narrower control stacks its labels.
+    const MIN_CONTROL: u16 = 40;
+
+    fn new(body: u16) -> Self {
+        let wide = body.saturating_sub(10);
+        let stacked = wide.saturating_sub(Self::LABEL + Self::GAP) < Self::MIN_CONTROL;
+        let (margin_x, margin_y) = if stacked { (3, 1) } else { (5, 2) };
+        let width = body.saturating_sub(2 * margin_x);
+        let control_x = if stacked { 0 } else { Self::LABEL + Self::GAP };
+        let mut tops = [0; Form::LINES];
+        // The popup frame already leaves one blank row under the title bar.
+        let mut row = margin_y - 1;
+        for (group, lines) in Self::GROUPS.iter().enumerate() {
+            if group > 0 {
+                row += 1;
+            }
+            for &index in *lines {
+                row += u16::from(stacked);
+                tops[index] = row;
+                row += Self::height(index);
+            }
+        }
+        Self {
+            stacked,
+            margin_x,
+            margin_y,
+            width,
+            control_x,
+            control_width: width.saturating_sub(control_x),
+            tops,
+            end: row,
+        }
+    }
+
+    fn boxed(index: usize) -> bool {
+        matches!(
+            index,
+            Form::OWNER
+                | Form::NAME
+                | Form::DESCRIPTION
+                | Form::GITIGNORE
+                | Form::LICENSE
+                | Form::TEMPLATE
+        )
+    }
+
+    fn height(index: usize) -> u16 {
+        if Self::boxed(index) { 3 } else { 1 }
+    }
+
+    /// The row holding the label: above the control when stacked, else beside its text.
+    fn label_row(&self, index: usize) -> u16 {
+        match (self.stacked, Self::boxed(index)) {
+            (true, _) => self.tops[index] - 1,
+            (false, true) => self.tops[index] + 1,
+            (false, false) => self.tops[index],
+        }
+    }
+
+    /// The rows a line takes, label included.
+    fn rows(&self, index: usize) -> (u16, u16) {
+        let top = self.tops[index] - u16::from(self.stacked);
+        (top, self.tops[index] + Self::height(index))
+    }
+}
+
 /// Draws Create repository: `on GitHub` while Remote is ticked, else `local only` with the path
-/// `git init` runs at.
+/// `git init` runs at. While Owner has focus, the owners it offers replace the lines below it.
+/// A body taller than the popup scrolls to end with the focused line, or with the rejection
+/// while the focused line stays in view.
 fn draw_form(frame: &mut ratatui::Frame<'_>, form: &Form, session: &InventorySession, area: Rect) {
     let home = session.home.as_path();
-    let width = usize::from(popup_body_width(area, POPUP));
-    // A field stays on one line, so long text never shifts the lines below it.
-    let field = |label: &str, text: &TextInput, placeholder: &str, index: usize| {
-        let label = format!("{label:<13}");
-        let room = width.saturating_sub(label.len());
-        let mut line = match form.waits(index) {
-            Some(reason) => Line::styled(reason, dim()),
-            None if form.focus == index => {
-                Line::from(text.spans_within(cursor(), room)).style(focus())
-            }
-            None if text.is_empty() => Line::styled(placeholder.to_owned(), dim()),
-            None => Line::raw(super::abbreviate(&escape(text.as_str()), room, false)),
-        };
-        line.spans.insert(0, Span::styled(label, dim()));
-        line
-    };
-    let tick = |on: bool, label: &str, hint: &str, enabled: bool, index: usize| {
-        let line = choice_line(
-            &format!("[{}] {label}", if on { "x" } else { " " }),
-            hint,
-            enabled,
-            false,
-            width,
-        );
-        if form.focus == index {
-            line.style(Style::default().add_modifier(Modifier::BOLD))
-        } else {
-            line
-        }
-    };
-    let (owner, name) = (form.owner.trim(), form.name.trim());
-    let valid = remote::check_owner_and_name(owner, name).is_ok();
-    let host = create_hosts(&session.config)
-        .first()
-        .copied()
-        .unwrap_or("github.com");
-    let remote_line = create_refused(&session.config).map_or_else(
-        || {
-            tick(
-                form.remote,
-                "Remote",
-                &format!(
-                    "{} · {}",
-                    escape(host),
-                    if form.private { "private" } else { "public" }
-                ),
-                true,
-                Form::REMOTE,
-            )
-        },
-        |reason| tick(form.remote, "Remote", &reason, false, Form::REMOTE),
-    );
-    let destination = RepositoryRef::parse(&format!("{host}/{owner}/{name}"))
-        .ok()
-        .filter(|_| valid)
-        .and_then(|reference| warehouse::destination(&session.config, &reference, home).ok())
-        .map_or("…".to_owned(), |path| shown(&path, home));
-    let waiting_tick = |on: bool, label: &str, hint: &str, index: usize| match form.waits(index) {
-        Some(reason) => tick(on, label, reason, false, index),
-        None => tick(on, label, hint, true, index),
-    };
-    let mut lines = vec![
-        field("Owner", &form.owner, "owner", Form::OWNER),
-        field("Name", &form.name, "name", Form::NAME),
-        field(
-            "Description",
-            &form.description,
-            "description",
-            Form::DESCRIPTION,
-        ),
-        Line::default(),
-        remote_line,
-        waiting_tick(form.readme, "README", "", Form::README),
-        field(".gitignore", &form.gitignore, ".gitignore", Form::GITIGNORE),
-        field("License", &form.license, "license", Form::LICENSE),
-        field(
-            "Template",
-            &form.template,
-            "owner/repository",
-            Form::TEMPLATE,
-        ),
-        waiting_tick(form.clone, "Clone", &destination, Form::CLONE),
-        waiting_tick(form.register, "Register", "", Form::REGISTER),
-    ];
-    lines.extend(rejected_line(&form.rejected));
-    if !form.remote {
-        let path = if valid {
-            shown(&session.root.join(owner).join(name), home)
-        } else {
-            "…".to_owned()
-        };
-        lines.extend([
-            Line::styled("─".repeat(width), dim()),
-            Line::styled(format!("git init at {path}"), dim()),
-        ]);
-    }
+    let grid = Grid::new(popup_body_width(area, CREATE_POPUP));
+    let rejected = rejected_line(&form.rejected);
+    let rejected_rows = rejected.as_ref().map_or(0, |line| {
+        Paragraph::new(line.clone())
+            .wrap(Wrap { trim: false })
+            .line_count(grid.width) as u16
+    });
+    let after = grid.end + rejected_rows;
+    let end = after + if form.remote { 0 } else { 2 };
     let hint = |action, label| first_key_hint(&session.bindings, Mode::Input, action, label);
-    super::draw_titled_popup(
+    // A rejection shows in the picker's place until the next key.
+    let picker = form.picker().filter(|_| form.rejected.is_none());
+    let content = super::draw_popup_frame(
         frame,
         area,
-        POPUP,
+        CREATE_POPUP,
         [
             "Create repository",
             if form.remote {
@@ -1794,11 +1972,220 @@ fn draw_form(frame: &mut ratatui::Frame<'_>, form: &Form, session: &InventorySes
                 "local only"
             },
         ],
-        Paragraph::new(lines).wrap(Wrap { trim: false }),
-        format!(
-            "Tab next · Space tick · {} · {}",
-            hint(Action::Accept, "create"),
-            hint(Action::Cancel, "cancel")
-        ),
+        end + grid.margin_y,
+        if picker.is_some() {
+            format!("↑↓ choose · Tab take · {}", hint(Action::Cancel, "cancel"))
+        } else {
+            format!(
+                "Tab next · Space tick · {} · {}",
+                hint(Action::Accept, "create"),
+                hint(Action::Cancel, "cancel")
+            )
+        },
     );
+    let reach = if form.focus == Form::REGISTER {
+        end
+    } else if form.rejected.is_some() {
+        after
+    } else {
+        grid.rows(form.focus).1
+    };
+    let scroll = reach
+        .saturating_sub(content.height)
+        .min(grid.rows(form.focus).0);
+    let fits = |top: u16, bottom: u16| top >= scroll && bottom <= scroll + content.height;
+    // A row that does not fit whole stays undrawn.
+    let place = |x: u16, top: u16, width: u16, height: u16| {
+        fits(top, top + height).then(|| {
+            Rect::new(
+                content.x + grid.margin_x + x,
+                content.y + top - scroll,
+                width.min(grid.width.saturating_sub(x)),
+                height,
+            )
+        })
+    };
+    let (owner, name) = (form.owner.trim(), form.name.trim());
+    let valid = remote::check_owner_and_name(owner, name).is_ok();
+    let host = create_hosts(&session.config)
+        .first()
+        .copied()
+        .unwrap_or("github.com");
+    let destination = RepositoryRef::parse(&format!("{host}/{owner}/{name}"))
+        .ok()
+        .filter(|_| valid)
+        .and_then(|reference| warehouse::destination(&session.config, &reference, home).ok())
+        .map_or("…".to_owned(), |path| shown(&path, home));
+    // Inside a box: its border and a space on each side. A tick's `[x] ` takes as much.
+    let room = usize::from(grid.control_width.saturating_sub(4));
+    // The picker takes the place of every line below Owner.
+    let shown_lines = if picker.is_some() { 1 } else { Form::LINES };
+    for index in 0..shown_lines {
+        let (top, bottom) = grid.rows(index);
+        if !fits(top, bottom) {
+            continue;
+        }
+        let focused = form.focus == index;
+        let waits = form.waits(index);
+        let label_style = if focused {
+            focus().add_modifier(Modifier::BOLD)
+        } else {
+            dim()
+        };
+        if let Some(area) = place(0, grid.label_row(index), Grid::LABEL, 1) {
+            frame.render_widget(Paragraph::new(Grid::LABELS[index]).style(label_style), area);
+        }
+        let Some(control) = place(
+            grid.control_x,
+            grid.tops[index],
+            grid.control_width,
+            Grid::height(index),
+        ) else {
+            continue;
+        };
+        if Grid::boxed(index) {
+            let (text, placeholder) = match index {
+                Form::OWNER => (&form.owner, "owner"),
+                Form::NAME => (&form.name, "name"),
+                Form::DESCRIPTION => (&form.description, "description"),
+                Form::GITIGNORE => (&form.gitignore, ".gitignore"),
+                Form::LICENSE => (&form.license, "license"),
+                _ => (&form.template, "owner/repository"),
+            };
+            // A field stays on one line, so long text never shifts the lines below it.
+            let line = match waits {
+                Some(reason) => Line::styled(reason, dim()),
+                None if focused => Line::from(text.spans_within(cursor(), room)).style(focus()),
+                None if text.is_empty() => Line::styled(placeholder.to_owned(), dim()),
+                None => Line::raw(super::abbreviate(&escape(text.as_str()), room, false)),
+            };
+            let border = match (focused, waits) {
+                (true, _) => focus(),
+                (false, Some(_)) => faint(),
+                (false, None) => dim(),
+            };
+            frame.render_widget(Block::bordered().border_style(border), control);
+            frame.render_widget(
+                Paragraph::new(line),
+                Rect::new(
+                    control.x + 2,
+                    control.y + 1,
+                    control.width.saturating_sub(4),
+                    1,
+                ),
+            );
+            continue;
+        }
+        let refused = (index == Form::REMOTE)
+            .then(|| create_refused(&session.config))
+            .flatten();
+        let on = match index {
+            Form::REMOTE => form.remote,
+            Form::README => form.readme,
+            Form::CLONE => form.clone,
+            _ => form.register,
+        };
+        let tick = |hint: &str, style: Style| {
+            Line::from(vec![
+                Span::raw(format!("[{}] ", if on { "x" } else { " " })),
+                Span::styled(super::abbreviate(hint, room, false), style),
+            ])
+        };
+        let line = if let Some(reason) = refused.as_deref().or(waits) {
+            if index == Form::VISIBILITY {
+                Line::raw(reason.to_owned())
+            } else {
+                tick(reason, dim())
+            }
+            .style(dim())
+        } else {
+            match index {
+                Form::VISIBILITY => {
+                    let choice = |on: bool| if on { "(•)" } else { "( )" };
+                    Line::raw(format!(
+                        "{} private   {} public",
+                        choice(form.private),
+                        choice(!form.private)
+                    ))
+                }
+                // The address the repository gets, dim while Remote is off.
+                Form::REMOTE => {
+                    let part = |text: &str, placeholder: &str| {
+                        if text.is_empty() {
+                            placeholder.to_owned()
+                        } else {
+                            escape(text)
+                        }
+                    };
+                    let address = format!(
+                        "{}/{}/{}",
+                        escape(host),
+                        part(owner, "owner"),
+                        part(name, "name")
+                    );
+                    tick(&address, if form.remote { Style::default() } else { dim() })
+                }
+                Form::CLONE => tick(&destination, dim()),
+                _ => tick("", dim()),
+            }
+        };
+        let selection = if focused {
+            Style::default().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default()
+        };
+        frame.render_widget(Paragraph::new(line).style(selection), control);
+    }
+    if let Some(picker) = &picker {
+        let top = grid.tops[Form::OWNER] + Grid::height(Form::OWNER);
+        let rows = usize::from(end.min(scroll + content.height).saturating_sub(top));
+        let entries: Vec<Line<'static>> = match picker {
+            Picker::Loading => vec![Line::styled("loading owners…", dim())],
+            Picker::Owners(owners) if owners.is_empty() => vec![Line::styled("no match", dim())],
+            Picker::Owners(owners) => {
+                let pick = form.pick.min(owners.len() - 1);
+                let first = (pick + 1).saturating_sub(rows);
+                owners
+                    .iter()
+                    .enumerate()
+                    .skip(first)
+                    .take(rows)
+                    .map(|(index, (login, label))| {
+                        choice_line(
+                            &escape(login),
+                            label,
+                            true,
+                            index == pick,
+                            usize::from(grid.control_width),
+                        )
+                    })
+                    .collect()
+            }
+        };
+        for (offset, line) in entries.into_iter().enumerate() {
+            if let Some(area) = place(grid.control_x, top + offset as u16, grid.control_width, 1) {
+                frame.render_widget(Paragraph::new(line), area);
+            }
+        }
+        return;
+    }
+    if let (Some(line), Some(area)) = (rejected, place(0, grid.end, grid.width, rejected_rows)) {
+        frame.render_widget(Paragraph::new(line).wrap(Wrap { trim: false }), area);
+    }
+    if !form.remote {
+        let path = if valid {
+            shown(&session.root.join(owner).join(name), home)
+        } else {
+            "…".to_owned()
+        };
+        let footer = [
+            Line::styled("─".repeat(usize::from(grid.width)), dim()),
+            Line::styled(format!("git init at {path}"), dim()),
+        ];
+        for (offset, line) in footer.into_iter().enumerate() {
+            if let Some(area) = place(0, after + offset as u16, grid.width, 1) {
+                frame.render_widget(Paragraph::new(line), area);
+            }
+        }
+    }
 }

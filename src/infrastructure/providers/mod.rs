@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use crate::application::ports::{
-    CreateOptions, ProviderAnswer, ProviderCatalog, ProviderFailure, ProviderSource,
+    CreateOptions, Owner, ProviderAnswer, ProviderCatalog, ProviderFailure, ProviderSource,
     RemoteRepositories, RemoteState, Visibility,
 };
 use crate::domain::config::Config;
@@ -128,6 +128,10 @@ impl RemoteRepositories for ConfiguredProviders {
 
     fn rename(&self, reference: &RepositoryRef, name: &str) -> Result<(), String> {
         self.remote(&reference.host)?.rename(&reference.path, name)
+    }
+
+    fn owners(&self, host: &str) -> Result<Vec<Owner>, String> {
+        self.remote(host)?.owners()
     }
 }
 

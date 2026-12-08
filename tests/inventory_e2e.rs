@@ -12413,11 +12413,12 @@ fn highlighted_inventory_row(
 }
 
 /// Matches a key/label or field/value pair as adjacent words on one screen line, whatever
-/// column padding separates them.
+/// column padding or box border separates them.
 fn screen_has_pair(screen: &str, pair: &str) -> bool {
     let (first, second) = pair.rsplit_once(' ').expect("pair has two words");
     screen.lines().any(|line| {
         line.split_whitespace()
+            .filter(|word| *word != "│")
             .collect::<Vec<_>>()
             .windows(2)
             .any(|words| words == [first, second])
@@ -16093,6 +16094,14 @@ impl GhFixture {
             .collect()
     }
 
+    /// The calls apart from the owner lookup that opening Create repository starts.
+    fn calls_without_owners(&self) -> Vec<String> {
+        self.calls()
+            .into_iter()
+            .filter(|call| !call.contains(" api user"))
+            .collect()
+    }
+
     /// The calls apart from `repo view`, which also looks up declared rows without a checkout.
     fn actions(&self) -> Vec<String> {
         self.calls()
@@ -16410,29 +16419,35 @@ fn inventory_c_creates_a_github_repository_and_clones_it_into_a_new_row() {
                     "CREATE",
                     "Create repository",
                     "on GitHub",
-                    "pair: [x] Remote",
-                    "github.com · private",
-                    "pair: [x] Clone",
-                    "pair: [x] Register",
-                    "absent: needs Remote",
-                    "absent: git init",
-                    "Tab next · Space tick · Enter create · Esc cancel",
+                    "pair: org you",
+                    "absent: Visibility",
+                    "absent: Register",
+                    "↑↓ choose · Tab take · Esc cancel",
                     "Scan complete · 0 repositories · 0 registrations",
                 ],
                 b"org\tdemo".to_vec(),
             ),
             (
                 vec![
-                    "demo█",
-                    "pair: Clone ~/repos/org/demo",
+                    "pair: Name demo█",
+                    "pair: Remote [x]",
+                    "pair: [x] github.com/org/demo",
+                    "pair: Visibility (•)",
+                    "(•) private   ( ) public",
+                    "pair: Clone [x]",
+                    "pair: [x] ~/repos/org/demo",
+                    "pair: Register [x]",
                     "description",
                     "owner/repository",
                     "absent: not with Template",
+                    "absent: needs Remote",
+                    "absent: git init",
+                    "Tab next · Space tick · Enter create · Esc cancel",
                 ],
-                b"\t\tv".to_vec(),
+                b"\t\t\t ".to_vec(),
             ),
-            (vec!["github.com · public"], b"v".to_vec()),
-            (vec!["github.com · private"], b"\r".to_vec()),
+            (vec!["( ) private   (•) public"], b"\x1b[D".to_vec()),
+            (vec!["(•) private   ( ) public"], b"\r".to_vec()),
             (
                 vec![
                     "Batch / Clone + register",
@@ -16442,12 +16457,14 @@ fn inventory_c_creates_a_github_repository_and_clones_it_into_a_new_row() {
             ),
             (vec!["NORMAL", "absent: Batch /", "explicit"], b"q".to_vec()),
         ],
-        32,
+        40,
         132,
     );
     assert_eq!(
         fixture.calls(),
         [
+            "github.com api user --hostname github.com --jq .login",
+            "github.com api user/orgs --hostname github.com --paginate --jq .[].login",
             "github.com auth status --hostname github.com",
             "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
             "github.com repo create org/demo --private",
@@ -16505,7 +16522,7 @@ fn inventory_c_clone_after_a_create_closes_a_popup_opened_meanwhile() {
             ),
             (vec!["NORMAL", "absent: Batch /", "explicit"], b"q".to_vec()),
         ],
-        32,
+        40,
         132,
         |index| {
             if index == 4 {
@@ -16530,17 +16547,17 @@ fn inventory_c_passes_description_readme_gitignore_and_license_to_gh() {
         &[
             (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
             (
-                vec!["CREATE", "on GitHub", "pair: [x] Remote"],
+                vec!["CREATE", "on GitHub", "pair: org you"],
                 b"org\tdemo\t-a demo".to_vec(),
             ),
-            (vec!["-a demo█"], b"\t\t ".to_vec()),
-            (vec!["pair: [x] README"], b"\t-Rust\tmit\t\t \t ".to_vec()),
+            (vec!["-a demo█"], b"\t\t\t ".to_vec()),
+            (vec!["pair: README [x]"], b"\t-Rust\tmit\t\t \t ".to_vec()),
             (
                 vec![
                     "pair: .gitignore -Rust",
                     "pair: License mit",
-                    "[ ] Clone",
-                    "[ ] Register",
+                    "pair: Clone [",
+                    "pair: Register [",
                 ],
                 b"\r".to_vec(),
             ),
@@ -16549,11 +16566,11 @@ fn inventory_c_passes_description_readme_gitignore_and_license_to_gh() {
                 b"q".to_vec(),
             ),
         ],
-        32,
+        40,
         132,
     );
     assert_eq!(
-        fixture.calls(),
+        fixture.calls_without_owners(),
         [
             "github.com auth status --hostname github.com",
             "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
@@ -16578,31 +16595,32 @@ fn inventory_c_template_disables_readme_gitignore_and_license() {
         &[
             (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
             (
-                vec!["CREATE", "on GitHub"],
-                b"org\tdemo\t\t\t \tRust\t\torg/starter".to_vec(),
+                vec!["CREATE", "on GitHub", "pair: org you"],
+                b"org\tdemo\t\t\t\t \tRust\t\torg/starter".to_vec(),
             ),
             (
                 vec![
                     "org/starter█",
-                    "pair: README not",
+                    "pair: README [x]",
+                    "pair: [x] not",
                     "pair: .gitignore not",
                     "pair: License not",
                     "absent: Rust",
                 ],
-                b"\x1b[Zv".to_vec(),
+                b"\x1b[Z ".to_vec(),
             ),
-            (vec!["github.com · public"], b"\t\t \t ".to_vec()),
-            (vec!["[ ] Clone", "[ ] Register"], b"\r".to_vec()),
+            (vec!["( ) private   (•) public"], b"\t\t \t ".to_vec()),
+            (vec!["pair: Clone [", "pair: Register ["], b"\r".to_vec()),
             (
                 vec!["github.com/org/demo: created", "absent: CREATE"],
                 b"q".to_vec(),
             ),
         ],
-        32,
+        40,
         132,
     );
     assert_eq!(
-        fixture.calls(),
+        fixture.calls_without_owners(),
         [
             "github.com auth status --hostname github.com",
             "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
@@ -16624,13 +16642,13 @@ fn inventory_c_clearing_template_brings_back_readme_gitignore_and_license() {
         &[
             (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
             (
-                vec!["CREATE", "on GitHub"],
-                b"org\tdemo\t\t\t \tRust\tmit\torg/starter".to_vec(),
+                vec!["CREATE", "on GitHub", "pair: org you"],
+                b"org\tdemo\t\t\t\t \tRust\tmit\torg/starter".to_vec(),
             ),
             (
                 vec![
                     "org/starter█",
-                    "pair: README not",
+                    "pair: [x] not",
                     "pair: License not",
                     "absent: Rust",
                     "absent: mit",
@@ -16639,24 +16657,24 @@ fn inventory_c_clearing_template_brings_back_readme_gitignore_and_license() {
             ),
             (
                 vec![
-                    "[x] README",
+                    "pair: README [x]",
                     "pair: .gitignore Rust",
                     "pair: License mit",
                     "absent: not with Template",
                 ],
                 b"\t \t ".to_vec(),
             ),
-            (vec!["[ ] Clone", "[ ] Register"], b"\r".to_vec()),
+            (vec!["pair: Clone [", "pair: Register ["], b"\r".to_vec()),
             (
                 vec!["github.com/org/demo: created", "absent: CREATE"],
                 b"q".to_vec(),
             ),
         ],
-        32,
+        40,
         132,
     );
     assert_eq!(
-        fixture.calls(),
+        fixture.calls_without_owners(),
         [
             "github.com auth status --hostname github.com",
             "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
@@ -16666,28 +16684,40 @@ fn inventory_c_clearing_template_brings_back_readme_gitignore_and_license() {
 }
 
 /// A description wider than the form stays on its line: focused it shows its end and the
-/// cursor, unfocused its start, and the lines below keep their place.
+/// cursor, unfocused its start, and the lines below keep their place. The form is 104 columns
+/// wide, narrower only on a narrower terminal.
 #[cfg(unix)]
 #[test]
 fn inventory_c_keeps_a_long_description_on_one_line() {
+    // 40×80 leaves a 48-column box, 40×132 the 74 columns of the 104-column form; the text
+    // starts after the border and a space and ends before a space and the border.
+    for (rows, cols, tail, head) in [(40, 80, 39, 43), (40, 132, 65, 69)] {
+        keeps_a_long_description_on_one_line(rows, cols, tail, head);
+    }
+}
+
+#[cfg(unix)]
+fn keeps_a_long_description_on_one_line(rows: u16, cols: u16, tail: usize, head: usize) {
     let fixture = GhFixture::new(
         "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
     );
     let description = format!("{}end", "x".repeat(400));
-    let tail = format!("pair: Description …{}end█", "x".repeat(42));
-    let head = format!("pair: Description {}…", "x".repeat(46));
+    let tail = format!("pair: Description …{}end█", "x".repeat(tail));
+    let head = format!("pair: Description {}…", "x".repeat(head));
     run_inventory_pty_actions(
         &mut fixture.command(),
         &[
             (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
             (
-                vec!["CREATE", "on GitHub"],
+                vec!["CREATE", "on GitHub", "pair: org you"],
                 format!("org\tdemo\t{description}").into_bytes(),
             ),
             (
                 vec![
                     &tail,
-                    "pair: [x] Register",
+                    "pair: [x] github.com/org/demo",
+                    "(•) private   ( ) public",
+                    "pair: Register [x]",
                     "Tab next · Space tick · Enter create · Esc cancel",
                 ],
                 b"\t".to_vec(),
@@ -16695,7 +16725,7 @@ fn inventory_c_keeps_a_long_description_on_one_line() {
             (
                 vec![
                     &head,
-                    "pair: [x] Register",
+                    "pair: Register [x]",
                     "Tab next · Space tick · Enter create · Esc cancel",
                 ],
                 b"\x1b".to_vec(),
@@ -16705,10 +16735,10 @@ fn inventory_c_keeps_a_long_description_on_one_line() {
                 b"q".to_vec(),
             ),
         ],
-        24,
-        80,
+        rows,
+        cols,
     );
-    assert!(fixture.calls().is_empty());
+    assert!(fixture.calls_without_owners().is_empty());
 }
 
 #[cfg(unix)]
@@ -16724,8 +16754,8 @@ fn inventory_c_refuses_an_unreadable_template_before_creating() {
         &[
             (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
             (
-                vec!["CREATE", "on GitHub"],
-                b"org\tdemo\t\t\t\t\t\torg/nope\r".to_vec(),
+                vec!["CREATE", "on GitHub", "pair: org you"],
+                b"org\tdemo\t\t\t\t\t\t\torg/nope\r".to_vec(),
             ),
             (
                 vec![
@@ -16741,7 +16771,7 @@ fn inventory_c_refuses_an_unreadable_template_before_creating() {
                 b"q".to_vec(),
             ),
         ],
-        32,
+        40,
         132,
         1,
         |_| {},
@@ -16769,15 +16799,16 @@ fn inventory_c_creates_a_local_only_repository_without_a_provider() {
                     "CREATE",
                     "Create repository",
                     "local only",
-                    "[ ] Remote",
+                    "pair: Remote [",
                     "no GitHub provider",
                     "pair: Description needs",
-                    "pair: README needs",
+                    "pair: Visibility needs",
+                    "pair: README [",
                     "pair: .gitignore needs",
                     "pair: License needs",
                     "pair: Template needs",
-                    "pair: Clone needs",
-                    "pair: Register needs",
+                    "pair: Clone [x]",
+                    "pair: Register [x]",
                     "Tab next · Space tick · Enter create · Esc cancel",
                 ],
                 b"org\tdemo".to_vec(),
@@ -16795,7 +16826,7 @@ fn inventory_c_creates_a_local_only_repository_without_a_provider() {
             (vec!["Inspect / demo", "No origin"], b"\x1b".to_vec()),
             (vec!["NORMAL", "absent: Inspect /"], b"q".to_vec()),
         ],
-        32,
+        40,
         132,
     );
     assert!(fixture.home.join("repos/org/demo/.git").is_dir());
@@ -16821,19 +16852,21 @@ fn inventory_c_refuses_a_local_only_repository_where_the_folder_is_taken() {
         &[
             (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
             (
-                vec!["on GitHub", "pair: [x] Remote"],
+                vec!["on GitHub", "pair: org you"],
                 b"org\ttaken\t\t ".to_vec(),
             ),
             (
                 vec![
                     "local only",
-                    "[ ] Remote",
+                    "pair: Remote [",
+                    "pair: ] github.com/org/taken",
                     "pair: Description needs",
-                    "pair: README needs",
+                    "pair: Visibility needs",
+                    "pair: README [",
                     "pair: .gitignore needs",
                     "pair: License needs",
                     "pair: Template needs",
-                    "pair: Clone needs",
+                    "pair: Clone [x]",
                     "git init at ~/repos/org/taken",
                 ],
                 b"\r".to_vec(),
@@ -16847,7 +16880,7 @@ fn inventory_c_refuses_a_local_only_repository_where_the_folder_is_taken() {
                 b"c".to_vec(),
             ),
             (
-                vec!["on GitHub", "pair: [x] Remote"],
+                vec!["on GitHub", "pair: org you"],
                 b"org\tfolder\t\t ".to_vec(),
             ),
             (vec!["git init at ~/repos/org/folder"], b"\r".to_vec()),
@@ -16860,7 +16893,7 @@ fn inventory_c_refuses_a_local_only_repository_where_the_folder_is_taken() {
                 b"q".to_vec(),
             ),
         ],
-        32,
+        40,
         132,
     );
     assert_eq!(fs::read_to_string(&taken).unwrap(), "keep\n");
@@ -16868,7 +16901,7 @@ fn inventory_c_refuses_a_local_only_repository_where_the_folder_is_taken() {
     assert!(!folder.join(".git").exists());
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     assert_eq!(fixture.config_text(), before);
-    assert!(fixture.calls().is_empty());
+    assert!(fixture.calls_without_owners().is_empty());
 }
 
 #[cfg(unix)]
@@ -16904,12 +16937,451 @@ fn inventory_c_refuses_an_owner_or_name_that_is_not_one_path_segment() {
                 b"q".to_vec(),
             ),
         ],
-        // The tallest form, local only with a two-line rejection, fits 24 rows.
-        24,
+        // The tallest form, local only with a two-row rejection, fits 40 rows.
+        40,
         80,
     );
     assert_eq!(fs::read_dir(fixture.home.join("repos")).unwrap().count(), 0);
     assert_eq!(fixture.config_text(), before);
+}
+
+/// While Owner has focus, the login and its organizations take the place of the lines below
+/// it; typing filters them, ↓ moves the highlight and Tab takes it.
+#[cfg(unix)]
+#[test]
+fn inventory_c_owner_picker_takes_an_organization_from_gh() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    fs::write(fixture.state.join("user"), "nikbrunner\n").unwrap();
+    fs::write(fixture.state.join("orgs"), "black-atom-industries\nacme\n").unwrap();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec![
+                    "CREATE",
+                    "pair: nikbrunner you",
+                    "pair: black-atom-industries org",
+                    "pair: acme org",
+                    "absent: Register",
+                    "↑↓ choose · Tab take · Esc cancel",
+                ],
+                b"A".to_vec(),
+            ),
+            (
+                vec![
+                    "A█",
+                    "pair: black-atom-industries org",
+                    "pair: acme org",
+                    "absent: nikbrunner",
+                ],
+                b"\x1b[B\x1b[B\x1b[A\t".to_vec(),
+            ),
+            (
+                vec![
+                    "pair: Owner black-atom-industries",
+                    "pair: [x] github.com/black-atom-industries/name",
+                    "Tab next · Space tick · Enter create · Esc cancel",
+                ],
+                b"some-longer-name-x\t\t\t\x1b[C".to_vec(),
+            ),
+            // The whole address shows at 100 columns.
+            (
+                vec![
+                    "pair: [x] github.com/black-atom-industries/some-longer-name-x",
+                    "( ) private   (•) public",
+                ],
+                b"\t\t\t\t\t \t ".to_vec(),
+            ),
+            (vec!["pair: Clone [", "pair: Register ["], b"\r".to_vec()),
+            (
+                vec![
+                    "github.com/black-atom-industries/some-longer-name-x: created",
+                    "absent: CREATE",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        40,
+        100,
+    );
+    assert_eq!(
+        fixture.calls(),
+        [
+            "github.com api user --hostname github.com --jq .login",
+            "github.com api user/orgs --hostname github.com --paginate --jq .[].login",
+            "github.com auth status --hostname github.com",
+            "github.com repo view black-atom-industries/some-longer-name-x --json nameWithOwner,isArchived,visibility",
+            "github.com repo create black-atom-industries/some-longer-name-x --public",
+        ]
+    );
+}
+
+/// Enter on Owner creates from the typed text; its rejection shows in place of the picker until
+/// the next key, and the picker takes that key as usual.
+#[cfg(unix)]
+#[test]
+fn inventory_c_enter_on_owner_shows_the_rejection_over_the_picker() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("orgs"), "acme\n").unwrap();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (vec!["CREATE", "pair: acme org"], b"org\r".to_vec()),
+            (
+                vec![
+                    "Rejected: name:",
+                    "pair: Remote [x]",
+                    "absent: you",
+                    "Tab next · Space tick · Enter create · Esc cancel",
+                ],
+                b"\x7f".to_vec(),
+            ),
+            (
+                vec!["or█", "pair: org you", "absent: Rejected"],
+                b"\x15\r".to_vec(),
+            ),
+            (vec!["Rejected: owner:", "absent: you"], b"\x1b[B".to_vec()),
+            (
+                vec!["pair: org you", "pair: acme org", "absent: Rejected"],
+                b"\t".to_vec(),
+            ),
+            (
+                vec!["pair: Owner acme", "Tab next · Space tick"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "Create repository cancelled · nothing changed"],
+                b"q".to_vec(),
+            ),
+        ],
+        40,
+        132,
+    );
+    assert!(fixture.calls_without_owners().is_empty());
+}
+
+/// With Remote off, Owner offers the owner folders under root; a name that matches none is
+/// taken as typed.
+#[cfg(unix)]
+#[test]
+fn inventory_c_owner_picker_offers_root_folders_without_remote() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    for folder in ["alpha", "beta", ".hidden"] {
+        fs::create_dir_all(fixture.home.join("repos").join(folder)).unwrap();
+    }
+    fs::write(fixture.home.join("repos/notes"), "keep\n").unwrap();
+    // A repository directly under root is no owner.
+    init_repo_without_origin(&fixture.home.join("repos/solo"));
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec!["CREATE", "pair: org you", "absent: alpha"],
+                b"org\t\t\t ".to_vec(),
+            ),
+            (
+                vec!["local only", "pair: Remote ["],
+                b"\x1b[Z\x1b[Z".to_vec(),
+            ),
+            (
+                vec!["org█", "no match", "↑↓ choose · Tab take · Esc cancel"],
+                b"\t".to_vec(),
+            ),
+            (
+                vec!["pair: Owner org", "Tab next · Space tick"],
+                b"\x1b[Z\x15".to_vec(),
+            ),
+            (
+                vec![
+                    "alpha",
+                    "beta",
+                    "absent: .hidden",
+                    "absent: notes",
+                    "absent: you",
+                ],
+                b"sol".to_vec(),
+            ),
+            (vec!["sol█", "no match"], b"\x15be\t".to_vec()),
+            (vec!["pair: Owner beta"], b"demo".to_vec()),
+            (vec!["git init at ~/repos/beta/demo"], b"\r".to_vec()),
+            (
+                vec!["Created beta/demo at ~/repos/beta/demo", "absent: CREATE"],
+                b"q".to_vec(),
+            ),
+        ],
+        40,
+        132,
+    );
+    assert!(fixture.home.join("repos/beta/demo/.git").is_dir());
+}
+
+/// A text field is a box: its label stands on the middle row, the text starts after the border
+/// and a space, and the owners list opens below the box in the control column.
+#[cfg(unix)]
+#[test]
+fn inventory_c_draws_a_box_around_a_text_field() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    run_inventory_pty_with_exit_observing(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (vec!["CREATE", "pair: org you"], b"org".to_vec()),
+            (vec!["│ org█", "pair: org you"], b"\x1b".to_vec()),
+            (
+                vec!["NORMAL", "Create repository cancelled · nothing changed"],
+                b"q".to_vec(),
+            ),
+        ],
+        40,
+        132,
+        0,
+        |action, _, frame| {
+            if action != 2 {
+                return;
+            }
+            let screen = screen_text(frame, 40, 132);
+            let lines: Vec<&str> = screen.lines().collect();
+            let column = |line: &str, needle: &str| {
+                line.find(needle)
+                    .map(|byte| line[..byte].chars().count())
+                    .unwrap()
+            };
+            let text = lines
+                .iter()
+                .position(|line| line.contains("│ org█"))
+                .unwrap();
+            assert!(lines[text].contains("Owner"), "{}", lines[text]);
+            // The first corner is the popup's own.
+            let top = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.contains('┌'))
+                .nth(1)
+                .map(|(row, _)| row)
+                .unwrap();
+            let bottom = lines
+                .iter()
+                .position(|line| line.contains('└') && line.contains("──"))
+                .unwrap();
+            assert_eq!((top + 1, bottom), (text, text + 1), "{screen}");
+            let left = column(lines[top], "┌");
+            assert_eq!(column(lines[text], "│ org█"), left, "{screen}");
+            let owner = lines
+                .iter()
+                .position(|line| line.contains("org") && line.contains("you"))
+                .unwrap();
+            assert_eq!(owner, bottom + 1, "{screen}");
+            assert_eq!(column(lines[owner], "org"), left, "{screen}");
+        },
+    );
+}
+
+/// Below 72 columns every label stands on its own row above its control, and labels, boxes and
+/// ticks start on one column.
+#[cfg(unix)]
+#[test]
+fn inventory_c_stacks_the_labels_on_a_narrow_terminal() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    run_inventory_pty_with_exit_observing(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (vec!["CREATE", "pair: org you"], b"org\tdemo\t".to_vec()),
+            (
+                vec![
+                    "pair: [x] github.com/org/demo",
+                    "pair: [x] ~/repos/org/demo",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "Create repository cancelled · nothing changed"],
+                b"q".to_vec(),
+            ),
+        ],
+        48,
+        60,
+        0,
+        |action, _, frame| {
+            if action != 2 {
+                return;
+            }
+            let screen = screen_text(frame, 48, 60);
+            let lines: Vec<&str> = screen.lines().collect();
+            let column = |line: &str, needle: &str| {
+                line.find(needle)
+                    .map(|byte| line[..byte].chars().count())
+                    .unwrap()
+            };
+            // The popup spans the rows from its top to its bottom corner.
+            let popup = lines.iter().position(|line| line.contains('┌')).unwrap()
+                ..lines.iter().rposition(|line| line.contains('┘')).unwrap();
+            let row = |needle: &str| {
+                popup
+                    .clone()
+                    .find(|row| lines[*row].contains(needle))
+                    .unwrap()
+            };
+            let (owner, remote) = (row("Owner"), row("Remote"));
+            let boxes: Vec<usize> = popup
+                .clone()
+                .skip(1)
+                .filter(|row| lines[*row].contains('┌'))
+                .collect();
+            assert_eq!(boxes.len(), 6, "{screen}");
+            assert_eq!(boxes[0], owner + 1, "{screen}");
+            assert_eq!(remote + 1, row("[x] github.com/org/demo"), "{screen}");
+            let left = column(lines[owner], "Owner");
+            for label in [
+                "Name",
+                "Description",
+                "Remote",
+                "Visibility",
+                "Template",
+                "Register",
+            ] {
+                assert_eq!(column(lines[row(label)], label), left, "{label}\n{screen}");
+            }
+            for top in &boxes {
+                assert_eq!(column(lines[*top], "┌"), left, "{screen}");
+            }
+            for tick in ["[x] github.com", "(•) private", "[x] ~/repos"] {
+                assert_eq!(column(lines[row(tick)], tick), left, "{tick}\n{screen}");
+            }
+        },
+    );
+}
+
+/// A form taller than the terminal scrolls to keep the focused line in view, also while a
+/// rejection stands.
+#[cfg(unix)]
+#[test]
+fn inventory_c_scrolls_to_the_focused_line_on_a_short_terminal() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec!["CREATE", "pair: org you"],
+                b"org\t\t\t\t\t\t\t\t\t\t".to_vec(),
+            ),
+            (
+                vec![
+                    "pair: Register [x]",
+                    "Tab next · Space tick · Enter create · Esc cancel",
+                    "absent: Owner",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: CREATE"], b"c".to_vec()),
+            (vec!["CREATE", "pair: org you"], b"\x15a/b\r".to_vec()),
+            (
+                vec!["pair: Owner a/b█", "absent: Register"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["NORMAL", "Create repository cancelled · nothing changed"],
+                b"q".to_vec(),
+            ),
+        ],
+        24,
+        80,
+    );
+}
+
+/// While gh answers, Owner shows a loading line. gh failing to list owners leaves Owner a plain
+/// field, says why for as long as the form stays open, and creating still works.
+#[cfg(unix)]
+#[test]
+fn inventory_c_says_why_gh_lists_no_owners_and_still_creates() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+    );
+    fs::write(fixture.state.join("missing"), "").unwrap();
+    fs::write(
+        fixture.state.join("owners-fails"),
+        "HTTP 401: Bad credentials (https://api.github.com/user)\n",
+    )
+    .unwrap();
+    let hold = fixture.state.join("hold-owners");
+    fs::write(&hold, "").unwrap();
+    run_inventory_pty_actions_with_hook(
+        &mut fixture.command(),
+        &[
+            (vec!["NORMAL", "absent: Scanning"], b"c".to_vec()),
+            (
+                vec![
+                    "CREATE",
+                    "loading owners…",
+                    "absent: Visibility",
+                    "↑↓ choose · Tab take · Esc cancel",
+                ],
+                Vec::new(),
+            ),
+            (
+                vec![
+                    "Owners unavailable: HTTP 401: Bad credentials",
+                    "absent: loading owners…",
+                    "pair: Remote [x]",
+                    "Tab next · Space tick · Enter create · Esc cancel",
+                ],
+                b"org\tdemo".to_vec(),
+            ),
+            (
+                vec!["demo█", "Owners unavailable: HTTP 401: Bad credentials"],
+                b"\t\t\t\t\t\t\t\t \t ".to_vec(),
+            ),
+            (
+                vec![
+                    "pair: Owner org",
+                    "pair: Clone [",
+                    "pair: Register [",
+                    "Owners unavailable: HTTP 401: Bad credentials",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["github.com/org/demo: created", "absent: CREATE"],
+                b"q".to_vec(),
+            ),
+        ],
+        40,
+        132,
+        |index| {
+            if index == 1 {
+                fs::remove_file(&hold).unwrap();
+            }
+        },
+    );
+    assert_eq!(
+        fixture.calls(),
+        [
+            "github.com api user --hostname github.com --jq .login",
+            "github.com auth status --hostname github.com",
+            "github.com repo view org/demo --json nameWithOwner,isArchived,visibility",
+            "github.com repo create org/demo --private",
+        ]
+    );
 }
 
 #[cfg(unix)]

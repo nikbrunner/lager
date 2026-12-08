@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::application::git_dir;
 use crate::application::ports::{
     ConfigStore, CreateOptions, GitInit, GitRemoval, GitState, HookRunner, Interaction,
-    InteractionError, Mutation, PathKind, ProviderAnswer, ProviderFailure, ProviderSource,
+    InteractionError, Mutation, Owner, PathKind, ProviderAnswer, ProviderFailure, ProviderSource,
     RemoteRepositories, RemoteState, RemovalFilesystem, RenamingStore, Visibility,
     WorktreeFilesystem, WorktreeGit,
 };
@@ -650,6 +650,28 @@ pub fn create_local(
     let destination = root.join(owner).join(name);
     git.init_repository(home, root, &destination)?;
     Ok(destination)
+}
+
+/// The accounts a repository created on `host` can belong to, as its provider lists them.
+pub fn owners(remote: &dyn RemoteRepositories, host: &str) -> Result<Vec<Owner>, String> {
+    remote.owners(host)
+}
+
+/// The owner folders directly under `root`, sorted, where `create_local` puts a repository.
+/// Hidden folders, symlinks and repositories are left out.
+pub fn local_owners(fs: &dyn WorktreeFilesystem, root: &Path) -> Result<Vec<String>, String> {
+    let mut owners = Vec::new();
+    for name in fs.entries(root)? {
+        let folder = root.join(&name);
+        if !name.starts_with('.')
+            && fs.kind(&folder)? == PathKind::Directory
+            && fs.kind(&folder.join(".git"))? == PathKind::Missing
+        {
+            owners.push(name);
+        }
+    }
+    owners.sort();
+    Ok(owners)
 }
 
 /// Publishes the local repository at `source` as `reference`, then moves it to its checkout

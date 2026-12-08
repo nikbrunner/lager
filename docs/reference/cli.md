@@ -325,9 +325,21 @@ configured`.
 `c` or Create repository… opens Create repository, which needs no row, and
 offers the flags of [`lager create`](#create). Owner starts as the selected
 row's owner as the grid shows it; Name and the other fields start empty.
-Remote creates the repository on the first host whose `github` provider has
-`create` in `remote_actions`, private until `v` on the Remote line makes it
-public; the title then reads `on GitHub`. Description, README, .gitignore,
+While Owner has focus, a list of owners takes the place of the lines below it:
+with Remote ticked the GitHub login (`you`) and its organizations (`org`),
+which gh lists once in the background when the form opens, and without Remote
+the folders directly under root that are no repository themselves. The list
+shows `loading owners…` until gh answers. Typing filters it, an exact match
+first; ↑ and ↓ move the highlight; Tab takes the highlighted owner and moves to
+Name, and a name that matches no owner stays as typed. A `Rejected: …` line
+takes the list's place until the next key. When gh cannot list the owners, the
+status line reads `Owners unavailable: REASON` while the form stays open, and
+Owner is a plain field; without any owner to offer it is one as well. Remote
+creates the repository on the first host whose `github` provider has `create`
+in `remote_actions`; the line shows the address it gets, `HOST/OWNER/NAME`,
+dimmed while Remote is off, and the title reads `on GitHub`. Visibility below
+it chooses `private` or `public`
+with ←, → or Space and starts at private. Description, README, .gitignore,
 License and Template stand for `--description`, `--readme`, `--gitignore`,
 `--license` and `--template`: README is a tick, the others are text fields, and
 an empty field is left out. A filled Template dims README, .gitignore and
@@ -338,20 +350,25 @@ as `lager create`, so a template that is not `owner/name` or that GitHub cannot
 read comes back in the form as `Rejected: …` before anything is created. It
 then clones the repository, registers it, or both, through the batch Add uses;
 with neither ticked it only creates. That batch closes any popup opened while
-GitHub worked. Every GitHub line, Description, README, .gitignore, License,
-Template, Clone and Register, needs Remote and reads `needs Remote` while it is
-off. Without Remote the title reads `local only`, and Enter runs `git init` at
-`<root>/<owner>/<name>`, which the form shows as `git init at PATH`; the status
-line reads `Created OWNER/NAME at PATH`. The new repository has no origin and
-no registration, so discovery shows it as an unregistered row with `No origin`,
-and `r p` publishes it later. Without a `github` provider that allows create,
-Remote is unticked and dimmed with `no GitHub provider` or `not in
-remote_actions (add "create")`. Tab and Shift+Tab walk Owner, Name,
-Description, Remote, README, .gitignore, License, Template, Clone and Register,
-stepping over the dimmed lines, Space ticks the focused line, Enter creates from
-any line, and Esc closes the form with `Create repository cancelled · nothing
-changed`. Each field stays on one line: text wider than the form shows the part
-at the cursor while the field has focus and its start otherwise, cut with `…`.
+GitHub worked. Every GitHub line, Description, Visibility, README, .gitignore,
+License, Template, Clone and Register, needs Remote and reads `needs Remote`
+while it is off. Without Remote the title reads `local only`, and Enter runs
+`git init` at `<root>/<owner>/<name>`, which the form shows as `git init at
+PATH`; the status line reads `Created OWNER/NAME at PATH`. The new repository
+has no origin and no registration, so discovery shows it as an unregistered row
+with `No origin`, and `r p` publishes it later. Without a `github` provider
+that allows create, Remote is unticked and dimmed with `no GitHub provider` or
+`not in remote_actions (add "create")`. Tab and Shift+Tab walk Owner, Name,
+Description, Remote, Visibility, README, .gitignore, License, Template, Clone
+and Register, stepping over the dimmed lines, Space ticks the focused line,
+Enter creates from any line, Owner included, and Esc closes the form with
+`Create repository cancelled · nothing changed`. A text field is a box with one
+row of text: text wider than the box shows the part at the cursor while the
+field has focus and its start otherwise, cut with `…`. The form lists Owner,
+Name and Description, then Remote to Template, then Clone and Register, each
+group set off by a blank row. Labels stand left of their controls; on a
+terminal under 72 columns each label stands above its control instead. A form
+taller than the terminal scrolls to keep the focused line in view.
 Owner and Name are one folder name each: letters, digits, `-`, `_` and `.`,
 without a leading `-`, not `.` or `..` and not ending in `.git`. Anything else
 is refused in the form, `Rejected: owner: …` or `Rejected: name: …`, before Git
