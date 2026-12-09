@@ -630,33 +630,6 @@ fn create_sends_gh_the_template_path_it_read() {
 }
 
 #[test]
-fn create_refuses_a_template_with_a_readme_a_gitignore_or_a_license_before_gh() {
-    let (fixture, gitconfig) = create_fixture();
-    for flags in [
-        &["--readme"][..],
-        &["--gitignore", "Rust"],
-        &["--license", "mit"],
-    ] {
-        let mut args = vec![
-            "create",
-            "org/demo",
-            "--template",
-            "org/starter",
-            "--no-register",
-        ];
-        args.extend_from_slice(flags);
-        let output = run_create(&fixture, &gitconfig, &args);
-        assert_outcome(&output, 2, "");
-        assert!(
-            text(&output.stderr).contains("cannot be used with"),
-            "{flags:?}: {}",
-            text(&output.stderr)
-        );
-    }
-    assert!(fixture.calls().is_empty());
-}
-
-#[test]
 fn create_refuses_an_unreadable_template_before_creating() {
     let (fixture, gitconfig) = create_fixture();
     let output = run_create(
@@ -687,53 +660,6 @@ fn create_refuses_an_unreadable_template_before_creating() {
     );
     assert!(!created(&fixture));
     assert!(!fixture.home.join("repos/org/demo").exists());
-}
-
-#[test]
-fn create_refuses_a_template_that_is_not_owner_and_name() {
-    let (fixture, gitconfig) = create_fixture();
-    for template in ["starter", "org/starter/extra", "org/*"] {
-        let output = run_create(
-            &fixture,
-            &gitconfig,
-            &[
-                "create",
-                "org/demo",
-                "--template",
-                template,
-                "--no-register",
-            ],
-        );
-        assert_outcome(&output, 1, "");
-        assert!(
-            text(&output.stderr).contains("template: use owner/name"),
-            "{template}: {}",
-            text(&output.stderr)
-        );
-    }
-    assert!(fixture.calls().is_empty(), "{:?}", fixture.calls());
-}
-
-#[test]
-fn create_from_a_folder_refuses_what_only_a_new_repository_takes() {
-    let (fixture, gitconfig) = create_fixture();
-    for flags in [
-        &["--template", "org/starter"][..],
-        &["--readme"],
-        &["--gitignore", "Rust"],
-        &["--license", "mit"],
-    ] {
-        let mut args = vec!["create", "org/demo", "--from", "scratch", "--no-register"];
-        args.extend_from_slice(flags);
-        let output = run_create(&fixture, &gitconfig, &args);
-        assert_outcome(&output, 2, "");
-        assert!(
-            text(&output.stderr).contains("cannot be used with"),
-            "{flags:?}: {}",
-            text(&output.stderr)
-        );
-    }
-    assert!(fixture.calls().is_empty());
 }
 
 #[test]
@@ -863,27 +789,6 @@ fn create_no_clone_in_a_terminal_asks_only_whether_to_register() {
 }
 
 #[test]
-fn create_no_clone_refuses_local_from_and_post_clone() {
-    let (fixture, gitconfig) = create_fixture();
-    for flags in [
-        &["--local"][..],
-        &["--from", "scratch", "--no-register"],
-        &["--post-clone", "true"],
-    ] {
-        let mut args = vec!["create", "org/demo", "--no-clone"];
-        args.extend_from_slice(flags);
-        let output = run_create(&fixture, &gitconfig, &args);
-        assert_outcome(&output, 2, "");
-        assert!(
-            text(&output.stderr).contains("cannot be used with"),
-            "{flags:?}: {}",
-            text(&output.stderr)
-        );
-    }
-    assert!(fixture.calls().is_empty());
-}
-
-#[test]
 fn create_without_a_registration_flag_outside_a_tty_exits_2() {
     let (fixture, gitconfig) = create_fixture();
     for flags in [&[][..], &["--no-clone"][..]] {
@@ -938,35 +843,6 @@ fn create_local_needs_no_create_in_remote_actions() {
 }
 
 #[test]
-fn create_local_refuses_what_needs_a_remote() {
-    let fixture = Fixture::github("\"create\"");
-    for flags in [
-        &["--public"][..],
-        &["--description", "x"],
-        &["--readme"],
-        &["--gitignore", "Rust"],
-        &["--license", "mit"],
-        &["--template", "org/starter"],
-        &["--from", "scratch"],
-        &["--register"],
-        &["--no-register"],
-        &["--post-clone", "true"],
-    ] {
-        let mut args = vec!["create", "org/demo", "--local"];
-        args.extend_from_slice(flags);
-        let output = run_create(&fixture, &fixture.home.join("gitconfig"), &args);
-        assert_outcome(&output, 2, "");
-        assert!(
-            text(&output.stderr).contains("cannot be used with"),
-            "{flags:?}: {}",
-            text(&output.stderr)
-        );
-    }
-    assert!(!fixture.home.join("repos").exists());
-    assert!(fixture.calls().is_empty());
-}
-
-#[test]
 fn create_local_still_checks_the_reference_and_the_destination() {
     let fixture = Fixture::github("\"create\"");
     let gitconfig = fixture.home.join("gitconfig");
@@ -983,28 +859,6 @@ fn create_local_still_checks_the_reference_and_the_destination() {
         "{}",
         text(&taken.stderr)
     );
-    assert!(fixture.calls().is_empty());
-}
-
-#[test]
-fn add_takes_none_of_the_create_flags() {
-    let (fixture, gitconfig) = create_fixture();
-    for flags in [
-        &["--create"][..],
-        &["--public"],
-        &["--description", "x"],
-        &["--from", "scratch"],
-    ] {
-        let mut args = vec!["add", "org/demo", "--no-register"];
-        args.extend_from_slice(flags);
-        let output = run_create(&fixture, &gitconfig, &args);
-        assert_outcome(&output, 2, "");
-        assert!(
-            text(&output.stderr).contains(&format!("unexpected argument '{}'", flags[0])),
-            "{flags:?}: {}",
-            text(&output.stderr)
-        );
-    }
     assert!(fixture.calls().is_empty());
 }
 
@@ -1794,36 +1648,13 @@ fn rename_needs_rename_in_remote_actions() {
 fn rename_refuses_an_invalid_or_unchanged_name_as_usage() {
     let fixture = rename_fixture();
     declare(&fixture);
-    for (args, error) in [
-        (
-            &["rename", "org/demo", "org/demo-cli", "--yes"][..],
-            "invalid repository name `org/demo-cli`",
-        ),
-        (
-            &["rename", "org/demo", "..", "--yes"],
-            "invalid repository name `..`",
-        ),
-        (
-            &["rename", "org/demo", "bad name", "--yes"],
-            "invalid repository name `bad name`",
-        ),
-        (
-            &["rename", "org/demo", "demo.git", "--yes"],
-            "invalid repository name `demo.git`",
-        ),
-        (
-            &["rename", "--yes", "org/demo", "--", "-demo"],
-            "invalid repository name `-demo`",
-        ),
-    ] {
-        let output = fixture.run(args);
-        assert_outcome(&output, 2, "");
-        assert!(
-            text(&output.stderr).contains(error),
-            "{}",
-            text(&output.stderr)
-        );
-    }
+    let output = fixture.run(&["rename", "--yes", "org/demo", "--", "-demo"]);
+    assert_outcome(&output, 2, "");
+    assert!(
+        text(&output.stderr).contains("invalid repository name `-demo`"),
+        "{}",
+        text(&output.stderr)
+    );
     let output = fixture.run(&["rename", "org/demo", "Demo", "--yes"]);
     assert_outcome(&output, 1, "");
     assert!(

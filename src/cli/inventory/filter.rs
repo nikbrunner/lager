@@ -262,3 +262,133 @@ pub(super) fn body(
     }
     (Paragraph::new(lines), cursor_line)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{Filter, Value, items};
+    use crate::application::inventory::{
+        CheckoutState, InventoryRow, ObservationField, RegistrationState, RowKey,
+    };
+
+    const ROOT: &str = "/home/repos";
+
+    fn row(path: &str, registration: RegistrationState, changes: ObservationField) -> InventoryRow {
+        let path = format!("{ROOT}/{path}");
+        InventoryRow {
+            key: RowKey::Path(PathBuf::from(&path)),
+            repository: String::new(),
+            path: path.clone(),
+            registration,
+            checkout: CheckoutState::Cloned,
+            origin: String::new(),
+            remote: None,
+            origin_fact: None,
+            branch: ObservationField::Known("main".to_owned()),
+            changes,
+            configured_destination: None,
+            observed_path: Some(PathBuf::from(path)),
+            declaration: None,
+            warnings: Vec::new(),
+            archived: None,
+            remote_status: None,
+            worktrees: Vec::new(),
+        }
+    }
+
+    fn listed(rows: &[InventoryRow]) -> Vec<(Value, usize)> {
+        items(rows, Path::new(ROOT), None)
+            .into_iter()
+            .map(|item| (item.value, item.count))
+            .collect()
+    }
+
+    #[test]
+    fn the_popup_lists_only_the_registrations_present() {
+        let pattern = || "github.com/team/*".to_owned();
+        let rows = [
+            row(
+                "team/delta",
+                RegistrationState::Wildcard { pattern: pattern() },
+                ObservationField::Clean,
+            ),
+            row(
+                "team/gamma",
+                RegistrationState::Excluded { pattern: pattern() },
+                ObservationField::Clean,
+            ),
+        ];
+        assert_eq!(
+            listed(&rows),
+            [
+                (Value::Clean, 2),
+                (Value::Owner(Some("team".to_owned())), 2),
+                (Value::Wildcard, 1),
+                (Value::Excluded, 1),
+            ]
+        );
+        let mut filter = Filter::default();
+        filter.toggle(&Value::Excluded);
+        let kept = rows
+            .iter()
+            .filter(|row| filter.matches(row, Path::new(ROOT), None))
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(kept, ["/home/repos/team/gamma"]);
+        assert_eq!(filter.label(), "excluded");
+    }
+
+    #[test]
+    fn a_stale_row_keeps_its_last_known_changes() {
+        let stale = |field| super::super::stale_observation(field);
+        let rows = [
+            row(
+                "a/api",
+                RegistrationState::Unregistered,
+                stale(ObservationField::Dirty("1".to_owned())),
+            ),
+            row(
+                "a/lager",
+                RegistrationState::Unregistered,
+                stale(ObservationField::Dirty("2".to_owned())),
+            ),
+            row(
+                "a/clean",
+                RegistrationState::Unregistered,
+                stale(ObservationField::Clean),
+            ),
+        ];
+        assert_eq!(listed(&rows)[..2], [(Value::Dirty, 2), (Value::Clean, 1)]);
+        let mut filter = Filter::default();
+        filter.toggle(&Value::Dirty);
+        let kept = rows
+            .iter()
+            .filter(|row| filter.matches(row, Path::new(ROOT), None))
+            .count();
+        assert_eq!(kept, 2);
+    }
+
+    #[test]
+    fn ticked_owners_read_in_the_grid_order() {
+        let rows = ["Beta/pear", "alpha/mango"].map(|path| {
+            row(
+                path,
+                RegistrationState::Unregistered,
+                ObservationField::Clean,
+            )
+        });
+        let owners = listed(&rows)
+            .into_iter()
+            .filter_map(|(value, _)| match value {
+                Value::Owner(owner) => owner,
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(owners, ["alpha", "Beta"]);
+        let mut filter = Filter::default();
+        filter.toggle(&Value::Owner(Some("Beta".to_owned())));
+        filter.toggle(&Value::Owner(Some("alpha".to_owned())));
+        assert_eq!(filter.label(), "alpha · Beta");
+    }
+}

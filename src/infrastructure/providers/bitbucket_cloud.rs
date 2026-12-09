@@ -293,6 +293,34 @@ mod tests {
     }
 
     #[test]
+    fn pagination_follows_relative_and_same_origin_opaque_links() {
+        let fixture = HttpFixture::new(vec![
+            (
+                "/2.0/repositories/workspace".to_owned(),
+                "{\"values\":[],\"next\":\"/opaque?page=2\"}".to_owned(),
+            ),
+            (
+                "/opaque?page=2".to_owned(),
+                "{\"values\":[],\"next\":\"{BASE}/opaque?page=3\"}".to_owned(),
+            ),
+            (
+                "/opaque?page=3".to_owned(),
+                "{\"values\":[],\"next\":null}".to_owned(),
+            ),
+        ]);
+        let config = ProviderConfig {
+            api_url: Some(fixture.base.clone()),
+            ..ProviderConfig::default()
+        };
+        let provider = BitbucketCloud::new("bitbucket.org".to_owned(), config).unwrap();
+        let reference = RepositoryRef::parse("bitbucket.org/workspace/*").unwrap();
+        assert!(provider.expand(&reference, false).unwrap().is_empty());
+        let requests = fixture.requests();
+        assert!(requests.iter().any(|(path, _)| path == "/opaque?page=2"));
+        assert!(requests.iter().any(|(path, _)| path == "/opaque?page=3"));
+    }
+
+    #[test]
     fn adapter_reports_unknown_auth_mode_before_request() {
         let config = ProviderConfig {
             api_url: Some("http://127.0.0.1:9".to_owned()),

@@ -424,9 +424,10 @@ fn inventory_frames_follow_the_canvas_regions_at_wide_and_compact_sizes() {
     }
 }
 
+/// 113 columns is the narrowest terminal that shows the owner beside every other column.
 #[cfg(unix)]
 #[test]
-fn inventory_shows_the_first_folder_below_the_root_as_the_owner() {
+fn inventory_at_113_columns_shows_every_column_and_cuts_a_long_owner_to_its_head() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -434,49 +435,39 @@ fn inventory_shows_the_first_folder_below_the_root_as_the_owner() {
     fs::create_dir_all(&root).unwrap();
     fs::write(&config, "root = \"repos\"\n").unwrap();
     init_repo(
-        &root.join("org/alpha"),
-        "git@github.com:other/alpha.git",
-        true,
-    );
-    // The provider's grouping (here `group/sub`) is not the owner.
-    init_repo(
-        &root.join("imfusion/cp/repo"),
-        "git@gitlab.com:group/sub/repo.git",
-        true,
-    );
-    init_repo(
         &root.join("black-atom-industries/lager"),
         "git@github.com:black-atom-industries/lager.git",
         true,
     );
-    init_repo_without_origin(&root.join("scratch"));
 
-    // 113 columns is the narrowest terminal that shows the owner beside every other column.
     let transcript = run_inventory_pty_with_size(
         support::lager(&home, &config)
             .arg("tui")
             .env("NO_COLOR", "1"),
-        &["NORMAL · 4 rows", "absent: Scanning"],
+        &["NORMAL · 1 row", "absent: Scanning"],
         b"q",
         24,
         113,
     );
     let screen = screen_text(&transcript, 24, 113);
     let (headings, rows) = inventory_grid(&screen);
-    assert_eq!(headings[..2], ["repository", "owner"], "{screen}");
-    let owner = |name: &str| {
-        rows.iter()
-            .find(|row| row[0] == name)
-            .map(|row| row[1].clone())
-            .unwrap_or_else(|| panic!("no row {name}:\n{screen}"))
-    };
-    assert_eq!(owner("alpha"), "org", "{screen}");
-    assert_eq!(owner("repo"), "imfusion", "{screen}");
-    assert_eq!(owner("scratch"), "—", "{screen}");
-    let long = owner("lager");
+    assert_eq!(
+        headings,
+        [
+            "repository",
+            "owner",
+            "local",
+            "branch",
+            "status",
+            "registration"
+        ],
+        "{screen}"
+    );
+    assert!(!screen.contains("Path and origin"), "{screen}");
+    let owner = &rows[0][1];
     assert!(
-        long.starts_with("black-atom-") && long.ends_with('…') && long.chars().count() <= 16,
-        "an owner keeps its head: {long:?}\n{screen}"
+        owner.starts_with("black-atom-") && owner.ends_with('…') && owner.chars().count() <= 16,
+        "an owner keeps its head: {owner:?}\n{screen}"
     );
 }
 
@@ -545,158 +536,6 @@ fn inventory_and_status_order_rows_by_owner_then_name_while_json_keeps_key_order
             "-"
         ]
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_shows_the_widest_column_set_that_fits_the_terminal() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let config = temp.path().join("config.toml");
-    fs::create_dir_all(home.join("repos")).unwrap();
-    fs::write(
-        &config,
-        "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/alpha\"\n",
-    )
-    .unwrap();
-    let full = [
-        "repository",
-        "owner",
-        "local",
-        "branch",
-        "status",
-        "registration",
-    ];
-    for (cols, columns) in [
-        (113, &full[..]),
-        (112, &full[..5]),
-        (99, &full[..5]),
-        (98, &["repository", "branch", "status"][..]),
-    ] {
-        let transcript = run_inventory_pty_with_size(
-            support::lager(&home, &config)
-                .arg("tui")
-                .env("NO_COLOR", "1"),
-            &["NORMAL · 1 row", "absent: Scanning"],
-            b"q",
-            24,
-            cols,
-        );
-        let screen = screen_text(&transcript, 24, cols as usize);
-        let (headings, _) = inventory_grid(&screen);
-        assert_eq!(headings, columns, "{cols} columns:\n{screen}");
-        // A hidden local column is the only reason for the path and origin hint.
-        assert_eq!(
-            screen.contains("Path and origin: i inspects"),
-            !columns.contains(&"local"),
-            "{cols} columns:\n{screen}"
-        );
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_keeps_duplicate_and_same_named_rows_distinct_at_both_sizes() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let config = temp.path().join("config.toml");
-    fs::create_dir_all(&root).unwrap();
-    fs::write(
-        &config,
-        "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n[[repositories]]\nurl = \"github.com/org/wrong\"\n\n[[repositories]]\nurl = \"github.com/org/lone\"\n",
-    )
-    .unwrap();
-    for path in [
-        "org/alpha",
-        "archive/alpha",
-        "a-very-long-backup-directory-name-that-keeps-going/alpha",
-        "a-very-long-backup-directory-name-that-keeps-going/older/alpha",
-    ] {
-        init_repo(&root.join(path), "git@github.com:org/alpha.git", true);
-    }
-    init_repo(
-        &root.join("org/wrong"),
-        "git@github.com:other/wrong.git",
-        true,
-    );
-    init_repo(
-        &root.join("elsewhere/lone"),
-        "git@github.com:org/lone.git",
-        true,
-    );
-
-    for (cols, no_color) in [(80, true), (132, false)] {
-        let mut command = support::lager(&home, &config);
-        command.arg("tui");
-        if no_color {
-            command.env("NO_COLOR", "1");
-        }
-        let transcript = run_inventory_pty_with_size(
-            &mut command,
-            &["NORMAL · 8 rows", "alpha (copy 3)", "absent: Scanning"],
-            b"q",
-            24,
-            cols,
-        );
-        let screen = screen_text(&transcript, 24, cols as usize);
-        let rows = inventory_rows(&screen);
-        let mut names = rows.iter().map(|row| row[0].as_str()).collect::<Vec<_>>();
-        names.sort_unstable();
-        assert_eq!(
-            names,
-            [
-                "alpha",
-                "alpha (copy 2)",
-                "alpha (copy 3)",
-                "alpha (copy)",
-                "lone",
-                "lone",
-                "org/wrong",
-                "other/wrong"
-            ],
-            "{screen}"
-        );
-        for (index, row) in rows.iter().enumerate() {
-            assert!(
-                !rows[..index].contains(row),
-                "two rows render identically:\n{screen}"
-            );
-        }
-        let lone = rows
-            .iter()
-            .filter(|row| row[0] == "lone")
-            .map(|row| row[1].as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(lone.len(), 2, "{screen}");
-        if cols >= 132 {
-            assert!(
-                lone.contains(&"missing") && lone.iter().any(|local| local.ends_with("/lone")),
-                "{screen}"
-            );
-        } else {
-            // Without the local column the copies differ by their branch.
-            assert!(lone.contains(&"—") && lone.contains(&"main"), "{screen}");
-        }
-        if cols >= 132 {
-            let path = |name: &str| {
-                rows.iter()
-                    .find(|row| row[0] == name)
-                    .map(|row| row[1].clone())
-                    .unwrap()
-            };
-            let (first, second) = (path("alpha (copy)"), path("alpha (copy 2)"));
-            assert!(
-                first.starts_with('…') && first.ends_with("keeps-going/alpha"),
-                "{screen}"
-            );
-            assert!(
-                second.starts_with('…') && second.ends_with("/older/alpha"),
-                "{screen}"
-            );
-            assert_eq!(path("alpha (copy 3)"), "~/repos/archive/alpha", "{screen}");
-        }
-    }
 }
 
 #[cfg(unix)]
@@ -1269,47 +1108,6 @@ fn inventory_keeps_real_failures_when_cancelling_a_changed_target_or_config() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_pending_checkout_does_not_assert_a_conflicting_origin() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let config = temp.path().join("config.toml");
-    fs::create_dir_all(&root).unwrap();
-    fs::write(
-        &config,
-        "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/checkout\"\n",
-    )
-    .unwrap();
-    init_repo(
-        &root.join("org/checkout"),
-        "git@github.com:org/checkout.git",
-        true,
-    );
-    let tools = temp.path().join("tools");
-    fs::create_dir_all(&tools).unwrap();
-    fs::write(tools.join("git"), "#!/bin/sh\n/bin/sleep 30\n").unwrap();
-    support::make_stub(&tools.join("git")).unwrap();
-    let transcript = run_inventory_pty_with_size(
-        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
-        &["2 rows", "pending"],
-        b"q",
-        24,
-        300,
-    );
-    let rows = inventory_rows(&screen_text(&transcript, 24, 300));
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert!(
-        rows.iter().any(|row| row[1].ends_with(" · unknown")),
-        "{rows:?}"
-    );
-    assert!(
-        rows.iter().all(|row| !row[1].contains("conflict")),
-        "{rows:?}"
-    );
-}
-
-#[cfg(unix)]
-#[test]
 fn inventory_refresh_reconciles_deleted_checkouts_without_turning_incomplete_into_missing() {
     for incomplete in [false, true] {
         let temp = temp_dir();
@@ -1875,177 +1673,6 @@ fn inventory_root_that_is_a_file_is_a_session_problem() {
         1,
         |_| {},
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_keeps_explicit_registration_wildcard_unions_destination_uncertainty_and_origin_facts()
-{
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    fs::create_dir_all(&root).unwrap();
-    let config = temp.path().join("config.toml");
-    fs::write(
-        &config,
-        r#"root = "repos"
-
-[providers."github.com"]
-preset = "github"
-
-[[repositories]]
-url = "github.com/group/managed"
-
-[[repositories]]
-url = "github.com/group/missing"
-
-[[repositories]]
-url = "github.com/group/*"
-
-[[repositories]]
-url = "github.com/group/sub/*"
-exclude = ["repo"]
-"#,
-    )
-    .unwrap();
-
-    // This directory is not a checkout, so treating it as cloneable/missing would be unsafe.
-    fs::create_dir_all(root.join("group/missing")).unwrap();
-    init_repo(
-        &root.join("elsewhere/managed"),
-        "git@github.com:group/managed.git",
-        true,
-    );
-    init_repo(
-        &root.join("group/sub/repo"),
-        "git@github.com:group/sub/repo.git",
-        true,
-    );
-    init_repo(&root.join("local/relative"), "../relative-origin", true);
-
-    let mut frames = Vec::new();
-    run_inventory_pty_with_exit_observing(
-        support::lager(&home, &config).arg("tui"),
-        &[
-            (
-                vec!["5 rows", "No active operation"],
-                b"/elsewhere\ri".to_vec(),
-            ),
-            (
-                vec![
-                    "Inspect / managed",
-                    "elsewhere/managed · nonstandard",
-                    "absent: misplaced checkout",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL ·", "absent: Inspect /"], b"\x7f".to_vec()),
-            (vec!["NORMAL · 5 rows"], b"/relative\ri".to_vec()),
-            (
-                vec![
-                    "Inspect / relative-origin",
-                    "pair: Origin ../relative-origin",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL ·", "absent: Inspect /"], b"\x7f".to_vec()),
-            (vec!["NORMAL · 5 rows"], b"/sub/\ri".to_vec()),
-            (
-                vec![
-                    "Inspect / repo",
-                    "pair: Identity github.com/group/sub/repo",
-                    "pair: Origin git@github.com:group/sub/repo.git",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL ·", "absent: Inspect /"], b"q".to_vec()),
-        ],
-        80,
-        220,
-        0,
-        |action, _, frame| {
-            if action == 0 {
-                frames.push(frame.to_owned());
-            }
-        },
-    );
-    let plain = screen_text(&frames[0], 80, 220);
-
-    for expected in ["explicit", "elsewhere/managed", "unknown", "wildcard"] {
-        assert!(plain.contains(expected), "missing {expected}:\n{plain}");
-    }
-    let rows = inventory_rows(&plain);
-    let missing = rows
-        .iter()
-        .find(|row| row[0] == "missing")
-        .unwrap_or_else(|| panic!("{rows:?}"));
-    assert_ne!(
-        missing[1], "missing",
-        "a present non-checkout destination was marked missing:\n{plain}"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_unions_nested_wildcards_with_exclusions_in_each_declaration_order() {
-    for declarations in [
-        [
-            "[[repositories]]\nurl = \"github.com/group/*\"\n",
-            "[[repositories]]\nurl = \"github.com/group/sub/*\"\nexclude = [\"repo\"]\n",
-        ],
-        [
-            "[[repositories]]\nurl = \"github.com/group/sub/*\"\nexclude = [\"repo\"]\n",
-            "[[repositories]]\nurl = \"github.com/group/*\"\n",
-        ],
-    ] {
-        let temp = temp_dir();
-        let home = temp.path().join("home");
-        let root = home.join("repos");
-        let config = temp.path().join("config.toml");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(
-            &config,
-            format!(
-                "root = \"repos\"\n\n[providers.\"github.com\"]\npreset = \"github\"\n\n{}\n{}",
-                declarations[0], declarations[1]
-            ),
-        )
-        .unwrap();
-        init_repo(
-            &root.join("group/sub/repo"),
-            "git@github.com:group/sub/repo.git",
-            true,
-        );
-
-        let transcript = run_inventory_pty_actions(
-            support::lager(&home, &config).arg("tui"),
-            &[
-                (
-                    vec!["No active operation", "~/repos/group/sub/repo"],
-                    b"kki".to_vec(),
-                ),
-                (
-                    vec![
-                        "Inspect / repo",
-                        "covered by github.com/group/*",
-                        "excluded by github.com/group/sub/*",
-                    ],
-                    b"\x1b".to_vec(),
-                ),
-                (vec!["NORMAL ·", "absent: Inspect /"], b"q".to_vec()),
-            ],
-            24,
-            220,
-        );
-        let rows = inventory_rows(&screen_text(&transcript, 24, 220));
-        let row = rows
-            .iter()
-            .find(|row| row[0] == "repo" && row[1] == "~/repos/group/sub/repo")
-            .expect("nested wildcard checkout row");
-        assert_eq!(row[2], "main");
-        assert_eq!(row[3], "clean");
-        assert_eq!(row[4], "wildcard");
-    }
 }
 
 #[cfg(unix)]
@@ -3473,91 +3100,27 @@ fn inventory_validates_all_binding_modes_before_entering_raw_mode() {
     let home = temp.path().join("home");
     let config = temp.path().join("config.toml");
     fs::create_dir_all(home.join("repos")).unwrap();
-    for (settings, expected) in [
-        (
-            "[inventory.keys.typo]\nquit = [\"x\"]",
-            "unknown inventory key mode",
-        ),
-        (
-            "[inventory.keys.normal]\ntypo = [\"x\"]",
-            "unknown inventory action",
-        ),
-        (
-            "[inventory.keys.normal]\nrefresh = [\"j\"]",
-            "[inventory.keys.normal] binds j to down and to refresh",
-        ),
-        (
-            "[inventory.keys.normal]\nquit = []",
-            "must remain reachable",
-        ),
-        (
-            "[inventory.keys.normal]\nhelp = []",
-            "must remain reachable",
-        ),
-        (
-            "[inventory.keys.popup]\naccept = []",
-            "must remain reachable",
-        ),
-        (
-            "[inventory.keys.popup]\naccept = [\"y\"]",
-            "[inventory.keys.popup] binds y to accept and to a fixed popup letter",
-        ),
-        (
-            "[inventory.keys.menu]\naccept = [\"Enter\"]",
-            "unknown inventory key mode `menu`",
-        ),
-        (
-            "[inventory.keys.normal]\nmenu = [\"m\"]",
-            "unknown inventory action `normal.menu`",
-        ),
-        (
-            "[inventory.keys.inspection]\ncancel = []",
-            "must remain reachable",
-        ),
-        (
-            "[inventory.keys.confirmation]\nquit = []",
-            "must remain reachable",
-        ),
-        (
-            "[inventory.keys.confirmation]\ndown = [\"Ctrl+q\"]\nhelp = [\"q\"]",
-            "[inventory.keys.confirmation] binds q to cancel and to help",
-        ),
-        (
-            "[inventory.keys.normal]\nrefresh = [\"f\"]",
-            "[inventory.keys.normal] binds f to refresh and to filter",
-        ),
-        (
-            "[inventory.keys.search]\nhelp = [\"q\"]",
-            "preserve ordinary input",
-        ),
-        (
-            "[inventory.keys.input]\naccept = [\"Backspace\"]",
-            "preserve ordinary input",
-        ),
-        (
-            "[inventory.keys.normal]\nrefresh = [\"Ctrl+c\"]",
-            "native terminal controls",
-        ),
-        (
-            "[inventory.keys.normal]\nrefresh = [\"Banana\"]",
-            "invalid inventory key",
-        ),
-    ] {
-        fs::write(&config, format!("root = \"repos\"\n{settings}\n")).unwrap();
-        let transcript = run_inventory_pty_with_exit(
-            support::lager(&home, &config).arg("tui"),
-            &[],
-            24,
-            80,
-            1,
-            |_| {},
-        );
-        assert!(transcript.contains(expected), "{settings}: {transcript}");
-        assert!(
-            !transcript.contains("\x1b[?1049h"),
-            "raw terminal entered for invalid bindings"
-        );
-    }
+    fs::write(
+        &config,
+        "root = \"repos\"\n[inventory.keys.normal]\nrefresh = [\"j\"]\n",
+    )
+    .unwrap();
+    let transcript = run_inventory_pty_with_exit(
+        support::lager(&home, &config).arg("tui"),
+        &[],
+        24,
+        80,
+        1,
+        |_| {},
+    );
+    assert!(
+        transcript.contains("[inventory.keys.normal] binds j to down and to refresh"),
+        "{transcript}"
+    );
+    assert!(
+        !transcript.contains("\x1b[?1049h"),
+        "raw terminal entered for invalid bindings"
+    );
 }
 
 #[cfg(unix)]
@@ -3746,17 +3309,14 @@ fn inventory_terminal_equivalent_keys_share_reachability_and_collision_checks() 
     let home = temp.path().join("home");
     let config = temp.path().join("config.toml");
     fs::create_dir_all(home.join("repos")).unwrap();
-    let base = "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n";
-    for (binding, input) in [
-        ("Ctrl+i", b'\t'),
-        ("Ctrl+M", b'\r'),
-        ("Ctrl+A", 1),
-        ("Ctrl+]", 29),
-        ("Ctrl+@", 0),
-    ] {
+    // The terminal sends Ctrl+i as the Tab byte and Ctrl+] as 0x1D.
+    for (binding, input) in [("Ctrl+i", b'\t'), ("Ctrl+]", 29)] {
         fs::write(
             &config,
-            format!("{base}\n[inventory.keys.search]\naccept = [\"{binding}\"]\n"),
+            format!(
+                "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n\
+                 [inventory.keys.search]\naccept = [\"{binding}\"]\n"
+            ),
         )
         .unwrap();
         run_inventory_pty_actions(
@@ -3769,40 +3329,6 @@ fn inventory_terminal_equivalent_keys_share_reachability_and_collision_checks() 
             24,
             132,
         );
-    }
-    for (settings, expected) in [
-        (
-            "[inventory.keys.normal]\nquit = [\"Ctrl+m\"]",
-            "[inventory.keys.normal] binds Ctrl+m to quit and to session",
-        ),
-        (
-            "[inventory.keys.search]\naccept = [\"Ctrl+0\"]",
-            "unsupported Ctrl binding",
-        ),
-        (
-            "[inventory.keys.search]\naccept = [\"Ctrl+Enter\"]",
-            "unsupported Ctrl binding",
-        ),
-        (
-            "[inventory.keys.search]\naccept = [\"Ctrl+[\"]",
-            "[inventory.keys.search] binds Ctrl+[ to accept and to cancel",
-        ),
-        (
-            "[inventory.keys.search]\naccept = [\"Ctrl+?\"]",
-            "preserve ordinary input",
-        ),
-    ] {
-        fs::write(&config, format!("{base}\n{settings}\n")).unwrap();
-        let transcript = run_inventory_pty_with_exit(
-            support::lager(&home, &config).arg("tui"),
-            &[],
-            24,
-            80,
-            1,
-            |_| {},
-        );
-        assert!(transcript.contains(expected), "{transcript}");
-        assert!(!transcript.contains("\x1b[?1049h"));
     }
 }
 
@@ -6386,65 +5912,6 @@ fn inventory_moved_defaults_free_their_keys_and_confirmation_quit_can_sit_on_q()
     assert!(!config.contains("org/beta"), "{config}");
 }
 
-/// Configured key lists show which keys go which way, and an emptied default action is named
-/// as keyless rather than as an action without a default.
-#[cfg(unix)]
-#[test]
-fn inventory_help_shows_configured_directions_and_emptied_actions() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let config = temp.path().join("config.toml");
-    fs::write(
-        &config,
-        "root = \"repos\"\n[inventory.keys.normal]\nmark = []\n\
-         [inventory.keys.inspection]\ndown = [\"c\", \"j\"]\ncopy = [\"y\"]\n",
-    )
-    .unwrap();
-    init_repo(&root.join("org/beta"), "git@github.com:org/beta.git", true);
-
-    run_inventory_pty_actions(
-        support::lager(&home, &config).arg("tui"),
-        &[
-            (vec!["NORMAL · 1 row", "absent: Scanning"], b"kki".to_vec()),
-            (vec!["Inspect / beta"], b"?".to_vec()),
-            (
-                vec![
-                    "Inspect mode",
-                    "c/j ↓ · k/Up/Shift+Tab ↑",
-                    "scroll (config: down = [\"c\", \"j\"])",
-                    "No key in normal mode: mark.",
-                    "absent: No default key",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["Inspect / beta", "absent: Keyboard /"],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL", "absent: Inspect /"], b"?".to_vec()),
-            // The batch progress keys cancel and close; they move nothing.
-            (
-                vec!["Keyboard / effective bindings", "Inventory"],
-                b"\x1b[6~\x1b[6~\x1b[6~".to_vec(),
-            ),
-            (
-                vec![
-                    "close when done",
-                    "absent: config: down",
-                    "pair: unbound Remove",
-                    "No key in normal mode: mark.",
-                    "absent: No default key",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL", "absent: Keyboard /"], b"q".to_vec()),
-        ],
-        32,
-        132,
-    );
-}
-
 /// Help is drawn above every status line, so a third one never hides the failure notice.
 #[cfg(unix)]
 #[test]
@@ -6494,51 +5961,6 @@ fn inventory_help_keeps_the_refresh_failure_visible_above_three_status_lines() {
             }
         },
     );
-}
-
-/// Confirmation help takes `q` once cancel keeps only Esc.
-#[cfg(unix)]
-#[test]
-fn inventory_confirmation_help_takes_q_once_cancel_gives_it_up() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let config = temp.path().join("config.toml");
-    fs::write(
-        &config,
-        "root = \"repos\"\n[inventory.keys.confirmation]\nhelp = [\"q\"]\ncancel = [\"Esc\"]\n",
-    )
-    .unwrap();
-    init_repo(&root.join("org/beta"), "git@github.com:org/beta.git", true);
-    let tree = checkout_tree(&root);
-
-    run_inventory_pty_actions(
-        support::lager(&home, &config).arg("tui"),
-        &[
-            (vec!["NORMAL · 1 row", "absent: Scanning"], b"kk R".to_vec()),
-            (vec!["Toggle registration / preview"], b"q".to_vec()),
-            (
-                vec![
-                    "Confirmation mode",
-                    "q / Ctrl+q",
-                    "help / quit (config: help = [\"q\"])",
-                    "pair: Esc cancel",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["Toggle registration / preview", "absent: Keyboard /"],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["Toggle registration cancelled · nothing changed"],
-                b"q".to_vec(),
-            ),
-        ],
-        32,
-        132,
-    );
-    assert_eq!(checkout_tree(&root), tree);
 }
 
 #[cfg(unix)]
@@ -10754,54 +10176,6 @@ fn inventory_filter_ors_within_a_group_ands_across_groups_and_clears() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_filter_lists_only_the_registrations_present() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let config = temp.path().join("config.toml");
-    fs::write(
-        &config,
-        "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n\n\
-         [[repositories]]\nurl = \"github.com/team/*\"\nexclude = [\"gamma\"]\n",
-    )
-    .unwrap();
-    for name in ["delta", "gamma"] {
-        init_repo(
-            &root.join("team").join(name),
-            &format!("git@github.com:team/{name}.git"),
-            true,
-        );
-    }
-
-    run_inventory_pty_actions(
-        support::lager(&home, &config).arg("tui"),
-        &[
-            (vec!["NORMAL · 2 rows", "absent: Scanning"], b"f".to_vec()),
-            (
-                vec![
-                    "pair: wildcard 1",
-                    "pair: excluded 1",
-                    "absent: explicit",
-                    "absent: unregistered",
-                ],
-                b"jjj ".to_vec(),
-            ),
-            (
-                vec!["FILTER · 1 of 2 rows", "filter: excluded"],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["NORMAL · 1 of 2 rows", "gamma", "absent: delta"],
-                b"q".to_vec(),
-            ),
-        ],
-        32,
-        132,
-    );
-}
-
-#[cfg(unix)]
-#[test]
 fn inventory_filter_by_owner_works_in_the_narrow_column_set() {
     let (_temp, home, config) = filter_fixture("");
 
@@ -11028,93 +10402,6 @@ fn inventory_filter_offers_the_session_group_only_with_a_session_host_and_filter
             ),
             (
                 vec!["NORMAL · 1 of 2 rows", "pair: ● core", "absent: other"],
-                b"q".to_vec(),
-            ),
-        ],
-        32,
-        132,
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_filter_keeps_the_last_known_changes_of_a_stale_row_during_a_refresh() {
-    let (temp, home, config) = filter_fixture("");
-    let slow_marker = temp.path().join("slow-refresh");
-    let tools = temp.path().join("delayed-tools");
-    fs::create_dir_all(&tools).unwrap();
-    let wrapper = tools.join("git");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\nif [ -e {} ]; then /bin/sleep 2; fi\nexec {} \"$@\"\n",
-            shell_word(&slow_marker),
-            shell_word(&support::real_tool("git"))
-        ),
-    )
-    .unwrap();
-    support::make_stub(&wrapper).unwrap();
-
-    run_inventory_pty_actions_with_hook(
-        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
-        &[
-            (vec!["NORMAL · 5 rows", "absent: Scanning"], b"f ".to_vec()),
-            (vec!["FILTER · 2 of 5 rows"], b"\x1b".to_vec()),
-            (vec!["NORMAL · 2 of 5 rows"], vec![0x12]),
-            // The two dirty rows stay while their changes read stale.
-            (
-                vec!["NORMAL · 2 of 5 rows", "pair: stale: 1", "api", "lager"],
-                b"f".to_vec(),
-            ),
-            (
-                vec!["FILTER · 2 of 5 rows", "pair: dirty 2", "[x] dirty"],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["NORMAL · 2 of 5 rows", "absent: Filter"],
-                b"q".to_vec(),
-            ),
-        ],
-        32,
-        140,
-        |action| {
-            if action == 0 {
-                fs::write(&slow_marker, "slow").unwrap();
-            }
-        },
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_filter_lists_ticked_owners_in_the_grid_order() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let config = temp.path().join("config.toml");
-    fs::create_dir_all(&root).unwrap();
-    fs::write(&config, "root = \"repos\"\n").unwrap();
-    for (path, origin) in [
-        ("Beta/pear", "git@github.com:x/pear.git"),
-        ("alpha/mango", "git@github.com:y/mango.git"),
-    ] {
-        init_repo(&root.join(path), origin, true);
-    }
-
-    run_inventory_pty_actions(
-        support::lager(&home, &config).arg("tui"),
-        &[
-            (
-                vec!["NORMAL · 2 rows", "absent: Scanning"],
-                b"fj j ".to_vec(),
-            ),
-            // Case-sensitively `Beta` would come first.
-            (
-                vec!["FILTER · 2 of 2 rows", "filter: alpha · Beta"],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["NORMAL · 2 of 2 rows", "absent: Filter"],
                 b"q".to_vec(),
             ),
         ],

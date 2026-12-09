@@ -598,7 +598,163 @@ fn parse_key(value: &str) -> Result<KeyEvent, String> {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
     use super::{Action, Bindings, Mode, parse_key};
+
+    /// Loads `settings` written as `[inventory.keys.<mode>]` tables.
+    fn load(settings: &str) -> Result<Bindings, String> {
+        Bindings::load(toml_edit::de::from_str(&settings.replace("[inventory.keys.", "[")).unwrap())
+    }
+
+    fn refused(settings: &str) -> String {
+        load(settings)
+            .err()
+            .unwrap_or_else(|| panic!("{settings} loaded"))
+    }
+
+    #[test]
+    fn every_binding_mode_is_validated() {
+        for (settings, expected) in [
+            (
+                "[inventory.keys.typo]\nquit = [\"x\"]",
+                "unknown inventory key mode",
+            ),
+            (
+                "[inventory.keys.normal]\ntypo = [\"x\"]",
+                "unknown inventory action",
+            ),
+            (
+                "[inventory.keys.normal]\nrefresh = [\"j\"]",
+                "[inventory.keys.normal] binds j to down and to refresh",
+            ),
+            (
+                "[inventory.keys.normal]\nquit = []",
+                "must remain reachable",
+            ),
+            (
+                "[inventory.keys.normal]\nhelp = []",
+                "must remain reachable",
+            ),
+            (
+                "[inventory.keys.popup]\naccept = []",
+                "must remain reachable",
+            ),
+            (
+                "[inventory.keys.popup]\naccept = [\"y\"]",
+                "[inventory.keys.popup] binds y to accept and to a fixed popup letter",
+            ),
+            (
+                "[inventory.keys.menu]\naccept = [\"Enter\"]",
+                "unknown inventory key mode `menu`",
+            ),
+            (
+                "[inventory.keys.normal]\nmenu = [\"m\"]",
+                "unknown inventory action `normal.menu`",
+            ),
+            (
+                "[inventory.keys.inspection]\ncancel = []",
+                "must remain reachable",
+            ),
+            (
+                "[inventory.keys.confirmation]\nquit = []",
+                "must remain reachable",
+            ),
+            (
+                "[inventory.keys.confirmation]\ndown = [\"Ctrl+q\"]\nhelp = [\"q\"]",
+                "[inventory.keys.confirmation] binds q to cancel and to help",
+            ),
+            (
+                "[inventory.keys.normal]\nrefresh = [\"f\"]",
+                "[inventory.keys.normal] binds f to refresh and to filter",
+            ),
+            (
+                "[inventory.keys.search]\nhelp = [\"q\"]",
+                "preserve ordinary input",
+            ),
+            (
+                "[inventory.keys.input]\naccept = [\"Backspace\"]",
+                "preserve ordinary input",
+            ),
+            (
+                "[inventory.keys.normal]\nrefresh = [\"Ctrl+c\"]",
+                "native terminal controls",
+            ),
+            (
+                "[inventory.keys.normal]\nrefresh = [\"Banana\"]",
+                "invalid inventory key",
+            ),
+        ] {
+            let error = refused(settings);
+            assert!(error.contains(expected), "{settings}: {error}");
+        }
+    }
+
+    /// Each binding with the key event the terminal sends for it: a byte such as 0x09 arrives
+    /// as Tab, and a Ctrl+symbol as the Ctrl+character the terminal's byte maps to.
+    #[test]
+    fn terminal_equivalent_keys_share_reachability_and_collision_checks() {
+        let control = |character| KeyEvent::new(KeyCode::Char(character), KeyModifiers::CONTROL);
+        for (binding, event) in [
+            ("Ctrl+i", KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
+            ("Ctrl+M", KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            ("Ctrl+A", control('a')),
+            ("Ctrl+]", control('5')),
+            ("Ctrl+@", control(' ')),
+        ] {
+            let bindings = load(&format!(
+                "[inventory.keys.search]\naccept = [\"{binding}\"]"
+            ))
+            .unwrap_or_else(|error| panic!("{binding}: {error}"));
+            assert_eq!(
+                bindings.action(Mode::Search, event),
+                Some(Action::Accept),
+                "{binding}"
+            );
+            assert!(
+                bindings
+                    .hint(Mode::Search, Action::Accept)
+                    .contains(binding),
+                "{binding}"
+            );
+        }
+        for (settings, expected) in [
+            (
+                "[inventory.keys.normal]\nquit = [\"Ctrl+m\"]",
+                "[inventory.keys.normal] binds Ctrl+m to quit and to session",
+            ),
+            (
+                "[inventory.keys.search]\naccept = [\"Ctrl+0\"]",
+                "unsupported Ctrl binding",
+            ),
+            (
+                "[inventory.keys.search]\naccept = [\"Ctrl+Enter\"]",
+                "unsupported Ctrl binding",
+            ),
+            (
+                "[inventory.keys.search]\naccept = [\"Ctrl+[\"]",
+                "[inventory.keys.search] binds Ctrl+[ to accept and to cancel",
+            ),
+            (
+                "[inventory.keys.search]\naccept = [\"Ctrl+?\"]",
+                "preserve ordinary input",
+            ),
+        ] {
+            let error = refused(settings);
+            assert!(error.contains(expected), "{settings}: {error}");
+        }
+    }
+
+    #[test]
+    fn confirmation_help_takes_q_once_cancel_gives_it_up() {
+        let bindings = load("[inventory.keys.confirmation]\nhelp = [\"q\"]\ncancel = [\"Esc\"]")
+            .expect("the map loads");
+        assert_eq!(
+            bindings.action(Mode::Confirmation, parse_key("q").unwrap()),
+            Some(Action::Help)
+        );
+        assert_eq!(bindings.keys(Mode::Confirmation, Action::Cancel), ["Esc"]);
+    }
 
     #[test]
     fn an_explicit_key_that_takes_another_actions_default_is_a_collision() {

@@ -869,6 +869,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_worktree_path_that_is_no_string_is_refused() {
+        let document = "root = \"repos\"\nworktree_path = 3\n"
+            .parse::<Document<String>>()
+            .unwrap();
+        assert_eq!(
+            worktree_path(&document).unwrap_err().to_string(),
+            "invalid config: worktree_path must be a string"
+        );
+    }
+
+    #[test]
     fn rename_keeps_comments_order_and_the_written_form() {
         let original = r#"root = "repos" # where checkouts live
 

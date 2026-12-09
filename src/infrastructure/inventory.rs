@@ -941,6 +941,48 @@ mod tests {
     }
 
     #[test]
+    fn a_relative_origin_keeps_its_written_text_and_gives_an_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let repository = temp.path().join("local/relative");
+        for args in [
+            vec!["init", "-q", repository.to_str().unwrap()],
+            vec![
+                "-C",
+                repository.to_str().unwrap(),
+                "remote",
+                "add",
+                "origin",
+                "../relative-origin",
+            ],
+        ] {
+            let output = Command::new("git")
+                .args(args)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let checkout = inspect_checkout(&repository, false, &AtomicBool::new(false), |failure| {
+            panic!("{failure}")
+        })
+        .expect("not cancelled");
+        assert_eq!(checkout.origin.display(), "../relative-origin");
+        assert_eq!(
+            checkout.origin,
+            OriginFact::of_url("../relative-origin".to_owned())
+        );
+        let identity = checkout
+            .identity
+            .expect("a relative origin has an identity");
+        assert!(identity.ends_with("/relative-origin"), "{identity}");
+    }
+
+    #[test]
     fn dirty_git_status_larger_than_a_pipe_completes() {
         let temp = tempfile::tempdir().unwrap();
         let repository = temp.path().join("repository");

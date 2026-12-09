@@ -213,68 +213,10 @@ fn every_invalid_semantic_config_fails_before_a_subprocess() -> TestResult {
         support::make_stub(&executable)?;
     }
 
-    let cases = [
-        (
-            "wildcard-hook",
-            "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n[[repositories]]\nurl = \"github.com/org/*\"\npost_clone = \"false\"\n",
-        ),
-        (
-            "internal-wildcard",
-            "root = \"repos\"\n[[repositories]]\nurl = \"github.com/*/repo\"\n",
-        ),
-        (
-            "duplicate-conflict",
-            "root = \"repos\"\n[[repositories]]\nurl = \"git@github.com:org/repo.git\"\npost_clone = \"one\"\n[[repositories]]\nurl = \"https://github.com/org/repo.git\"\npost_clone = \"two\"\n",
-        ),
-        (
-            "prefix-escape",
-            "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\nprefix = \"../outside\"\n",
-        ),
-        (
-            "exclude-escape",
-            "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n[[repositories]]\nurl = \"github.com/org/*\"\nexclude = [\"../outside\"]\n",
-        ),
-        (
-            "unnormalized-prefix",
-            "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\nprefix = \"team/./nested\"\n",
-        ),
-        (
-            "unnormalized-exclusion",
-            "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n[[repositories]]\nurl = \"github.com/org/*\"\nexclude = [\"team//repo\"]\n",
-        ),
-        (
-            "wildcard-provider-required",
-            "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/*\"\n",
-        ),
-        (
-            "unknown-preset",
-            "root = \"repos\"\n[providers.\"git.example.com\"]\npreset = \"unknown\"\n",
-        ),
-        (
-            "unsafe-api-url",
-            "root = \"repos\"\n[providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\napi_url = \"ftp://user:secret@example.com\"\n",
-        ),
-        (
-            "anonymous-credentials",
-            "root = \"repos\"\n[providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\ntoken_env = \"TOKEN\"\n",
-        ),
-        (
-            "bad-bearer-auth",
-            "root = \"repos\"\n[providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\nauth = \"bearer\"\nusername_env = \"USER\"\n",
-        ),
-        (
-            "bad-basic-auth",
-            "root = \"repos\"\n[providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\nauth = \"basic\"\nusername_env = \"USER\"\n",
-        ),
-        (
-            "dc-api-required",
-            "root = \"repos\"\n[providers.\"dc.example\"]\npreset = \"bitbucket-data-center\"\n",
-        ),
-        (
-            "unknown-canonical-host",
-            "root = \"repos\"\n[[repositories]]\nurl = \"git.example.com/team/repo\"\n",
-        ),
-    ];
+    let cases = [(
+        "unknown-preset",
+        "root = \"repos\"\n[providers.\"git.example.com\"]\npreset = \"unknown\"\n",
+    )];
 
     let valid = temp.path().join("valid.toml");
     fs::write(&valid, "root = \"repos\"\n")?;

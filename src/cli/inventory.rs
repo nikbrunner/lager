@@ -8100,6 +8100,417 @@ mod tests {
         );
     }
 
+    /// The text `widget` draws into a `width` x `height` area, one string per row.
+    fn drawn(widget: impl ratatui::widgets::Widget, width: u16, height: u16) -> Vec<String> {
+        let area = ratatui::layout::Rect::new(0, 0, width, height);
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        widget.render(area, &mut buffer);
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// The help popup's body for `mode` at the width a 132 x 32 terminal gives it.
+    fn help_text(bindings: &Bindings, mode: super::Mode) -> String {
+        let width =
+            super::popup_body_width(ratatui::layout::Rect::new(0, 0, 132, 32), super::WIDE_POPUP);
+        drawn(super::help_widget(bindings, mode, false, width), width, 400).join("\n")
+    }
+
+    /// Whether some line shows `key` and `label` side by side.
+    fn has_pair(text: &str, key: &str, label: &str) -> bool {
+        text.lines().any(|line| {
+            let words = line.split_whitespace().collect::<Vec<_>>();
+            words.windows(2).any(|pair| pair == [key, label])
+        })
+    }
+
+    #[test]
+    fn help_shows_configured_directions_and_emptied_actions() {
+        let bindings = Bindings::load(
+            [
+                (
+                    "normal".to_owned(),
+                    [("mark".to_owned(), Vec::new())].into(),
+                ),
+                (
+                    "inspection".to_owned(),
+                    [
+                        ("down".to_owned(), vec!["c".to_owned(), "j".to_owned()]),
+                        ("copy".to_owned(), vec!["y".to_owned()]),
+                    ]
+                    .into(),
+                ),
+            ]
+            .into(),
+        )
+        .expect("the map loads");
+
+        let inspection = help_text(&bindings, super::Mode::Inspection);
+        for expected in [
+            "Inspect mode",
+            "c/j ↓ · k/Up/Shift+Tab ↑",
+            "scroll (config: down = [\"c\", \"j\"])",
+            "No key in normal mode: mark.",
+        ] {
+            assert!(inspection.contains(expected), "{expected}:\n{inspection}");
+        }
+        assert!(!inspection.contains("No default key"), "{inspection}");
+
+        let normal = help_text(&bindings, super::Mode::Normal);
+        for expected in ["close when done", "No key in normal mode: mark."] {
+            assert!(normal.contains(expected), "{expected}:\n{normal}");
+        }
+        assert!(has_pair(&normal, "unbound", "Remove"), "{normal}");
+        for absent in ["config: down", "No default key"] {
+            assert!(!normal.contains(absent), "{absent}:\n{normal}");
+        }
+    }
+
+    #[test]
+    fn confirmation_help_shows_q_on_help_once_cancel_gives_it_up() {
+        let bindings = Bindings::load(
+            [(
+                "confirmation".to_owned(),
+                [
+                    ("help".to_owned(), vec!["q".to_owned()]),
+                    ("cancel".to_owned(), vec!["Esc".to_owned()]),
+                ]
+                .into(),
+            )]
+            .into(),
+        )
+        .expect("the map loads");
+        let text = help_text(&bindings, super::Mode::Confirmation);
+        for expected in [
+            "Confirmation mode",
+            "q / Ctrl+q",
+            "help / quit (config: help = [\"q\"])",
+        ] {
+            assert!(text.contains(expected), "{expected}:\n{text}");
+        }
+        assert!(has_pair(&text, "Esc", "cancel"), "{text}");
+    }
+
+    #[test]
+    fn the_owner_is_the_first_folder_below_the_root_with_a_folder_between() {
+        let root = Path::new("/home/repos");
+        let row = |path: &str| {
+            let mut row = display_row(RowKey::Path(path.into()), CheckoutState::Cloned);
+            row.path = path.to_owned();
+            row
+        };
+        let owner = |path: &str| super::owner(&row(path), root);
+        assert_eq!(owner("/home/repos/org/alpha").as_deref(), Some("org"));
+        // The provider's grouping (here `group/sub`) is not the owner.
+        assert_eq!(
+            owner("/home/repos/imfusion/cp/repo").as_deref(),
+            Some("imfusion")
+        );
+        assert_eq!(owner("/home/repos/scratch"), None);
+        assert_eq!(super::owner_cell(&row("/home/repos/scratch"), root).0, "—");
+        // The owner column keeps 16 cells at the narrowest terminal that shows it.
+        let long = super::abbreviate("black-atom-industries", 16, false);
+        assert!(
+            long.starts_with("black-atom-") && long.ends_with('…') && long.chars().count() <= 16,
+            "an owner keeps its head: {long:?}"
+        );
+    }
+
+    #[test]
+    fn the_grid_shows_the_widest_column_set_that_fits() {
+        let headings = |width| {
+            super::columns_for(width)
+                .iter()
+                .map(|column| super::HEADINGS[*column as usize])
+                .collect::<Vec<_>>()
+        };
+        let full = [
+            "repository",
+            "owner",
+            "local",
+            "branch",
+            "status",
+            "registration",
+        ];
+        for (width, columns) in [
+            (113, &full[..]),
+            (112, &full[..5]),
+            (99, &full[..5]),
+            (98, &["repository", "branch", "status"][..]),
+        ] {
+            assert_eq!(headings(width), columns, "{width}");
+        }
+    }
+
+    #[test]
+    fn duplicate_and_same_named_rows_draw_distinct_at_both_sizes() {
+        use crate::application::inventory::LocalCheckout;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let root = home.join("repos");
+        let config: Config = toml_edit::de::from_str(
+            "root = \"repos\"\n\n[[repositories]]\nurl = \"github.com/org/alpha\"\n\n\
+             [[repositories]]\nurl = \"github.com/org/wrong\"\n\n\
+             [[repositories]]\nurl = \"github.com/org/lone\"\n",
+        )
+        .unwrap();
+        let long = "a-very-long-backup-directory-name-that-keeps-going";
+        let found = [
+            ("org/alpha".to_owned(), "git@github.com:org/alpha.git"),
+            ("archive/alpha".to_owned(), "git@github.com:org/alpha.git"),
+            (format!("{long}/alpha"), "git@github.com:org/alpha.git"),
+            (
+                format!("{long}/older/alpha"),
+                "git@github.com:org/alpha.git",
+            ),
+            ("org/wrong".to_owned(), "git@github.com:other/wrong.git"),
+            ("elsewhere/lone".to_owned(), "git@github.com:org/lone.git"),
+        ]
+        .into_iter()
+        .map(|(path, origin)| {
+            std::fs::create_dir_all(root.join(&path)).unwrap();
+            let origin = OriginFact::of_url(origin.to_owned());
+            LocalCheckout {
+                path: root.join(path),
+                identity: match &origin {
+                    OriginFact::Supported { identity, .. } => Some(identity.clone()),
+                    _ => None,
+                },
+                origin,
+                branch: ObservationField::Known("main".to_owned()),
+                changes: ObservationField::Clean,
+                worktrees: Vec::new(),
+            }
+        })
+        .collect();
+        let report = crate::application::inventory::build_inventory(
+            &LocalInventoryFilesystem,
+            &config,
+            &temp.path().join("config.toml"),
+            &home,
+            LocalScan {
+                checkouts: found,
+                complete: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let rows = report.rows.iter().collect::<Vec<_>>();
+        assert_eq!(rows.len(), 8, "{rows:?}");
+        let names = super::short_names(&report.rows);
+
+        for width in [80, 132] {
+            let table = super::repository_table(
+                &rows,
+                &names,
+                &Default::default(),
+                None,
+                &home,
+                &root,
+                width,
+                None,
+            );
+            let lines = drawn(table, width, 9)[1..].to_vec();
+            for (index, line) in lines.iter().enumerate() {
+                assert!(!lines[..index].contains(line), "{width}: {lines:#?}");
+            }
+            let line = |name: &str| {
+                lines
+                    .iter()
+                    .find(|line| line.split("  ").any(|cell| cell.trim() == name))
+                    .unwrap_or_else(|| panic!("{width}: no row {name}: {lines:#?}"))
+                    .clone()
+            };
+            let words = |name: &str| {
+                line(name)
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            };
+            let lone = lines
+                .iter()
+                .filter(|line| line.split("  ").any(|cell| cell.trim() == "lone"))
+                .collect::<Vec<_>>();
+            assert_eq!(lone.len(), 2, "{width}: {lines:#?}");
+            for name in ["org/wrong", "other/wrong", "alpha"] {
+                line(name);
+            }
+            if width >= 132 {
+                // The local cell keeps its tail, which tells the copies apart.
+                assert!(
+                    words("alpha (copy)")
+                        .iter()
+                        .any(|word| word.starts_with('…') && word.ends_with("keeps-going/alpha")),
+                    "{lines:#?}"
+                );
+                assert!(
+                    words("alpha (copy 2)")
+                        .iter()
+                        .any(|word| word.starts_with('…') && word.ends_with("/older/alpha")),
+                    "{lines:#?}"
+                );
+                assert!(
+                    words("alpha (copy 3)")
+                        .iter()
+                        .any(|word| word == "~/repos/archive/alpha"),
+                    "{lines:#?}"
+                );
+                assert!(
+                    lone.iter().any(|line| line.contains("missing"))
+                        && lone
+                            .iter()
+                            .any(|line| line.contains("~/repos/elsewhere/lone")),
+                    "{lines:#?}"
+                );
+            } else {
+                // Without the local column the two `lone` rows differ by their branch.
+                assert!(
+                    lone.iter().any(|line| line.contains('—'))
+                        && lone.iter().any(|line| line.contains("main")),
+                    "{lines:#?}"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inspect_keeps_destination_uncertainty_misplacement_and_origin_facts() {
+        use crate::application::inventory::LocalCheckout;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let root = home.join("repos");
+        // A directory that is no checkout: reading it as missing would offer a clone onto it.
+        std::fs::create_dir_all(root.join("group/missing")).unwrap();
+        let config: Config = toml_edit::de::from_str(
+            r#"root = "repos"
+
+[providers."github.com"]
+preset = "github"
+
+[[repositories]]
+url = "github.com/group/managed"
+
+[[repositories]]
+url = "github.com/group/missing"
+
+[[repositories]]
+url = "github.com/group/*"
+
+[[repositories]]
+url = "github.com/group/sub/*"
+exclude = ["repo"]
+"#,
+        )
+        .unwrap();
+        let found = |path: &str, origin: &str| {
+            let origin = OriginFact::of_url(origin.to_owned());
+            LocalCheckout {
+                path: root.join(path),
+                identity: match &origin {
+                    OriginFact::Supported { identity, .. } => Some(identity.clone()),
+                    _ => None,
+                },
+                origin,
+                branch: ObservationField::Known("main".to_owned()),
+                changes: ObservationField::Clean,
+                worktrees: Vec::new(),
+            }
+        };
+        let report = crate::application::inventory::build_inventory(
+            &LocalInventoryFilesystem,
+            &config,
+            &temp.path().join("config.toml"),
+            &home,
+            LocalScan {
+                checkouts: vec![
+                    found("elsewhere/managed", "git@github.com:group/managed.git"),
+                    found("group/sub/repo", "git@github.com:group/sub/repo.git"),
+                    found("local/relative", "../relative-origin"),
+                ],
+                complete: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let rows = report.rows;
+        // Wildcard patterns are no table rows.
+        let table_rows = rows
+            .iter()
+            .filter(|row| !matches!(row.key, RowKey::Pattern(_)))
+            .count();
+        assert_eq!(table_rows, 5, "{rows:?}");
+        let names = super::short_names(&rows);
+        let cells = rows
+            .iter()
+            .flat_map(|row| super::table_cells(row, names[&row.key].clone(), &home, &root))
+            .map(|(cell, _)| cell)
+            .collect::<Vec<_>>();
+        for expected in ["explicit", "~/repos/elsewhere/managed", "wildcard"] {
+            assert!(
+                cells.iter().any(|cell| cell == expected),
+                "{expected}: {cells:?}"
+            );
+        }
+        let named = |name: &str| {
+            rows.iter()
+                .find(|row| names[&row.key] == name)
+                .unwrap_or_else(|| panic!("no row {name}: {names:?}"))
+        };
+        let missing = super::local_cell(named("missing"), &home).0;
+        assert!(missing.ends_with(" · unknown"), "{missing}");
+
+        let width =
+            super::popup_body_width(ratatui::layout::Rect::new(0, 0, 220, 80), super::WIDE_POPUP);
+        // Inspects the row found at `path` and returns its name and the drawn text.
+        let inspect = |path: &str| {
+            let row = rows
+                .iter()
+                .find(|row| row.observed_path == Some(root.join(path)))
+                .unwrap_or_else(|| panic!("no row at {path}: {rows:?}"));
+            let name = names[&row.key].clone();
+            let text = drawn(
+                super::inspection_widget(row, name.clone(), &rows, &home, width),
+                width,
+                80,
+            )
+            .join("\n");
+            (name, text)
+        };
+        let (name, managed) = inspect("elsewhere/managed");
+        assert_eq!(name, "managed");
+        assert!(
+            managed.contains("elsewhere/managed · nonstandard"),
+            "{managed}"
+        );
+        assert!(!managed.contains("misplaced checkout"), "{managed}");
+        let (name, relative) = inspect("local/relative");
+        assert_eq!(name, "relative-origin");
+        assert!(
+            has_pair(&relative, "Origin", "../relative-origin"),
+            "{relative}"
+        );
+        let (name, nested) = inspect("group/sub/repo");
+        assert_eq!(name, "repo");
+        assert!(
+            has_pair(&nested, "Identity", "github.com/group/sub/repo"),
+            "{nested}"
+        );
+        assert!(
+            has_pair(&nested, "Origin", "git@github.com:group/sub/repo.git"),
+            "{nested}"
+        );
+    }
+
     #[test]
     fn constructor_failure_restores_after_acquisition_without_starting_scan() {
         let events = Rc::new(RefCell::new(Vec::new()));

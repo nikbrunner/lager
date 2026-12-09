@@ -224,6 +224,40 @@ mod tests {
     }
 
     #[test]
+    fn an_invalid_layout_names_the_setting_at_fault() {
+        let tab = |splits: &str| {
+            format!("[layouts.default.tabs.Main]\nroot = {{ pane = \"A\" }}\nsplits = [{splits}]\n")
+        };
+        for (section, message) in [
+            (String::new(), "session.layouts.default: is missing"),
+            (
+                "[layouts.default]\n".to_owned(),
+                "session.layouts.default: has no tabs",
+            ),
+            (
+                format!("[layouts.default]\nfocus = \"Other\"\n{}", tab("")),
+                "session.layouts.default: focus names no tab \"Other\"",
+            ),
+            (
+                tab(r#"{ source = "B", pane = "C", direction = "right" }"#),
+                "session.layouts.default: tab Main: no pane \"B\"",
+            ),
+            (
+                tab(r#"{ source = "A", pane = "A", direction = "right" }"#),
+                "session.layouts.default: tab Main: pane \"A\" is named twice",
+            ),
+            (
+                tab(r#"{ source = "A", pane = "B", direction = "right", ratio = 1.5 }"#),
+                "session.layouts.default: ratio 1.5 is not between 0 and 1",
+            ),
+        ] {
+            let config: SessionConfig =
+                toml_edit::de::from_str(&format!("host = \"rex\"\n{section}")).unwrap();
+            assert_eq!(config.layout(), Err(message.to_owned()), "{section}");
+        }
+    }
+
+    #[test]
     fn a_split_grows_the_named_pane_inside_earlier_splits() {
         let resolved = layout(
             r#"

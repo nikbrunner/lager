@@ -133,7 +133,6 @@ fn provider_credentials_are_rejected_instead_of_silently_materialized() {
 }
 
 #[cfg(unix)]
-// Slow because 13 rows run about a dozen real lager processes each; issue #45 moves 11 of the 13 rows to a unit test.
 #[test]
 fn clone_argv_and_full_pipeline_preserve_transport_and_equivalent_identity() {
     let temp = tempfile::tempdir().unwrap();
@@ -168,48 +167,11 @@ fn clone_argv_and_full_pipeline_preserve_transport_and_equivalent_identity() {
         support::real_tool("git").display(), support::real_tool("git").display()
     )).unwrap();
     support::make_stub(&wrapper).unwrap();
-    let file_url = format!("file://{}", source.display());
     for (index, (input, clone_url, equivalent)) in [
         (
-            "https://github.com/org/repo",
-            "https://github.com/org/repo",
-            "org/repo",
-        ),
-        (
-            "https://github.com/org/repo.git",
-            "https://github.com/org/repo.git",
-            "org/repo",
-        ),
-        (
-            "http://bitbucket.org/org/repo",
-            "http://bitbucket.org/org/repo",
-            "git@bitbucket.org:org/repo.git",
-        ),
-        (
-            "http://bitbucket.org/org/repo.git",
-            "http://bitbucket.org/org/repo.git",
-            "git@bitbucket.org:org/repo",
-        ),
-        (
-            "ssh://alice@git.example:2222/org/repo",
-            "ssh://alice@git.example:2222/org/repo",
-            "git@git.example:org/repo.git",
-        ),
-        (
-            "alice@git.example:org/repo.git",
-            "alice@git.example:org/repo.git",
-            "ssh://git@git.example/org/repo",
-        ),
-        (&file_url, &file_url, &file_url),
-        (
             "org/repo",
             "git@github.com:org/repo.git",
             "https://github.com/org/repo",
-        ),
-        (
-            "github.com/org/repo",
-            "git@github.com:org/repo.git",
-            "https://github.com/org/repo.git",
         ),
         (
             "https://git.example/projects/P/repos/R/browse",
@@ -217,19 +179,9 @@ fn clone_argv_and_full_pipeline_preserve_transport_and_equivalent_identity() {
             "git@git.example:P/R.git",
         ),
         (
-            "http://git.example/projects/P/repos/R/browse/",
-            "ssh://git@git.example:7999/P/R.git",
-            "git@git.example:P/R",
-        ),
-        (
-            "https://git.example/projects/P/repos/R/archive",
-            "https://git.example/projects/P/repos/R/archive",
-            "git@git.example:projects/P/repos/R/archive.git",
-        ),
-        (
-            "https://git.example/projects/P/repos/R/browse/src",
-            "https://git.example/projects/P/repos/R/browse/src",
-            "git@git.example:projects/P/repos/R/browse/src.git",
+            "ssh://alice@git.example:2222/org/repo",
+            "ssh://alice@git.example:2222/org/repo",
+            "git@git.example:org/repo.git",
         ),
     ]
     .into_iter()
@@ -403,42 +355,26 @@ fn rejected_references_are_redacted_before_batch_effects() {
 
 #[test]
 fn explicit_transport_survives_registration_and_listing() {
-    for reference in [
-        "https://github.com/org/repo",
-        "http://bitbucket.org/org/repo",
-        "https://github.com/org/repo.git",
-        "ssh://alice@git.example:2222/org/repo",
-        "alice@git.example:org/repo.git",
-        "alice+ci@git.example:org/repo.git",
-        "ssh://alice+ci@git.example/org/repo.git",
-        "file:///tmp/repo.git",
-        "https://git.example/projects/P/repos/R/archive",
-        "https://git.example/projects/P/repos/R/browse/src",
-        "https://git.example/projects/P/repos/R/browse//",
-        "https://git.example/projects/P/repos/R/archive/../browse",
-        "https://git.example/projects//repos/R/browse",
-        "ssh://git@git.example/projects/P/repos/R/browse",
-    ] {
-        let temp = tempfile::tempdir().unwrap();
-        let config = temp.path().join("config.toml");
-        fs::write(&config, "root = 'repos'\n").unwrap();
-        fs::create_dir(temp.path().join("repos")).unwrap();
+    let reference = "ssh://alice@git.example:2222/org/repo";
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("config.toml");
+    fs::write(&config, "root = 'repos'\n").unwrap();
+    fs::create_dir(temp.path().join("repos")).unwrap();
+    let output = support::lager(temp.path(), &config)
+        .args(["register", reference])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{reference}: {output:?}");
+    assert!(fs::read_to_string(&config).unwrap().contains(reference));
+    for command in ["list", "ls"] {
         let output = support::lager(temp.path(), &config)
-            .args(["register", reference])
+            .args([command, "--json"])
             .output()
             .unwrap();
-        assert!(output.status.success(), "{reference}: {output:?}");
-        assert!(fs::read_to_string(&config).unwrap().contains(reference));
-        for command in ["list", "ls"] {
-            let output = support::lager(temp.path(), &config)
-                .args([command, "--json"])
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-            assert_eq!(json["rows"].as_array().unwrap().len(), 1);
-            assert_eq!(json["rows"][0]["origin"]["value"], reference);
-        }
+        assert!(output.status.success(), "{output:?}");
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(json["rows"][0]["origin"]["value"], reference);
     }
 }
 
@@ -458,29 +394,6 @@ fn invalid_provider_host_is_redacted_before_any_effect() {
     assert!(output.stdout.is_empty());
     assert_eq!(fs::read_to_string(config).unwrap(), original);
     assert!(!temp.path().join("attempt").exists());
-}
-
-#[test]
-fn malformed_scp_hosts_and_unsupported_schemes_are_not_registered() {
-    for reference in [
-        "alice@git example:org/repo",
-        "alice@git/example:org/repo",
-        "alice@git\\example:org/repo",
-        "alice@:org/repo",
-        "alice@git.example:",
-        "ftp://example.invalid/org/repo",
-    ] {
-        let temp = tempfile::tempdir().unwrap();
-        let config = temp.path().join("config.toml");
-        fs::write(&config, "root = 'repos'\n").unwrap();
-        fs::create_dir(temp.path().join("repos")).unwrap();
-        let output = support::lager(temp.path(), &config)
-            .args(["register", reference])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(1), "{reference}: {output:?}");
-        assert_eq!(fs::read_to_string(config).unwrap(), "root = 'repos'\n");
-    }
 }
 
 #[test]

@@ -954,74 +954,31 @@ fn add_uses_a_local_branch_that_a_remote_branch_name_leads_to() {
         &fixture.primary,
         &["push", "-q", "-u", "origin", "feat/both"],
     );
-    fixture.push_commit(&remote, "feat/both", "ahead-on-remote");
-    fixture.fetch();
-    let local = git(&fixture.primary, &["rev-parse", "feat/both"]);
-
-    let output = fixture.worktree(&["add", ".", "--branch", "origin/feat/both"]);
-
-    assert_eq!(
-        created_line(&output),
-        format!(
-            "Created worktree {} on branch feat/both, 1 behind origin/feat/both",
-            fixture.container().join("both").display()
-        )
-    );
-    assert_eq!(git(&fixture.primary, &["rev-parse", "feat/both"]), local);
-}
-
-#[test]
-fn add_says_how_far_an_existing_branch_is_from_its_remote_branch() {
-    let fixture = Fixture::new();
-    let remote = fixture.remote();
-    for branch in ["feat/behind", "feat/ahead", "feat/diverged", "feat/level"] {
-        git(&fixture.primary, &["branch", branch]);
-        git(&fixture.primary, &["push", "-q", "-u", "origin", branch]);
-    }
     // Same name on the remote, but no upstream configured.
     git(&fixture.primary, &["branch", "feat/loose"]);
     git(&fixture.primary, &["push", "-q", "origin", "feat/loose"]);
-    for branch in ["feat/behind", "feat/diverged", "feat/loose"] {
+    for branch in ["feat/both", "feat/loose"] {
         fixture.push_commit(&remote, branch, &format!("remote-{}", &branch[5..]));
     }
-    fixture.push_commit(&remote, "feat/diverged", "remote-more");
-    for branch in ["feat/ahead", "feat/diverged"] {
-        git(&fixture.primary, &["checkout", "-q", branch]);
-        commit(
-            &fixture.primary,
-            &format!("local-{}", &branch[5..]),
-            "local",
-        );
-    }
-    git(&fixture.primary, &["checkout", "-q", "main"]);
     fixture.fetch();
     let before = fixture.branches();
     git(&fixture.primary, &["branch", "no-remote"]);
 
-    for (branch, clause) in [
-        ("feat/behind", "1 behind origin/feat/behind"),
-        ("feat/ahead", "1 ahead of origin/feat/ahead"),
-        ("feat/diverged", "1 ahead, 2 behind origin/feat/diverged"),
-        ("feat/level", "up to date with origin/feat/level"),
-        ("feat/loose", "1 behind origin/feat/loose"),
+    for (branch, name, clause) in [
+        ("origin/feat/both", "both", ", 1 behind origin/feat/both"),
+        ("feat/loose", "loose", ", 1 behind origin/feat/loose"),
+        ("no-remote", "no-remote", ""),
     ] {
         let output = fixture.worktree(&["add", ".", "--branch", branch]);
         assert_eq!(
             created_line(&output),
             format!(
-                "Created worktree {} on branch {branch}, {clause}",
-                fixture.container().join(&branch[5..]).display()
+                "Created worktree {} on branch {}{clause}",
+                fixture.container().join(name).display(),
+                branch.trim_start_matches("origin/")
             )
         );
     }
-    let plain = fixture.worktree(&["add", ".", "--branch", "no-remote"]);
-    assert_eq!(
-        created_line(&plain),
-        format!(
-            "Created worktree {} on branch no-remote",
-            fixture.container().join("no-remote").display()
-        )
-    );
     let mut after = fixture.branches();
     after.retain(|branch| !branch.starts_with("no-remote "));
     assert_eq!(after, before, "no branch moved");
@@ -1081,41 +1038,6 @@ fn add_json_states_the_upstream_and_the_distance_of_the_branch() {
 }
 
 #[test]
-fn add_derives_the_name_from_the_last_segment_of_the_branch() {
-    let fixture = Fixture::new();
-    git(&fixture.primary, &["branch", "feature/login"]);
-    git(&fixture.primary, &["branch", "CP-244-sign-in-page"]);
-    git(&fixture.primary, &["branch", "plain"]);
-    git(&fixture.primary, &["branch", "chore/deps/bump"]);
-
-    for (branch, name) in [
-        ("feature/login", "login"),
-        ("CP-244-sign-in-page", "CP-244-sign-in-page"),
-        ("plain", "plain"),
-        ("chore/deps/bump", "bump"),
-    ] {
-        let output = fixture.worktree(&["add", ".", "--branch", branch]);
-        assert_eq!(
-            created_line(&output),
-            format!(
-                "Created worktree {} on branch {branch}",
-                fixture.container().join(name).display()
-            )
-        );
-    }
-
-    git(&fixture.primary, &["branch", "feature/named"]);
-    let named = fixture.worktree(&["add", ".", "mine", "--branch", "feature/named"]);
-    assert_eq!(
-        created_line(&named),
-        format!(
-            "Created worktree {} on branch feature/named",
-            fixture.container().join("mine").display()
-        )
-    );
-}
-
-#[test]
 fn add_refuses_a_branch_whose_last_segment_is_no_name_and_exits_two() {
     let fixture = Fixture::new();
     git(&fixture.primary, &["branch", "feat/caf\u{e9}"]);
@@ -1135,8 +1057,15 @@ fn add_refuses_a_branch_whose_last_segment_is_no_name_and_exits_two() {
         assert!(!fixture.container().exists());
     }
 
+    // A given NAME names the worktree instead of the branch.
     let passed = fixture.worktree(&["add", ".", "cafe", "--branch", "feat/caf\u{e9}"]);
-    assert_exit(&passed, 0);
+    assert_eq!(
+        created_line(&passed),
+        format!(
+            "Created worktree {} on branch feat/caf\u{e9}",
+            fixture.container().join("cafe").display()
+        )
+    );
 }
 
 #[test]
@@ -1210,60 +1139,6 @@ fn add_reports_the_branch_a_failed_checkout_leaves_behind() {
 }
 
 // ---- add: placement ----------------------------------------------------------------------
-
-#[test]
-fn add_places_worktrees_by_the_worktree_path_template() {
-    for (template, destination) in [
-        (
-            "~/trees/{relative}.worktrees/{name}",
-            "trees/acme/core.worktrees/hotfix",
-        ),
-        (
-            "~/trees/deep/{relative}.worktrees/{name}",
-            "trees/deep/acme/core.worktrees/hotfix",
-        ),
-        (
-            "~/{relative}.worktrees/{name}",
-            "acme/core.worktrees/hotfix",
-        ),
-        ("{parent}/{repo}-{name}", "repos/acme/core-hotfix"),
-        (
-            "{primary}.worktrees/{name}",
-            "repos/acme/core.worktrees/hotfix",
-        ),
-        ("~/wt/{repo}/{name}", "wt/core/hotfix"),
-        ("~/wt/{name}/{name}", "wt/hotfix/hotfix"),
-    ] {
-        let fixture = Fixture::new();
-        fs::write(
-            &fixture.config,
-            format!("root = \"repos\"\nworktree_path = \"{template}\"\n"),
-        )
-        .unwrap();
-        let destination = fixture.home.join(destination);
-
-        let output = fixture.worktree(&["add", ".", "hotfix"]);
-
-        assert_exit(&output, 0);
-        assert!(
-            stdout(&output).ends_with(&format!(
-                "Created worktree {} on new branch hotfix\n",
-                destination.display()
-            )),
-            "{output:?}"
-        );
-        assert_eq!(
-            fixture.listed(),
-            [fixture.primary.clone(), destination.clone()]
-        );
-        assert_eq!(tree(&destination), [".git", "README"]);
-        assert_eq!(
-            fixture.container().exists(),
-            destination.starts_with(fixture.container()),
-            "{template}"
-        );
-    }
-}
 
 #[test]
 fn add_with_a_relative_template_needs_path_for_a_primary_outside_root() {
@@ -2165,19 +2040,6 @@ fn remove_discloses_ignored_files_and_needs_force() {
     remove_discloses(
         |worktree| fs::write(worktree.join("build.log"), "log\n").unwrap(),
         "ignored files",
-    );
-}
-
-#[test]
-fn remove_discloses_every_class_of_loss_together() {
-    remove_discloses(
-        |worktree| {
-            fs::write(worktree.join("README"), "changed\n").unwrap();
-            fs::write(worktree.join(".gitignore"), "*.log\n*.tmp\n").unwrap();
-            fs::write(worktree.join("new"), "new\n").unwrap();
-            fs::write(worktree.join("build.log"), "log\n").unwrap();
-        },
-        "2 modified files, 1 untracked file, ignored files",
     );
 }
 
@@ -3643,104 +3505,7 @@ fn worktrees_are_not_declarations_and_new_ones_hold_only_tracked_files() {
     assert_eq!(fs::read(&fixture.config).unwrap(), config);
 }
 
-#[test]
-fn mutations_need_explicit_targets_and_excluded_commands_do_not_exist() {
-    let fixture = Fixture::new();
-    let hotfix = fixture.linked("hotfix", &["-b", "hotfix"]);
-    let before = (fixture.state(), tree(&fixture.container()));
-    let cases: &[&[&str]] = &[
-        &["worktree", "add"],
-        &["worktree", "add", "hotfix2"],
-        &["worktree", "remove"],
-        &["worktree", "remove", "--yes"],
-        &["worktree", "prune"],
-        &["worktree", "repair"],
-        &["worktree", "move", text(&hotfix), "elsewhere"],
-        &["worktree", "lock", text(&hotfix)],
-        &[
-            "worktree",
-            "remove",
-            text(&hotfix),
-            "--yes",
-            "--delete-branch",
-        ],
-        &["wt", "list"],
-    ];
-    for args in cases {
-        let output = fixture.run(&fixture.primary, args);
-        assert_exit(&output, 2);
-        assert_eq!(stdout(&output), "", "{args:?}");
-        assert_eq!(
-            (fixture.state(), tree(&fixture.container())),
-            before,
-            "{args:?}"
-        );
-    }
-}
-
 // ---- configuration -----------------------------------------------------------------------
-
-#[test]
-fn worktree_path_rejects_invalid_templates() {
-    for (value, message) in [
-        ("\"~/trees/{relative}.worktrees\"", "must contain {name}"),
-        (
-            "\"~/trees/{branch}/{name}\"",
-            "has an unknown placeholder {branch}",
-        ),
-        ("\"~/trees/{name\"", "has an unmatched `{`"),
-        ("\"~/trees/}{name}\"", "has an unmatched `}`"),
-        ("\"~/trees/{{name}}\"", "has an unmatched `{`"),
-        ("\"/abs/trees/{name}\"", "must not be an absolute path"),
-        ("\"~/../trees/{name}\"", "must not contain `..`"),
-        ("\"{primary}/../{name}\"", "must not contain `..`"),
-        (
-            "\"trees/{name}\"",
-            "must start with {primary}, {parent} or ~/",
-        ),
-        (
-            "\"{repo}/{name}\"",
-            "must start with {primary}, {parent} or ~/",
-        ),
-        (
-            "\"~trees/{name}\"",
-            "must start with {primary}, {parent} or ~/",
-        ),
-        ("\"\"", "must start with {primary}, {parent} or ~/"),
-        (
-            "\"~/{primary}/{name}\"",
-            "allows {primary} and {parent} only at the start",
-        ),
-        ("3", "must be a string"),
-    ] {
-        let fixture = Fixture::new();
-        fs::write(
-            &fixture.config,
-            format!("root = \"repos\"\nworktree_path = {value}\n"),
-        )
-        .unwrap();
-        let before = (fixture.state(), tree(&fixture.home.join("repos/acme")));
-
-        for args in [
-            &["worktree", "add", ".", "hotfix"][..],
-            &["worktree", "list"],
-            &["status"],
-        ] {
-            let output = fixture.run(&fixture.primary, args);
-            assert_exit(&output, 1);
-            assert_eq!(stdout(&output), "", "{value}");
-            assert!(
-                stderr(&output).contains(&format!("worktree_path {message}")),
-                "{value}: {output:?}"
-            );
-            assert!(!stderr(&output).contains("trees"), "{value}: {output:?}");
-        }
-        assert_eq!(
-            (fixture.state(), tree(&fixture.home.join("repos/acme"))),
-            before
-        );
-    }
-}
 
 #[test]
 fn worktree_root_fails_with_the_worktree_path_to_write_instead() {
@@ -4882,48 +4647,6 @@ fn branches_json_reports_no_fetch_until_one_has_run() {
     assert_eq!(last_fetch(), Value::Null);
     fixture.fetch();
     assert!(last_fetch().is_string());
-}
-
-#[test]
-fn branches_json_writes_dates_as_utc_rfc_3339_across_leap_days() {
-    let fixture = Fixture::new();
-    for (branch, seconds) in [
-        ("a-1971", 31_536_000_i64),
-        ("b-2000-leap", 951_782_400),
-        ("c-2024-leap-end", 1_709_251_199),
-        ("d-2024-march", 1_709_251_200),
-    ] {
-        git(&fixture.primary, &["checkout", "-q", "-b", branch, "main"]);
-        commit_at(&fixture.primary, branch, branch, seconds);
-    }
-    git(&fixture.primary, &["checkout", "-q", "main"]);
-
-    let output = fixture.worktree(&["branches", "--json"]);
-
-    assert_exit(&output, 0);
-    let document: Value = serde_json::from_str(&stdout(&output)).unwrap();
-    let dated = document["branches"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|branch| branch["name"] != "main")
-        .map(|branch| {
-            (
-                branch["name"].as_str().unwrap().to_owned(),
-                branch["committed_at"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        dated,
-        [
-            ("d-2024-march", "2024-03-01T00:00:00Z"),
-            ("c-2024-leap-end", "2024-02-29T23:59:59Z"),
-            ("b-2000-leap", "2000-02-29T00:00:00Z"),
-            ("a-1971", "1971-01-01T00:00:00Z"),
-        ]
-        .map(|(name, date)| (name.to_owned(), date.to_owned()))
-    );
 }
 
 #[test]

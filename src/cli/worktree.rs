@@ -940,12 +940,78 @@ fn remove(settings: &Settings, args: WorktreeRemoveArgs, interaction: &mut dyn I
 
 #[cfg(test)]
 mod tests {
-    use super::rfc3339;
+    use std::path::PathBuf;
+
+    use super::{AddPlan, Repository, WorktreeLosses, losses_label, rfc3339, upstream_clause};
+    use crate::application::worktrees::Upstream;
 
     #[test]
     fn rfc3339_writes_utc_around_the_epoch_and_a_non_leap_century() {
         assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
         assert_eq!(rfc3339(-1), "1969-12-31T23:59:59Z");
         assert_eq!(rfc3339(4_107_542_400), "2100-03-01T00:00:00Z");
+    }
+
+    #[test]
+    fn rfc3339_writes_utc_across_leap_days() {
+        assert_eq!(rfc3339(31_536_000), "1971-01-01T00:00:00Z");
+        assert_eq!(rfc3339(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(rfc3339(1_709_251_199), "2024-02-29T23:59:59Z");
+        assert_eq!(rfc3339(1_709_251_200), "2024-03-01T00:00:00Z");
+    }
+
+    #[test]
+    fn an_existing_branch_says_how_far_it_is_from_its_remote_branch() {
+        let plan = |start: Option<&str>, upstream: Option<(&str, usize, usize)>| AddPlan {
+            repository: Repository {
+                primary: PathBuf::from("/r/core"),
+                common_dir: PathBuf::from("/r/core/.git"),
+            },
+            name: "x".to_owned(),
+            destination: PathBuf::from("/r/core.worktrees/x"),
+            branch: "feat/x".to_owned(),
+            start: start.map(str::to_owned),
+            upstream: upstream.map(|(name, ahead, behind)| Upstream {
+                name: name.to_owned(),
+                ahead,
+                behind,
+            }),
+        };
+        for (upstream, clause) in [
+            (("origin/feat/behind", 0, 1), "1 behind origin/feat/behind"),
+            (("origin/feat/ahead", 1, 0), "1 ahead of origin/feat/ahead"),
+            (
+                ("origin/feat/diverged", 1, 2),
+                "1 ahead, 2 behind origin/feat/diverged",
+            ),
+            (
+                ("origin/feat/level", 0, 0),
+                "up to date with origin/feat/level",
+            ),
+        ] {
+            assert_eq!(
+                upstream_clause(&plan(None, Some(upstream))).as_deref(),
+                Some(clause)
+            );
+        }
+        assert_eq!(upstream_clause(&plan(None, None)), None);
+        assert_eq!(
+            upstream_clause(&plan(Some("abc1234"), Some(("origin/feat/x", 0, 0)))).as_deref(),
+            Some("tracking origin/feat/x")
+        );
+    }
+
+    #[test]
+    fn every_class_of_loss_shows_together() {
+        let losses = |modified, untracked, ignored| WorktreeLosses {
+            modified,
+            untracked,
+            ignored,
+        };
+        assert_eq!(
+            losses_label(&losses(2, 1, true)),
+            "2 modified files, 1 untracked file, ignored files"
+        );
+        assert_eq!(losses_label(&losses(0, 0, false)), "none");
     }
 }

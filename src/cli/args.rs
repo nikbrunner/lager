@@ -552,3 +552,130 @@ pub struct InventoryArgs {
     #[arg(long, help = "Include archived repositories; requires --remote")]
     pub include_archived: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use clap::error::ErrorKind;
+
+    use super::Args;
+
+    /// The usage error for `lager <args>`; a usage error exits 2 before any command runs.
+    fn refused(args: &[&str]) -> clap::Error {
+        let error = Args::try_parse_from(std::iter::once("lager").chain(args.iter().copied()))
+            .expect_err(&format!("{args:?} parsed"));
+        assert_eq!(error.exit_code(), 2, "{args:?}: {error}");
+        error
+    }
+
+    fn assert_conflict(args: &[&str]) {
+        let error = refused(args);
+        assert_eq!(
+            error.kind(),
+            ErrorKind::ArgumentConflict,
+            "{args:?}: {error}"
+        );
+        assert!(
+            error.to_string().contains("cannot be used with"),
+            "{args:?}: {error}"
+        );
+    }
+
+    #[test]
+    fn a_template_takes_no_readme_gitignore_or_license() {
+        for flags in [
+            &["--readme"][..],
+            &["--gitignore", "Rust"],
+            &["--license", "mit"],
+        ] {
+            let base = ["create", "org/demo", "--template", "org/starter"];
+            assert_conflict(&[&base[..], &["--no-register"], flags].concat());
+        }
+    }
+
+    #[test]
+    fn a_folder_takes_nothing_only_a_new_repository_takes() {
+        for flags in [
+            &["--template", "org/starter"][..],
+            &["--readme"],
+            &["--gitignore", "Rust"],
+            &["--license", "mit"],
+        ] {
+            let base = ["create", "org/demo", "--from", "scratch", "--no-register"];
+            assert_conflict(&[&base[..], flags].concat());
+        }
+    }
+
+    #[test]
+    fn no_clone_takes_no_local_from_or_post_clone() {
+        for flags in [
+            &["--local"][..],
+            &["--from", "scratch", "--no-register"],
+            &["--post-clone", "true"],
+        ] {
+            assert_conflict(&[&["create", "org/demo", "--no-clone"][..], flags].concat());
+        }
+    }
+
+    #[test]
+    fn local_takes_nothing_that_needs_a_remote() {
+        for flags in [
+            &["--public"][..],
+            &["--description", "x"],
+            &["--readme"],
+            &["--gitignore", "Rust"],
+            &["--license", "mit"],
+            &["--template", "org/starter"],
+            &["--from", "scratch"],
+            &["--register"],
+            &["--no-register"],
+            &["--post-clone", "true"],
+        ] {
+            assert_conflict(&[&["create", "org/demo", "--local"][..], flags].concat());
+        }
+    }
+
+    #[test]
+    fn add_takes_none_of_the_create_flags() {
+        for flags in [
+            &["--create"][..],
+            &["--public"],
+            &["--description", "x"],
+            &["--from", "scratch"],
+        ] {
+            let args = [&["add", "org/demo", "--no-register"][..], flags].concat();
+            let error = refused(&args);
+            assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{args:?}");
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("unexpected argument '{}'", flags[0])),
+                "{args:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn worktree_mutations_need_explicit_targets_and_excluded_commands_do_not_exist() {
+        for args in [
+            &["worktree", "add"][..],
+            &["worktree", "add", "hotfix2"],
+            &["worktree", "remove"],
+            &["worktree", "remove", "--yes"],
+            &["worktree", "prune"],
+            &["worktree", "repair"],
+            &["worktree", "move", "/r/hotfix", "elsewhere"],
+            &["worktree", "lock", "/r/hotfix"],
+            &[
+                "worktree",
+                "remove",
+                "/r/hotfix",
+                "--yes",
+                "--delete-branch",
+            ],
+            &["wt", "list"],
+        ] {
+            refused(args);
+        }
+    }
+}

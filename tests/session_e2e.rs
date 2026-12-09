@@ -852,49 +852,17 @@ fn a_failed_create_records_nothing() {
 
 #[test]
 fn an_invalid_layout_names_the_setting_at_fault() {
-    let tab = |splits: &str| {
-        format!(
-            "[session.layouts.default.tabs.Main]\nroot = {{ pane = \"A\" }}\nsplits = [{splits}]\n"
-        )
-    };
-    for (section, message) in [
-        (
-            String::new(),
-            "session.layouts.default: is missing".to_owned(),
-        ),
-        (
-            "[session.layouts.default]\n".to_owned(),
-            "session.layouts.default: has no tabs".to_owned(),
-        ),
-        (
-            format!("[session.layouts.default]\nfocus = \"Other\"\n{}", tab("")),
-            "session.layouts.default: focus names no tab \"Other\"".to_owned(),
-        ),
-        (
-            tab(r#"{ source = "B", pane = "C", direction = "right" }"#),
-            "session.layouts.default: tab Main: no pane \"B\"".to_owned(),
-        ),
-        (
-            tab(r#"{ source = "A", pane = "A", direction = "right" }"#),
-            "session.layouts.default: tab Main: pane \"A\" is named twice".to_owned(),
-        ),
-        (
-            tab(r#"{ source = "A", pane = "B", direction = "right", ratio = 1.5 }"#),
-            "session.layouts.default: ratio 1.5 is not between 0 and 1".to_owned(),
-        ),
-    ] {
-        let fixture = Fixture::with_config(&format!(
-            "root = \"repos\"\n[session]\nhost = \"rex\"\n{section}"
-        ));
-        for (args, prefix) in [(&["session", "list"][..], "error"), (&["status"], "lager")] {
-            let output = fixture.run_in(&fixture.base, args);
-            assert_eq!(
-                stderr(&output),
-                format!("{prefix}: invalid config: {message}\n"),
-                "{args:?}"
-            );
-            assert_eq!(output.status.code(), Some(1));
-        }
+    let fixture = Fixture::with_config(
+        "root = \"repos\"\n[session]\nhost = \"rex\"\n[session.layouts.default]\n",
+    );
+    for (args, prefix) in [(&["session", "list"][..], "error"), (&["status"], "lager")] {
+        let output = fixture.run_in(&fixture.base, args);
+        assert_eq!(
+            stderr(&output),
+            format!("{prefix}: invalid config: session.layouts.default: has no tabs\n"),
+            "{args:?}"
+        );
+        assert_eq!(output.status.code(), Some(1));
     }
 }
 

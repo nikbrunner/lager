@@ -409,46 +409,6 @@ fn cloud_pagination_rejects_cross_origin_before_bearer_or_basic_credentials_leak
 }
 
 #[test]
-fn cloud_pagination_accepts_relative_and_same_origin_opaque_links()
--> Result<(), Box<dyn std::error::Error>> {
-    let temp = tempfile::tempdir()?;
-    let home = temp.path().join("home");
-    let config = temp.path().join("config.toml");
-    std::fs::create_dir_all(home.join("repos"))?;
-    let fixture = HttpFixture::new(vec![
-        (
-            "/2.0/repositories/workspace".to_owned(),
-            "{\"values\":[],\"next\":\"/opaque?page=2\"}".to_owned(),
-        ),
-        (
-            "/opaque?page=2".to_owned(),
-            "{\"values\":[],\"next\":\"{BASE}/opaque?page=3\"}".to_owned(),
-        ),
-        (
-            "/opaque?page=3".to_owned(),
-            "{\"values\":[],\"next\":null}".to_owned(),
-        ),
-    ]);
-    std::fs::write(
-        &config,
-        format!(
-            "root = \"repos\"\n\n[providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\napi_url = \"{}\"\n\n[[repositories]]\nurl = \"bitbucket.org/workspace/*\"\n",
-            fixture.base
-        ),
-    )?;
-    let output = run(&home, &config, &["list", "--remote", "--json"])?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let requests = fixture.requests();
-    assert!(requests.iter().any(|(path, _)| path == "/opaque?page=2"));
-    assert!(requests.iter().any(|(path, _)| path == "/opaque?page=3"));
-    Ok(())
-}
-
-#[test]
 fn bitbucket_discovery_ignores_unused_clone_links_and_excluded_archives() {
     for preset in ["bitbucket-cloud", "bitbucket-data-center"] {
         for archived_link in [None, Some("malformed-SENTINEL")] {

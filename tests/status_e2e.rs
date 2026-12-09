@@ -368,24 +368,6 @@ fn status_table_shows_every_row_kind_with_the_inventory_cells() {
 }
 
 #[test]
-fn status_table_shows_only_the_first_folder_below_the_root_as_the_owner() {
-    let fixture = empty_fixture("root = \"repos\"\n");
-    init_repo(
-        &fixture.root().join("imfusion/cp/repo"),
-        Some("git@gitlab.com:group/sub/repo.git"),
-    );
-    let output = fixture.run(&["status"]);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(
-        stdout(&output),
-        "\
-repository  owner     local                     branch  status  registration
-repo        imfusion  ~/repos/imfusion/cp/repo  main    clean   unregistered
-"
-    );
-}
-
-#[test]
 fn status_json_carries_every_fact_of_every_row() {
     let fixture = fixture();
     let output = fixture.run(&["status", "--json"]);

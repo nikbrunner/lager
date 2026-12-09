@@ -1646,6 +1646,92 @@ mod tests {
         }
     }
 
+    #[test]
+    fn nested_wildcards_union_with_exclusions_in_each_declaration_order() {
+        for declarations in [
+            vec![
+                ("github.com/group/*", &[][..]),
+                ("github.com/group/sub/*", &["repo"][..]),
+            ],
+            vec![
+                ("github.com/group/sub/*", &["repo"][..]),
+                ("github.com/group/*", &[][..]),
+            ],
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let home = temp.path().join("home");
+            let observed = home.join("repos/group/sub/repo");
+            let report = build_inventory(
+                &crate::infrastructure::inventory::LocalInventoryFilesystem,
+                &config(&declarations),
+                &temp.path().join("config.toml"),
+                &home,
+                LocalScan {
+                    checkouts: vec![checkout(observed.clone(), "github.com/group/sub/repo")],
+                    complete: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let row = report
+                .rows
+                .iter()
+                .find(|row| row.observed_path.as_ref() == Some(&observed))
+                .unwrap();
+            assert!(
+                matches!(row.registration, RegistrationState::Wildcard { .. }),
+                "{:?}",
+                row.registration
+            );
+            for warning in [
+                "covered by github.com/group/*",
+                "excluded by github.com/group/sub/*",
+            ] {
+                assert!(
+                    row.warnings.iter().any(|found| found == warning),
+                    "{warning}: {:?}",
+                    row.warnings
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_pending_checkout_at_a_declared_destination_is_unknown_and_no_conflict() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let destination = home.join("repos/org/checkout");
+        std::fs::create_dir_all(destination.join(".git")).unwrap();
+        let report = build_inventory(
+            &crate::infrastructure::inventory::LocalInventoryFilesystem,
+            &config(&[("github.com/org/checkout", &[])]),
+            &temp.path().join("config.toml"),
+            &home,
+            LocalScan {
+                pending_paths: vec![destination],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(report.rows.len(), 2, "{:?}", report.rows);
+        assert!(
+            report
+                .rows
+                .iter()
+                .any(|row| row.checkout == CheckoutState::Unknown),
+            "{:?}",
+            report.rows
+        );
+        assert!(
+            report
+                .rows
+                .iter()
+                .all(|row| row.checkout != CheckoutState::Conflict),
+            "{:?}",
+            report.rows
+        );
+    }
+
     fn row(key: RowKey) -> InventoryRow {
         InventoryRow {
             key,

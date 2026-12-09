@@ -589,6 +589,148 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_template_places_by_its_placeholders() {
+        let home = Path::new("/home/nik");
+        let primary = home.join("repos/acme/core");
+        for (template, destination) in [
+            (
+                "~/trees/{relative}.worktrees/{name}",
+                "trees/acme/core.worktrees/hotfix",
+            ),
+            (
+                "~/trees/deep/{relative}.worktrees/{name}",
+                "trees/deep/acme/core.worktrees/hotfix",
+            ),
+            (
+                "~/{relative}.worktrees/{name}",
+                "acme/core.worktrees/hotfix",
+            ),
+            ("{parent}/{repo}-{name}", "repos/acme/core-hotfix"),
+            (
+                "{primary}.worktrees/{name}",
+                "repos/acme/core.worktrees/hotfix",
+            ),
+            ("~/wt/{repo}/{name}", "wt/core/hotfix"),
+            ("~/wt/{name}/{name}", "wt/hotfix/hotfix"),
+        ] {
+            assert_eq!(
+                WorktreeTemplate::parse(template).unwrap().expand(
+                    home,
+                    &primary,
+                    Some(Path::new("acme/core")),
+                    "hotfix"
+                ),
+                Some(home.join(destination)),
+                "{template}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_invalid_worktree_template_names_its_fault_without_quoting_it() {
+        for (value, message) in [
+            ("~/trees/{relative}.worktrees", "must contain {name}"),
+            (
+                "~/trees/{branch}/{name}",
+                "has an unknown placeholder {branch}",
+            ),
+            ("~/trees/{name", "has an unmatched `{`"),
+            ("~/trees/}{name}", "has an unmatched `}`"),
+            ("~/trees/{{name}}", "has an unmatched `{`"),
+            ("/abs/trees/{name}", "must not be an absolute path"),
+            ("~/../trees/{name}", "must not contain `..`"),
+            ("{primary}/../{name}", "must not contain `..`"),
+            ("trees/{name}", "must start with {primary}, {parent} or ~/"),
+            ("{repo}/{name}", "must start with {primary}, {parent} or ~/"),
+            ("~trees/{name}", "must start with {primary}, {parent} or ~/"),
+            ("", "must start with {primary}, {parent} or ~/"),
+            (
+                "~/{primary}/{name}",
+                "allows {primary} and {parent} only at the start",
+            ),
+        ] {
+            let error = WorktreeTemplate::parse(value).unwrap_err().to_string();
+            assert_eq!(error, format!("invalid config: worktree_path {message}"));
+            assert!(!error.contains("trees"), "{value}: {error}");
+        }
+    }
+
+    #[test]
+    fn every_invalid_semantic_value_fails_validation() {
+        for (name, contents) in [
+            (
+                "wildcard-hook",
+                "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n[[repositories]]\nurl = \"github.com/org/*\"\npost_clone = \"false\"\n",
+            ),
+            (
+                "internal-wildcard",
+                "root = \"repos\"\n[[repositories]]\nurl = \"github.com/*/repo\"\n",
+            ),
+            (
+                "duplicate-conflict",
+                "root = \"repos\"\n[[repositories]]\nurl = \"git@github.com:org/repo.git\"\npost_clone = \"one\"\n[[repositories]]\nurl = \"https://github.com/org/repo.git\"\npost_clone = \"two\"\n",
+            ),
+            (
+                "prefix-escape",
+                "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\nprefix = \"../outside\"\n",
+            ),
+            (
+                "exclude-escape",
+                "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n[[repositories]]\nurl = \"github.com/org/*\"\nexclude = [\"../outside\"]\n",
+            ),
+            (
+                "unnormalized-prefix",
+                "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\nprefix = \"team/./nested\"\n",
+            ),
+            (
+                "unnormalized-exclusion",
+                "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n[[repositories]]\nurl = \"github.com/org/*\"\nexclude = [\"team//repo\"]\n",
+            ),
+            (
+                "wildcard-provider-required",
+                "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/*\"\n",
+            ),
+            (
+                "unknown-preset",
+                "root = \"repos\"\n[providers.\"git.example.com\"]\npreset = \"unknown\"\n",
+            ),
+            (
+                "unsafe-api-url",
+                "root = \"repos\"\n[providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\napi_url = \"ftp://user:secret@example.com\"\n",
+            ),
+            (
+                "anonymous-credentials",
+                "root = \"repos\"\n[providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\ntoken_env = \"TOKEN\"\n",
+            ),
+            (
+                "bad-bearer-auth",
+                "root = \"repos\"\n[providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\nauth = \"bearer\"\nusername_env = \"USER\"\n",
+            ),
+            (
+                "bad-basic-auth",
+                "root = \"repos\"\n[providers.\"bitbucket.org\"]\npreset = \"bitbucket-cloud\"\nauth = \"basic\"\nusername_env = \"USER\"\n",
+            ),
+            (
+                "dc-api-required",
+                "root = \"repos\"\n[providers.\"dc.example\"]\npreset = \"bitbucket-data-center\"\n",
+            ),
+            (
+                "unknown-canonical-host",
+                "root = \"repos\"\n[[repositories]]\nurl = \"git.example.com/team/repo\"\n",
+            ),
+        ] {
+            let config: Config = toml_edit::de::from_str(contents).unwrap();
+            assert!(
+                matches!(config.validate(), Err(ConfigError::Semantic(_))),
+                "{name}: {:?}",
+                config.validate()
+            );
+        }
+        let valid: Config = toml_edit::de::from_str("root = \"repos\"\n").unwrap();
+        assert!(valid.validate().is_ok());
+    }
+
+    #[test]
     fn remote_actions_need_the_github_preset_and_no_duplicates() {
         use RemoteAction::*;
         assert!(validate("github", vec![Archive, Visibility]).is_ok());

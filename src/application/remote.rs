@@ -1604,6 +1604,54 @@ mod tests {
     }
 
     #[test]
+    fn create_with_refuses_a_template_that_is_not_owner_and_name_before_the_provider_is_asked() {
+        let config: Config = toml_edit::de::from_str(
+            "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"create\"]\n",
+        )
+        .unwrap();
+        let reference = RepositoryRef::parse("org/demo").unwrap();
+        let remote = CreateOnly::default();
+        for template in ["starter", "org/starter/extra", "org/*"] {
+            let options = CreateOptions {
+                template: Some(template.to_owned()),
+                ..CreateOptions::default()
+            };
+            assert_eq!(
+                create_with(
+                    &config,
+                    &remote,
+                    &crate::infrastructure::git::NativeGit,
+                    &reference,
+                    Visibility::Private,
+                    &options,
+                    Path::new("/nonexistent/home"),
+                ),
+                Err(ActionError::Failed("template: use owner/name".to_owned())),
+                "{template}"
+            );
+        }
+        assert!(remote.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_repository_name_is_one_segment_github_accepts() {
+        for name in [
+            "org/demo-cli",
+            "..",
+            ".",
+            "bad name",
+            "demo.git",
+            "-demo",
+            "",
+        ] {
+            assert!(!valid_name(name), "{name}");
+        }
+        for name in ["demo-cli", "Demo", "demo_cli.v2"] {
+            assert!(valid_name(name), "{name}");
+        }
+    }
+
+    #[test]
     fn the_default_create_with_refuses_options_the_provider_does_not_know() {
         let reference = RepositoryRef::parse("org/demo").unwrap();
         let remote = CreateOnly::default();

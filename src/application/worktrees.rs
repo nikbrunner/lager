@@ -1181,3 +1181,21 @@ pub fn remove<G: WorktreeGit, F: WorktreeFilesystem>(
     git.remove(primary, &current.path, lossy)
         .map_err(RemoveError::Failed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{name_of_branch, valid_name};
+
+    #[test]
+    fn a_branch_names_its_worktree_by_the_last_segment() {
+        for (branch, name) in [
+            ("feature/login", "login"),
+            ("CP-244-sign-in-page", "CP-244-sign-in-page"),
+            ("plain", "plain"),
+            ("chore/deps/bump", "bump"),
+        ] {
+            assert_eq!(name_of_branch(branch), name);
+            assert!(valid_name(name), "{name}");
+        }
+    }
+}

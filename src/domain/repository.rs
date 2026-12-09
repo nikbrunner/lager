@@ -326,6 +326,124 @@ mod tests {
     }
 
     #[test]
+    fn a_reference_clones_by_its_written_transport_and_shares_its_identity_with_equivalents() {
+        for (input, clone_url, equivalent) in [
+            (
+                "https://github.com/org/repo",
+                "https://github.com/org/repo",
+                "org/repo",
+            ),
+            (
+                "https://github.com/org/repo.git",
+                "https://github.com/org/repo.git",
+                "org/repo",
+            ),
+            (
+                "http://bitbucket.org/org/repo",
+                "http://bitbucket.org/org/repo",
+                "git@bitbucket.org:org/repo.git",
+            ),
+            (
+                "http://bitbucket.org/org/repo.git",
+                "http://bitbucket.org/org/repo.git",
+                "git@bitbucket.org:org/repo",
+            ),
+            (
+                "ssh://alice@git.example:2222/org/repo",
+                "ssh://alice@git.example:2222/org/repo",
+                "git@git.example:org/repo.git",
+            ),
+            (
+                "alice@git.example:org/repo.git",
+                "alice@git.example:org/repo.git",
+                "ssh://git@git.example/org/repo",
+            ),
+            (
+                "file:///tmp/source",
+                "file:///tmp/source",
+                "file:///tmp/source",
+            ),
+            (
+                "org/repo",
+                "git@github.com:org/repo.git",
+                "https://github.com/org/repo",
+            ),
+            (
+                "github.com/org/repo",
+                "git@github.com:org/repo.git",
+                "https://github.com/org/repo.git",
+            ),
+            (
+                "https://git.example/projects/P/repos/R/browse",
+                "ssh://git@git.example:7999/P/R.git",
+                "git@git.example:P/R.git",
+            ),
+            (
+                "http://git.example/projects/P/repos/R/browse/",
+                "ssh://git@git.example:7999/P/R.git",
+                "git@git.example:P/R",
+            ),
+            (
+                "https://git.example/projects/P/repos/R/archive",
+                "https://git.example/projects/P/repos/R/archive",
+                "git@git.example:projects/P/repos/R/archive.git",
+            ),
+            (
+                "https://git.example/projects/P/repos/R/browse/src",
+                "https://git.example/projects/P/repos/R/browse/src",
+                "git@git.example:projects/P/repos/R/browse/src.git",
+            ),
+        ] {
+            let reference = RepositoryRef::parse(input).unwrap();
+            assert_eq!(reference.clone_url, clone_url, "{input}");
+            assert_eq!(
+                reference.identity(),
+                RepositoryRef::parse(equivalent).unwrap().identity(),
+                "{input} and {equivalent}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_explicit_transport_keeps_its_written_text() {
+        for reference in [
+            "https://github.com/org/repo",
+            "http://bitbucket.org/org/repo",
+            "https://github.com/org/repo.git",
+            "ssh://alice@git.example:2222/org/repo",
+            "alice@git.example:org/repo.git",
+            "alice+ci@git.example:org/repo.git",
+            "ssh://alice+ci@git.example/org/repo.git",
+            "file:///tmp/repo.git",
+            "https://git.example/projects/P/repos/R/archive",
+            "https://git.example/projects/P/repos/R/browse/src",
+            "https://git.example/projects/P/repos/R/browse//",
+            "https://git.example/projects/P/repos/R/archive/../browse",
+            "https://git.example/projects//repos/R/browse",
+            "ssh://git@git.example/projects/P/repos/R/browse",
+        ] {
+            assert_eq!(
+                RepositoryRef::parse(reference).unwrap().clone_url,
+                reference
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_scp_hosts_and_unsupported_schemes_do_not_parse() {
+        for reference in [
+            "alice@git example:org/repo",
+            "alice@git/example:org/repo",
+            "alice@git\\example:org/repo",
+            "alice@:org/repo",
+            "alice@git.example:",
+            "ftp://example.invalid/org/repo",
+        ] {
+            assert!(RepositoryRef::parse(reference).is_err(), "{reference}");
+        }
+    }
+
+    #[test]
     fn renamed_url_keeps_the_written_form() {
         use super::renamed_url;
         for (url, renamed) in [
