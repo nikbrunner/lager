@@ -12,7 +12,7 @@ Lager is a stable Rust CLI and library for declarative local Git repositories.
 - Test user-visible flows through the real binary, a real terminal (a PTY for the TUI) and real Git repositories. Worktrees and removal run on real temporary repositories. Test plain logic (parsing, formatting, state changes) in unit tests in `src/` (ADR 0004). Use isolated HOME and config roots, state-based waits and retained failure diagnostics.
 - Fake tools in tests go through the `tests/support` stubs (`write_stub`, `make_stub`), since a newly written executable is slow on its first run on macOS.
 - The whole pre-push (clippy and tests) after a source change stays under 3 minutes on the reference machine (`docs/reference/test-suite.md`), measured with `scripts/measure-push.sh`. A test over 10 s, which nextest flags as SLOW, needs a stated reason or a fix.
-- A performance claim needs a measured comparison from `scripts/inventory-performance.py`, and a change of target needs review.
+- A claim about the inventory's performance needs a measured comparison from `scripts/inventory-performance.py`, and a change of target needs review.
 - A user-visible change updates the help text and the matching `docs/reference` page in the same change.
 
 ## Agent skills

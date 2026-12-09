@@ -9,9 +9,10 @@
 #   samples      how many timed runs to make
 #   results-dir  where results go; default ${XDG_CACHE_HOME:-~/.cache}/lager/push-timings
 #
-# Each sample appends a row to <results-dir>/push-timings.tsv: when, label,
-# commit, sample, load average before and after (1, 5 and 15 minutes), wall
-# seconds, exit status and the log path. Logs sit in <results-dir>/logs.
+# Each sample appends a row to <results-dir>/push-timings.tsv: when (the end of
+# the sample), label, commit, sample, load average before and after (1, 5 and
+# 15 minutes), wall seconds, exit status and the log path. Logs sit in
+# <results-dir>/logs.
 # Set CARGO_TARGET_DIR to a fresh directory for a cold sample. Run it with no
 # other cargo work on the machine, since load changes the timings.
 # Needs python3 for sub-second timestamps.

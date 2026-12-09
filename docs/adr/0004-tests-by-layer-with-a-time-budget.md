@@ -7,7 +7,7 @@
 
 This record decides where a test lives and what the suite may cost. The earlier rule kept every test at the binary boundary: the TUI through a real PTY, worktrees and removal on real temporary Git repositories. It set no limit on what that costs.
 
-Applied to every test, the rule produced a suite of 933 tests that costs about 1,270 CPU seconds per run. On the [reference machine](../reference/test-suite.md#reference-machine), a push after a source change took 121 to 144 s in a fresh target directory. In a long-used checkout it took 928 to 1,912 s. [Issue #45](https://github.com/nikbrunner/lager/issues/45) brings the existing tests in line with this record.
+Applied to every test, the rule produced a suite of 933 tests that adds up to about 1,270 seconds of summed test time per run. On the [reference machine](../reference/test-suite.md#reference-machine), a push after a source change took 121 to 144 s in a fresh target directory. In a long-used checkout it took 928 to 1,912 s. [Issue #45](https://github.com/nikbrunner/lager/issues/45) brings the existing tests in line with this record.
 
 The measured causes were these:
 
@@ -37,7 +37,7 @@ User flows go through the real binary, plain logic is tested in `src/`, and the 
 ## Consequences
 
 - A flow is what a person or script sees: output, exit status, screens, and the files and refs a command changes. Every user-visible behavior keeps at least one test through the real binary.
-- A parser or a formatter proves no more through a process, a PTY and a Git repository than in a unit test, which starts no process. A test for plain logic is a unit test in `src/`. A test that exercises logic through the binary moves there unless it is the one test of a user-visible behavior.
+- Parsing and formatting prove no more through a process, a PTY and a Git repository than in a unit test, which starts no process. A test for plain logic is a unit test in `src/`. A test that exercises logic through the binary moves there unless it is the one test of a user-visible behavior.
 - A test that stays over 10 s has its reason written down where the test is.
 - Fake tools go through the `tests/support` stubs, so a test never waits on the first run of a fresh executable.
 - The [test suite reference](../reference/test-suite.md) records the measured cost of a push and how to measure it.

@@ -38,7 +38,9 @@ The clippy and test times in the results come from the `summary:` block that lef
 
 ## Results
 
-Every series used a fresh `CARGO_TARGET_DIR`. A first push builds the dependencies and is the cold row. Warm samples follow it, each after touching `src/lib.rs`, with a two-minute pause between samples. The load average before each run differs between series, so compare the ranges.
+Every series used a fresh `CARGO_TARGET_DIR`. A first push builds the dependencies and is the cold row. Warm samples follow it, each after touching `src/lib.rs`.
+
+At `27c858e`, the warm samples ran back to back. Each started as the previous one ended, so the load before the first two (16.8 and 17.5) is partly their own. At `f99611f`, the warm samples started two minutes apart, each under a load of 8 or less. The two series are not like for like, though the gap between them is large.
 
 | Commit | Date | Run | Load before | Wall | Clippy | Test step |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -55,3 +57,17 @@ Every series used a fresh `CARGO_TARGET_DIR`. A first push builds the dependenci
 A warm push takes 121 to 144 s at `27c858e` and 52 to 60 s at `f99611f`. The numbers date from those two commits. Under full parallelism 4 to 6 tests still pass 10 s from contention. With 6 test threads only `version_e2e::version_changes_after_an_empty_commit` does.
 
 A long-used checkout is slower. At `27c858e` on 2026-12-08, one held 60 GB in `target/`, and `target/debug/deps` held 908,543 files, 906,287 of them `.o` files. Three warm pushes took 928 to 1,912 s at load 5.2 to 11.6. Each test binary waited 20 to 30 s before its first test. A [troubleshooting entry](../troubleshooting.md) covers this case.
+
+## Build profile
+
+`Cargo.toml` sets `debug = false` in `[profile.test]`. Debug info leaves about 3,200 object files per test rebuild in `target/debug/deps`. A folder that large can slow the first launch of each new test binary on macOS. Without debug info a test rebuild adds none.
+
+The profile covers everything `cargo test` and nextest build, including the lager binary the end-to-end tests start. Backtrace frames in tests carry no `at file:line` line, and lldb has no source-level view of them. `CARGO_PROFILE_TEST_DEBUG=2 cargo nextest run` builds tests with debug info for debugging a test. Plain `cargo build` keeps its debug info and adds about 260 object files per rebuild.
+
+These settings were measured and are not in the profile. Timings carry about 10 s of noise from load.
+
+- `incremental = false` bounds the object files at 543 and doubles the rebuild time.
+- `split-debuginfo = "packed"` leaves no object files, and a push takes 7 to 10 s longer.
+- `debug = "line-tables-only"` alone leaves the object files as they are.
+- Dependency `opt-level = 3` gains nothing on a slow test (0.10 s with and without). The cold build grows from 27.7 s to 35.7 s.
+- `opt-level = 2` for the test profile slows a full run from 80.9 s to 94.7 s wall. User plus sys time rises from 248.3 s to 270.6 s, and the cold build takes 57 s longer.
