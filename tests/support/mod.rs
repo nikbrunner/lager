@@ -23,7 +23,7 @@ case "$1 $2" in
     fi
     ;;
   "repo view")
-    # The tests' PATH holds only the fake tools, so the hold loops call /bin/sleep by absolute path.
+    # The tests' PATH has no `sleep`, so the hold loops call /bin/sleep by absolute path.
     # Stands in for a slow lookup until the test removes the hold-view file.
     while [ -e "$GH_STATE/hold-view" ]; do /bin/sleep 0.05; done
     if [ -e "$GH_STATE/free" ] && [ "$3" = "$(cat "$GH_STATE/free")" ]; then
@@ -262,8 +262,8 @@ const STUB_RUNNER: &str = "#!/bin/sh\n. \"$0.stub\"\n";
 /// `<path>.stub` and `path` becomes a symlink to one shared runner that sources it, so the script
 /// behaves as if it ran directly. A `path` that is already a symlink is left alone.
 ///
-/// The first run of each new executable file queues machine-wide under parallel tests, so stubs
-/// share one runner that has already run. To change a stub's script, write `<path>.stub`: the
+/// On macOS the first run of each new executable file queues machine-wide under parallel tests,
+/// so stubs share one runner that has already run. To change a stub's script, write `<path>.stub`: the
 /// runner is read-only.
 #[cfg(unix)]
 #[allow(dead_code)]
@@ -275,10 +275,14 @@ pub fn make_stub(path: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(stub_runner(), path)
 }
 
-/// Writes `script` as the executable stub `path`, also when `path` is already a stub.
+/// Writes `script` as the executable stub `path`, also when `path` is already a stub. A regular
+/// file at `path` is replaced by the stub.
 #[cfg(unix)]
 #[allow(dead_code)]
 pub fn write_stub(path: &Path, script: &str) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_symlink()) {
+        std::fs::remove_file(path)?;
+    }
     std::fs::write(stub_script(path), script)?;
     match std::os::unix::fs::symlink(stub_runner(), path) {
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
@@ -330,12 +334,17 @@ fn stub_runner() -> &'static Path {
                     "publish the stub runner: {error}"
                 );
             }
+            // Its first run happens here, once; without a `.stub` it exits at once with an error.
+            let _ = std::process::Command::new(&runner)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
         }
         runner
     })
 }
 
-static TOOLS: OnceLock<tempfile::TempDir> = OnceLock::new();
 static OUTBOUND_TRIPWIRE: OnceLock<OutboundTripwire> = OnceLock::new();
 
 struct OutboundTripwire {
@@ -522,22 +531,42 @@ pub fn real_tool(name: impl AsRef<OsStr>) -> PathBuf {
     controlled_tools().join(name.as_ref())
 }
 
+/// The directory of links to the real tools that every test's PATH ends with. It lives in the
+/// target's tmp directory under a name derived from the tools it links, so all test processes
+/// share one and none leaves a directory behind.
 fn controlled_tools() -> &'static Path {
-    TOOLS
-        .get_or_init(|| {
-            let directory = tempfile::tempdir().expect("controlled test tools");
-            // Git's own shell helpers (not Lager) require this explicit utility set.
-            for tool in [
-                "git", "basename", "cat", "cut", "dirname", "expr", "grep", "mkdir", "sed", "tr",
-                "uname",
-            ] {
-                if let Some(source) = find_tool(tool) {
-                    link_tool(&source, &directory.path().join(tool));
-                }
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    static TOOLS: OnceLock<PathBuf> = OnceLock::new();
+    TOOLS.get_or_init(|| {
+        // Git's own shell helpers (not Lager) require this explicit utility set.
+        let tools: Vec<(&str, PathBuf)> = [
+            "git", "basename", "cat", "cut", "dirname", "expr", "grep", "mkdir", "sed", "tr",
+            "uname",
+        ]
+        .into_iter()
+        .filter_map(|tool| find_tool(tool).map(|source| (tool, source)))
+        .collect();
+        let mut hasher = DefaultHasher::new();
+        tools.hash(&mut hasher);
+        let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+        let shared = directory.join(format!("controlled-tools-{:016x}", hasher.finish()));
+        if !shared.exists() {
+            // Parallel test processes may all get here. The rename lets exactly one directory win
+            // and nobody ever sees a half-filled one.
+            std::fs::create_dir_all(&directory).expect("create the controlled tools directory");
+            let staged = directory.join(format!(".controlled-tools-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&staged);
+            std::fs::create_dir(&staged).expect("stage the controlled tools");
+            for (tool, source) in &tools {
+                link_tool(source, &staged.join(tool));
             }
-            directory
-        })
-        .path()
+            if let Err(error) = std::fs::rename(&staged, &shared) {
+                let _ = std::fs::remove_dir_all(&staged);
+                assert!(shared.exists(), "publish the controlled tools: {error}");
+            }
+        }
+        shared
+    })
 }
 
 fn find_tool(name: &str) -> Option<PathBuf> {
