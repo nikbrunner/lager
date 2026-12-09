@@ -11,4 +11,4 @@ pre-push:
     test:
       run: |
         unset $(git rev-parse --local-env-vars)
-        cargo nextest run --locked --all-targets
+        cargo nextest run --locked --all-targets --show-progress only

@@ -8,10 +8,10 @@ This page records what the pre-push hook runs, the time budget for it, how to me
 
 ```sh
 cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo nextest run --locked --all-targets
+cargo nextest run --locked --all-targets --show-progress only
 ```
 
-CI runs the same checks. nextest prints one line per finished test, and a test that runs past 10 s shows as SLOW (`.config/nextest.toml`).
+CI runs the same checks. In a terminal, nextest shows a progress bar with the tests that are running and prints only slow and failing tests; a test that runs past 10 s shows as SLOW (`.config/nextest.toml`). Without a terminal, as in CI, it prints one line per finished test.
 
 ## Reference machine
 
