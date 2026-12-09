@@ -92,9 +92,9 @@ fn overlay_current_sources(source: &Path, destination: &Path) {
     }
 }
 
-// Over 10 s by nature: it clones the repository and runs `cargo run` in the clone three times, a cold build of the product plus two rebuilds. Issue #45 plans to merge it with the fallback test so the clone and the build happen once.
+// Over 10 s by nature: it clones the repository and runs `cargo run` in the clone four times, a full build of the product and three rebuilds.
 #[test]
-fn version_changes_after_an_empty_commit() {
+fn version_names_the_release_tag_an_untagged_commit_and_a_checkout_without_git() {
     let checkout = tempdir().expect("create temporary checkout");
     let checkout = checkout.path().join("lager");
     let source = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -136,13 +136,27 @@ fn version_changes_after_an_empty_commit() {
     );
 
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/version-e2e");
-    let first_version = checked_output(
-        Command::new("cargo")
-            .args(["run", "--offline", "--quiet", "--", "--version"])
-            .current_dir(&checkout)
-            .env("CARGO_TARGET_DIR", &target),
-    );
-    assert!(first_version.status.success());
+    let version = || {
+        let output = checked_output(
+            Command::new("cargo")
+                .args(["run", "--offline", "--quiet", "--", "--version"])
+                .current_dir(&checkout)
+                .env("CARGO_TARGET_DIR", &target),
+        );
+        String::from_utf8(output.stdout).expect("version output is UTF-8")
+    };
+    let release = format!("lager {}\n", env!("CARGO_PKG_VERSION"));
+    let untagged = || {
+        let commit = command(&checkout, "git", &["rev-parse", "--short=7", "HEAD"]);
+        format!("lager {}-dev.{commit}\n", env!("CARGO_PKG_VERSION"))
+    };
+
+    // Every step changes the version the build reads, so a rebuild that misses the change
+    // still prints the previous step's version and fails.
+    assert_eq!(version(), untagged());
+
+    command(&checkout, "git", &["tag", &tag]);
+    assert_eq!(version(), release);
 
     command(
         &checkout,
@@ -157,64 +171,8 @@ fn version_changes_after_an_empty_commit() {
             "next",
         ],
     );
-    let second_version = checked_output(
-        Command::new("cargo")
-            .args(["run", "--offline", "--quiet", "--", "--version"])
-            .current_dir(&checkout)
-            .env("CARGO_TARGET_DIR", &target),
-    );
-    assert!(second_version.status.success());
+    assert_eq!(version(), untagged());
 
-    let commit = command(&checkout, "git", &["rev-parse", "--short=7", "HEAD"]);
-    assert_eq!(
-        String::from_utf8(second_version.stdout).expect("version output is UTF-8"),
-        format!("lager {}-dev.{commit}\n", env!("CARGO_PKG_VERSION"))
-    );
-
-    command(&checkout, "git", &["tag", &tag]);
-    let tagged_version = checked_output(
-        Command::new("cargo")
-            .args(["run", "--offline", "--quiet", "--", "--version"])
-            .current_dir(&checkout)
-            .env("CARGO_TARGET_DIR", &target),
-    );
-    assert!(tagged_version.status.success());
-    assert_eq!(
-        String::from_utf8(tagged_version.stdout).expect("version output is UTF-8"),
-        format!("lager {}\n", env!("CARGO_PKG_VERSION"))
-    );
-}
-
-// Near 10 s by nature: it clones the repository and builds the product in the clone. Issue #45 plans to merge it with the empty-commit test so the clone and the build happen once.
-#[test]
-fn version_falls_back_to_package_version_without_git_metadata() {
-    let archive = tempdir().expect("create temporary archive");
-    let archive = archive.path().join("lager");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"));
-
-    command(
-        source,
-        "git",
-        &[
-            "clone",
-            "--quiet",
-            ".",
-            archive.to_str().expect("archive path is UTF-8"),
-        ],
-    );
-    overlay_current_sources(source, &archive);
-    fs::remove_dir_all(archive.join(".git")).expect("remove Git metadata");
-
-    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/version-e2e-no-git");
-    let version = checked_output(
-        Command::new("cargo")
-            .args(["run", "--offline", "--quiet", "--", "--version"])
-            .current_dir(&archive)
-            .env("CARGO_TARGET_DIR", target),
-    );
-    assert!(version.status.success());
-    assert_eq!(
-        String::from_utf8(version.stdout).expect("version output is UTF-8"),
-        format!("lager {}\n", env!("CARGO_PKG_VERSION"))
-    );
+    fs::remove_dir_all(checkout.join(".git")).expect("remove Git metadata");
+    assert_eq!(version(), release);
 }

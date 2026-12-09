@@ -54,7 +54,7 @@ At `27c858e`, the warm samples ran back to back. Each started as the previous on
 | `f99611f` | 2026-12-09 | warm 2 | 7.6 | 59 s | 1.7 s | 56.7 s |
 | `f99611f` | 2026-12-09 | warm 3 | 7.4 | 60 s | 1.7 s | 58.0 s |
 
-A warm push takes 121 to 144 s at `27c858e` and 52 to 60 s at `f99611f`. The numbers date from those two commits. Under full parallelism 4 to 6 tests still pass 10 s from contention. With 6 test threads only `version_e2e::version_changes_after_an_empty_commit` does.
+A warm push takes 121 to 144 s at `27c858e` and 52 to 60 s at `f99611f`. The numbers date from those two commits. Under full parallelism 4 to 6 tests still pass 10 s from contention. With 6 test threads only `version_e2e::version_names_the_release_tag_an_untagged_commit_and_a_checkout_without_git` does.
 
 A long-used checkout is slower. At `27c858e` on 2026-12-08, one held 60 GB in `target/`, and `target/debug/deps` held 908,543 files, 906,287 of them `.o` files. Three warm pushes took 928 to 1,912 s at load 5.2 to 11.6. Each test binary waited 20 to 30 s before its first test. A [troubleshooting entry](../troubleshooting.md) covers this case.
 
