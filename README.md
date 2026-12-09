@@ -131,7 +131,7 @@ npx skills add nikbrunner/lager --skill lager  # installs from GitHub
 - [CLI reference](docs/reference/cli.md) · [configuration reference](docs/reference/config.md)
 - [Provider setup](docs/how-to/providers.md) · [automation](docs/how-to/automation.md)
 - [Safe removal](docs/how-to/remove-safely.md) · [wildcards](docs/how-to/wildcards.md) · [worktrees](docs/how-to/worktrees.md) · [sessions](docs/how-to/sessions.md)
-- [status JSON](docs/reference/status-json.md) · [worktree JSON](docs/reference/worktree-json.md) · [session JSON](docs/reference/session-json.md) · [exit codes](docs/reference/exit-codes.md) · [performance](docs/reference/performance.md)
+- [status JSON](docs/reference/status-json.md) · [worktree JSON](docs/reference/worktree-json.md) · [session JSON](docs/reference/session-json.md) · [exit codes](docs/reference/exit-codes.md) · [performance](docs/reference/performance.md) · [test suite](docs/reference/test-suite.md)
 - [Declarations and local state](docs/explanation/declarations-and-local-state.md)
 
 ## Roadmap
