@@ -9,12 +9,9 @@ use std::thread;
 use std::time::Duration;
 
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-
-#[cfg(unix)]
 fn executable(path: &Path, contents: &str) -> std::io::Result<()> {
     std::fs::write(path, contents)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+    support::make_stub(path)
 }
 
 struct HttpFixture {
@@ -381,7 +378,7 @@ cat <<'JSON'
 JSON
 "##,
     )?;
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755))?;
+    support::make_stub(&gh)?;
     std::fs::write(
         &config,
         "root = \"repos\"\n\n[providers.\"github.com\"]\npreset = \"github\"\nprefix = \"github/team\"\n\n[[repositories]]\nurl = \"github.com/org/*\"\n",

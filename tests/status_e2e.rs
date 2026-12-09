@@ -784,8 +784,6 @@ fn a_root_that_is_a_file_is_a_problem_and_exits_one() {
 #[cfg(unix)]
 #[test]
 fn a_failed_git_observation_is_a_problem_and_exits_one() {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = empty_fixture("root = \"repos\"\n");
     let checkout = fixture.root().join("org/repo");
     init_repo(&checkout, Some("git@github.com:org/repo.git"));
@@ -800,7 +798,7 @@ fn a_failed_git_observation_is_a_problem_and_exits_one() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
     let output = support::lager_with_path(&fixture.home, &fixture.config, Some(&tools))
         .args(["status", "--json"])
         .stdin(Stdio::null())
@@ -831,8 +829,6 @@ fn a_failed_git_observation_is_a_problem_and_exits_one() {
 /// refuses every connection.
 #[cfg(unix)]
 fn remote_fixture() -> (Fixture, PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = empty_fixture(
         r#"root = "repos"
 
@@ -877,7 +873,7 @@ url = "dc.example/project/*"
         ),
     )
     .unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&gh).unwrap();
     init_repo(
         &fixture.root().join("org/local"),
         Some("git@github.com:org/local.git"),
@@ -1225,8 +1221,6 @@ fn plain_status_never_asks_gh_when_every_declared_repository_is_checked_out() {
 
 #[test]
 fn worktrees_lists_linked_worktrees_below_their_repository_only_when_asked() {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = empty_fixture("root = \"repos\"\n");
     let core = fixture.root().join("org/core");
     init_repo(&core, Some("git@github.com:org/core.git"));
@@ -1279,7 +1273,7 @@ fn worktrees_lists_linked_worktrees_below_their_repository_only_when_asked() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
     let run = |args: &[&str]| {
         support::lager_with_path(&fixture.home, &fixture.config, Some(&tools))
             .args(args)

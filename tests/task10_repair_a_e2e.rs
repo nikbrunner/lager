@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -112,7 +112,7 @@ fn clone_stays_in_held_root_when_its_path_is_replaced_after_git_starts() -> Test
         &git,
         "#!/bin/sh\nprintf started > \"$STARTED\"\nwhile [ ! -e \"$RELEASE\" ]; do :; done\nif [ \"$3\" = . ]; then printf held > marker; else mkdir -p \"$3\"; printf escaped > \"$3/marker\"; fi\n",
     )?;
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o755))?;
+    support::make_stub(&git)?;
 
     let child = support::lager_with_path(&home, &config, Some(&bin))
         .env("STARTED", &started)
@@ -156,7 +156,7 @@ fn failed_clone_cleans_its_fresh_destination_via_held_parent() -> TestResult {
         &git,
         "#!/bin/sh\nif [ \"$3\" = . ]; then printf partial > partial; else mkdir -p \"$3\"; printf partial > \"$3/partial\"; fi\nexit 1\n",
     )?;
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o755))?;
+    support::make_stub(&git)?;
     let output = support::lager_with_path(&home, &config, Some(&bin))
         .args(["add", "github.com/org/repo", "--no-register"])
         .output()?;
@@ -210,7 +210,7 @@ fn every_invalid_semantic_config_fails_before_a_subprocess() -> TestResult {
             &executable,
             "#!/bin/sh\nprintf invoked > \"$MARKER\"\nexit 99\n",
         )?;
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+        support::make_stub(&executable)?;
     }
 
     let cases = [
@@ -459,7 +459,7 @@ fn no_argument_remove_deletes_the_exact_custom_clone_selected_by_path() -> TestR
         &fzf,
         "#!/bin/sh\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$FZF_LOG\"; printf '%s\\n' \"$line\"; done\n",
     )?;
-    fs::set_permissions(&fzf, fs::Permissions::from_mode(0o755))?;
+    support::make_stub(&fzf)?;
 
     let mut command = support::lager_with_path(&home, &config, Some(&bin));
     command

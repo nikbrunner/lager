@@ -921,7 +921,7 @@ fn add_fetch_runs_one_plain_fetch_per_remote() {
         ),
     )
     .unwrap();
-    fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&shim.join("git")).unwrap();
 
     let output = support::lager_with_path(&fixture.home, &fixture.config, Some(&shim))
         .current_dir(&fixture.primary)
@@ -1960,7 +1960,7 @@ fn failing_git(fixture: &Fixture, pattern: &str, after: usize) -> PathBuf {
         git = support::real_tool("git").display()
     );
     fs::write(directory.join("git"), script).unwrap();
-    fs::set_permissions(directory.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&directory.join("git")).unwrap();
     directory
 }
 
@@ -3220,7 +3220,7 @@ fn git_receives_force_only_for_accepted_losses_and_no_fetch_prune_or_repair() {
         ),
     )
     .unwrap();
-    fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&shim.join("git")).unwrap();
     let run = |args: &[&str]| {
         let output = support::lager_with_path(&fixture.home, &fixture.config, Some(&shim))
             .current_dir(&fixture.primary)
@@ -4260,7 +4260,7 @@ fn logging_git(fixture: &Fixture) {
         git = support::real_tool("git").display()
     );
     fs::write(bin.join("git"), script).unwrap();
-    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&bin.join("git")).unwrap();
 }
 
 #[test]

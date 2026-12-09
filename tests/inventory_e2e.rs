@@ -1193,7 +1193,7 @@ fn inventory_keeps_an_origin_query_failure_when_a_later_probe_is_cancelled() {
         "#!/bin/sh\nif [ \"$4\" = get-url ]; then echo 'origin query failed' >&2; exit 128; fi\n/bin/sleep 30 & printf '%s %s' \"$$\" \"$!\" > {}; wait\n",
         shell_word(&marker),
     )).unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     let processes = FixtureProcesses(marker);
     let mut cancelled_at = None;
     run_inventory_pty_with_exit(
@@ -1229,7 +1229,7 @@ fn inventory_keeps_real_failures_when_cancelling_a_changed_target_or_config() {
             "#!/bin/sh\nif [ \"$3\" = symbolic-ref ]; then echo cancelled >&2; exit 1; fi\nif [ \"$3\" = status ]; then /bin/sleep 30 & printf '%s %s' \"$$\" \"$!\" > {}; wait; fi\nexec {} \"$@\"\n",
             shell_word(&marker), shell_word(&support::real_tool("git")),
         )).unwrap();
-        fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+        support::make_stub(&tools.join("git")).unwrap();
         let processes = FixtureProcesses(marker);
         let mut cancelled_at = None;
         run_inventory_pty_with_exit(
@@ -1281,7 +1281,7 @@ fn inventory_pending_checkout_does_not_assert_a_conflicting_origin() {
     let tools = temp.path().join("tools");
     fs::create_dir_all(&tools).unwrap();
     fs::write(tools.join("git"), "#!/bin/sh\n/bin/sleep 30\n").unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     let transcript = run_inventory_pty_with_size(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
         &["2 rows", "pending"],
@@ -1373,7 +1373,7 @@ fn inventory_bare_probe_failure_is_partial_even_when_stderr_says_cancelled() {
     let tools = temp.path().join("tools");
     fs::create_dir_all(&tools).unwrap();
     fs::write(tools.join("git"), "#!/bin/sh\necho cancelled >&2\nexit 1\n").unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     run_inventory_pty_with_exit(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
         &[(
@@ -1429,7 +1429,7 @@ fn inventory_cancels_an_active_originless_fallback_without_failure() {
         "#!/bin/sh\nif [ \"$3\" = remote ] && [ $# = 3 ]; then /bin/sleep 30 & printf '%s %s' \"$$\" \"$!\" > {}; wait; fi\nexec {} \"$@\"\n",
         shell_word(&marker), shell_word(&support::real_tool("git")),
     )).unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
     let processes = FixtureProcesses(marker);
     let mut cancelled_at = None;
     run_inventory_pty_actions_with_hook(
@@ -1524,7 +1524,7 @@ fn inventory_observation_failures_set_exit_status_even_after_successful_refresh(
                 "#!/bin/sh\nif [ \"$3\" = '{operation}' ] && [ -e {} ]; then echo 'injected probe failure' >&2; exit 1; fi\nexec {} \"$@\"\n",
                 shell_word(&failing), shell_word(&support::real_tool("git")),
             )).unwrap();
-            fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+            support::make_stub(&wrapper).unwrap();
             // A failed origin probe shows only in the inspect panel; the other failures
             // show in the grid.
             let in_grid = operation != "remote";
@@ -1771,7 +1771,7 @@ fn inventory_empty_and_partial_states_follow_the_canvas_at_both_sizes() {
             ),
         )
         .unwrap();
-        fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+        support::make_stub(&tools.join("git")).unwrap();
         let mut frames = Vec::new();
         run_inventory_pty_with_exit_observing(
             support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
@@ -2113,7 +2113,7 @@ fn inventory_shows_a_discovered_checkout_pending_before_a_delayed_probe_complete
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
     let transcript = run_inventory_pty_with_size(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
         &["arrives-early", "pending"],
@@ -2156,7 +2156,7 @@ fn inventory_refresh_cancels_delayed_probes_and_quit_remains_responsive() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
 
     let processes = FixtureProcesses(marker);
     let mut cancelled_at = None;
@@ -2224,7 +2224,7 @@ fn inventory_refresh_keeps_completed_observations_stale_until_reprobed() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
 
     let transcript = run_inventory_pty_actions_with_hook(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
@@ -2270,7 +2270,7 @@ fn inventory_quit_reaps_a_probe_descendant_that_is_actually_running() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
 
     let processes = FixtureProcesses(marker);
     let mut cancelled_at = None;
@@ -2312,7 +2312,7 @@ fn inventory_quit_reaps_a_traversal_child_while_traversal_is_active() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
 
     let processes = FixtureProcesses(marker);
     let mut cancelled_at = None;
@@ -2356,7 +2356,7 @@ fn inventory_rejects_a_probe_result_after_same_path_checkout_replacement() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
 
     let mut inspected = Vec::new();
     let transcript = run_inventory_pty_with_exit_observing(
@@ -2426,7 +2426,7 @@ fn inventory_rejects_a_probe_result_after_in_place_origin_config_change() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
 
     let mut inspected = Vec::new();
     let transcript = run_inventory_pty_with_exit_observing(
@@ -3244,7 +3244,7 @@ fn inventory_navigation_remains_responsive_while_status_is_pending() {
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
 
     run_inventory_pty_actions_with_hook(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
@@ -3548,7 +3548,7 @@ fn inventory_selection_follows_a_pending_path_when_its_identity_arrives() {
         "#!/bin/sh\ncase \"$*\" in *zzzz-pending*) while [ ! -f {} ]; do /bin/sleep 0.02; done;; esac\nexec {} \"$@\"\n",
         shell_word(&release), shell_word(&support::real_tool("git"))
     )).unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     let selected_pending = "selected: zzzz-pending".to_owned();
     run_inventory_pty_actions_with_hook(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
@@ -3592,7 +3592,7 @@ fn inventory_cursor_stays_on_the_top_row_while_the_scan_re_sorts_until_the_user_
         "#!/bin/sh\ncase \"$*\" in *zzzz-pending*) while [ ! -f {} ]; do /bin/sleep 0.02; done;; esac\nexec {} \"$@\"\n",
         shell_word(&release), shell_word(&support::real_tool("git"))
     )).unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     // The pending row is named by its path until its identity `aaa` arrives and sorts above
     // `zzz`; nothing is pressed, so the cursor moves with the top row.
     let transcript = run_inventory_pty_actions_with_hook(
@@ -3783,7 +3783,7 @@ fn inventory_refresh_preserves_selection_across_checkout_and_declaration_rows() 
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     let mut frames = Vec::new();
 
     run_inventory_pty_with_exit_observing(
@@ -3973,7 +3973,7 @@ fn inventory_interruptions_restore_the_controlling_terminal_and_reap_active_prob
             "#!/bin/sh\nif [ \"$3\" = status ]; then /bin/sleep 30 & printf '%s %s' \"$$\" \"$!\" > {}; wait; fi\nexec {} \"$@\"\n",
             shell_word(&marker), shell_word(&support::real_tool("git")),
         )).unwrap();
-        fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+        support::make_stub(&tools.join("git")).unwrap();
         let processes = FixtureProcesses(marker);
         let mut interrupted_at = None;
         let transcript = run_inventory_pty_with_exit_observing(
@@ -4517,7 +4517,7 @@ fn inventory_search_and_inspection_remain_live_during_a_controlled_probe() {
         "#!/bin/sh\nif [ \"$3\" = status ]; then printf started > {}; while [ ! -f {} ]; do /bin/sleep 0.02; done; fi\nexec {} \"$@\"\n",
         shell_word(&marker), shell_word(&release), shell_word(&support::real_tool("git")),
     )).unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     run_inventory_pty_actions_with_hook(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
         &[
@@ -4581,7 +4581,7 @@ fn inventory_during_a_scan_inspect_and_the_palette_keep_an_unobserved_destinatio
         "#!/bin/sh\nif [ \"$3\" = status ]; then printf started > {}; while [ ! -f {} ]; do /bin/sleep 0.02; done; fi\nexec {} \"$@\"\n",
         shell_word(&marker), shell_word(&release), shell_word(&support::real_tool("git")),
     )).unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     run_inventory_pty_actions_with_hook(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
         &[
@@ -5226,7 +5226,7 @@ fn inventory_y_yanks_each_full_original_value_from_the_root_and_from_inspect() {
         &["pbcopy", "wl-copy", "xclip", "xsel", "clip"],
         &format!("exec cat > {}", shell_word(&copied)),
     );
-    warm_clipboard_stub(&tools);
+    fs::write(&copied, "").unwrap();
 
     let mut values = Vec::new();
     run_inventory_pty_with_exit(
@@ -5348,7 +5348,7 @@ fn inventory_y_lists_one_line_per_remote_and_r_yanks_the_first() {
         &["pbcopy", "wl-copy", "xclip", "xsel", "clip"],
         &format!("exec cat > {}", shell_word(&copied)),
     );
-    warm_clipboard_stub(&tools);
+    fs::write(&copied, "").unwrap();
 
     let mut values = Vec::new();
     run_inventory_pty_with_exit(
@@ -5415,7 +5415,7 @@ fn inventory_y_keeps_a_value_the_row_lacks_disabled_and_the_palette_lists_each_y
         &["pbcopy", "wl-copy", "xclip", "xsel", "clip"],
         &format!("exec cat > {}", shell_word(&copied)),
     );
-    warm_clipboard_stub(&tools);
+    fs::write(&copied, "").unwrap();
 
     let mut values = Vec::new();
     run_inventory_pty_with_exit(
@@ -7717,7 +7717,7 @@ fn inventory_add_stays_usable_while_a_probe_is_pending_and_keeps_its_state_unkno
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
 
     run_inventory_pty_actions(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
@@ -7839,7 +7839,7 @@ fn prompting_git(tools: &std::path::Path, answers: &std::path::Path) {
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
 }
 
 /// A local repository with one commit and the `file://` reference that clones it.
@@ -8098,7 +8098,7 @@ fn remote_only_clone_fixture(
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("gh")).unwrap();
     let git_config = temp.join("gitconfig");
     fs::write(
         &git_config,
@@ -8514,7 +8514,7 @@ fn redirecting_git(tools: &std::path::Path, directory: &std::path::Path) {
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
 }
 
 #[cfg(unix)]
@@ -10446,7 +10446,7 @@ fn inventory_remove_unregister_waits_for_a_complete_scan_and_then_previews_every
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
 
     run_inventory_pty_actions_with_hook(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
@@ -10525,7 +10525,7 @@ fn inventory_direct_remove_unregister_is_blocked_while_the_scan_is_incomplete() 
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
 
     run_inventory_pty_actions_with_hook(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
@@ -10644,7 +10644,7 @@ fn removal_held_at_its_second_target_exiting(
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     let held = vec![
         "JOB · 3 rows",
         "Batch / Remove only",
@@ -10934,27 +10934,13 @@ fn checkout_tree(
     files
 }
 
-/// macOS assesses an executable the first time it runs, and under suite load a freshly written
-/// script waits seconds for that. Running the clipboard stub once first keeps that wait out of
-/// the product's 2 s clipboard bound.
-#[cfg(unix)]
-fn warm_clipboard_stub(tools: &std::path::Path) {
-    if cfg!(target_os = "macos") {
-        let status = Command::new(tools.join("pbcopy"))
-            .stdin(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
-}
-
 #[cfg(unix)]
 fn desktop_stubs(directory: &std::path::Path, names: &[&str], body: &str) {
     fs::create_dir_all(directory).unwrap();
     for name in names {
         let stub = directory.join(name);
         fs::write(&stub, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        support::make_stub(&stub).unwrap();
     }
 }
 
@@ -11385,7 +11371,7 @@ fn inventory_filter_keeps_the_last_known_changes_of_a_stale_row_during_a_refresh
         ),
     )
     .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
 
     run_inventory_pty_actions_with_hook(
         support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
@@ -12645,7 +12631,7 @@ fn inventory_worktree_popup_lists_every_working_tree_and_copies_the_selected_pat
         &["pbcopy", "wl-copy", "xclip", "xsel", "clip"],
         &format!("exec cat > {}", shell_word(&copied)),
     );
-    warm_clipboard_stub(&tools);
+    fs::write(&copied, "").unwrap();
 
     let mut values = Vec::new();
     run_inventory_pty_actions_with_hook(
@@ -13853,7 +13839,7 @@ fn inventory_worktree_popup_ctrl_c_during_git_exits_130_with_the_terminal_restor
         "#!/bin/sh\nprintf 'hook-started\\033[0m\\n'\nexec /bin/sleep 30\n",
     )
     .unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&hook).unwrap();
 
     let transcript = run_inventory_pty_with_exit(
         support::lager(&home, &config).arg("tui"),
@@ -14551,7 +14537,7 @@ impl RemoteFixture {
             ),
         )
         .unwrap();
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+        support::make_stub(&gh).unwrap();
         Self {
             _temp: temp,
             home,
@@ -15780,7 +15766,7 @@ fn slow_probe_fixture() -> (
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     (temp, home, config, tools, state)
 }
 
@@ -19298,7 +19284,7 @@ fn held_worktree_git(tools: &std::path::Path, release: &std::path::Path) {
         ),
     )
     .unwrap();
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&git).unwrap();
 }
 
 #[cfg(unix)]
@@ -19394,7 +19380,7 @@ fn failing_worktree_status_git(tools: &std::path::Path) {
         ),
     )
     .unwrap();
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&git).unwrap();
 }
 
 #[cfg(unix)]
@@ -19765,7 +19751,7 @@ fn inventory_w_and_b_on_a_worktree_row_open_the_popup_of_its_repository() {
         &["pbcopy", "wl-copy", "xclip", "xsel", "clip"],
         &format!("exec cat > {}", shell_word(&copied)),
     );
-    warm_clipboard_stub(&tools);
+    fs::write(&copied, "").unwrap();
 
     let mut values = Vec::new();
     run_inventory_pty_actions_with_hook(
@@ -20530,7 +20516,7 @@ fn held_push_git(
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
     (tools, holding, release)
 }
 
@@ -21435,7 +21421,7 @@ fn session_clipboard(temp: &std::path::Path, copied: &std::path::Path) {
         &["pbcopy", "wl-copy", "xclip", "xsel", "clip"],
         &format!("exec cat > {}", shell_word(copied)),
     );
-    warm_clipboard_stub(&bin);
+    fs::write(copied, "").unwrap();
 }
 
 #[cfg(unix)]
@@ -22523,7 +22509,7 @@ fn github_session_fixture() -> (GhFixture, std::path::PathBuf, std::path::PathBu
     let checkout = fixture.checkout("jqk");
     let base = fixture.temp.path().to_path_buf();
     let (rex, rex_state) = support::install_fake_rex(&base.join("rex"));
-    std::os::unix::fs::symlink(rex.join("rex"), fixture.bin.join("rex")).unwrap();
+    support::link_stub(&rex.join("rex"), &fixture.bin.join("rex")).unwrap();
     let with_rex = |mut command: Command| {
         command
             .env("REX_ARGS_LOG", rex_state.join("args.log"))
@@ -23011,7 +22997,7 @@ fn held_status_git(tools: &std::path::Path, release: &std::path::Path) {
         ),
     )
     .unwrap();
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&git).unwrap();
 }
 
 /// Runs the inventory until its scan has finished, so it keeps what it found for the next run.
@@ -23290,7 +23276,7 @@ fn held_beta_status_git(tools: &std::path::Path, release: &std::path::Path) {
         ),
     )
     .unwrap();
-    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&tools.join("git")).unwrap();
 }
 
 /// Declared `alpha` and `beta` under the session sandbox; a first run that finishes its scan

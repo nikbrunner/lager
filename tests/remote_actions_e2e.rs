@@ -1466,7 +1466,7 @@ fn delete_fixture_with_session() -> (Fixture, PathBuf) {
     std::fs::write(&fixture.config, config).unwrap();
     let base = fixture.home.parent().unwrap();
     let (rex, rex_state) = support::install_fake_rex(&base.join("rex"));
-    std::os::unix::fs::symlink(rex.join("rex"), fixture.bin.join("rex")).unwrap();
+    support::link_stub(&rex.join("rex"), &fixture.bin.join("rex")).unwrap();
     (fixture, rex_state)
 }
 

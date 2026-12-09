@@ -1,7 +1,6 @@
 mod support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Output;
 
@@ -37,7 +36,7 @@ impl Fixture {
             ),
         )
         .unwrap();
-        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        support::make_stub(&git).unwrap();
         Self {
             _temp: temp,
             home,

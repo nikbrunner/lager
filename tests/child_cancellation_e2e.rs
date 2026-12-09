@@ -1,7 +1,6 @@
 mod support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Output;
 
@@ -132,7 +131,7 @@ fn clone_interruption_never_registers_or_hooks_and_preserves_earlier_success() {
                 ),
             )
             .unwrap();
-            fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+            support::make_stub(&bin.join("git")).unwrap();
             let output = support::lager_with_path(&fixture.home, &fixture.config, Some(&bin))
                 .args([
                     "add",

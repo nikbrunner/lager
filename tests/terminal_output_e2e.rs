@@ -4,9 +4,8 @@ use std::fs;
 
 #[cfg(unix)]
 fn script(path: &std::path::Path, source: &str) {
-    use std::os::unix::fs::PermissionsExt;
     fs::write(path, source).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(path).unwrap();
 }
 
 #[cfg(unix)]

@@ -2,7 +2,6 @@ mod support;
 
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::thread;
@@ -458,7 +457,7 @@ fn hook_without_repositories_reports_a_selected_repository_without_a_hook() -> T
         &fzf,
         "#!/bin/sh\nIFS= read -r line\nprintf '%s\\n' \"$line\"\n",
     )?;
-    fs::set_permissions(&fzf, fs::Permissions::from_mode(0o755))?;
+    support::make_stub(&fzf)?;
 
     let mut command = support::lager_with_path(&fixture.home, &fixture.config, Some(&bin));
     command.arg("hook");
@@ -495,7 +494,7 @@ fn hook_without_repositories_runs_the_selected_hook() -> TestResult {
         &fzf,
         "#!/bin/sh\nIFS= read -r line\nprintf '%s\\n' \"$line\"\n",
     )?;
-    fs::set_permissions(&fzf, fs::Permissions::from_mode(0o755))?;
+    support::make_stub(&fzf)?;
 
     let mut command = support::lager_with_path(&fixture.home, &fixture.config, Some(&bin));
     command.arg("hook");

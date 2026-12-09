@@ -693,7 +693,6 @@ fn unknown_entries_in_a_linked_git_directory_are_named() {
 #[cfg(unix)]
 #[test]
 fn a_git_call_that_fails_during_the_proof_never_reads_as_safe() {
-    use std::os::unix::fs::PermissionsExt;
     let cases = [
         "for-each-ref",
         "rev-list --all",
@@ -713,7 +712,7 @@ fn a_git_call_that_fails_during_the_proof_never_reads_as_safe() {
             ),
         )
         .unwrap();
-        fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+        support::make_stub(&shim.join("git")).unwrap();
         let output = support::lager_with_path(&fixture.home, &fixture.config, Some(&shim))
             .args(["remove", &fixture.url, "--keep-registered", "--yes"])
             .output()
@@ -965,7 +964,6 @@ fn an_unreadable_rebase_directory_still_names_its_autostash() {
 #[cfg(unix)]
 #[test]
 fn one_inspection_runs_git_status_once() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new();
     let shim = fixture.temp.path().join("shim");
     let log = fixture.temp.path().join("calls");
@@ -979,7 +977,7 @@ fn one_inspection_runs_git_status_once() {
         ),
     )
     .unwrap();
-    fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&shim.join("git")).unwrap();
     let output = support::lager_with_path(&fixture.home, &fixture.config, Some(&shim))
         .args(["remove", &fixture.url, "--keep-registered", "--yes"])
         .output()

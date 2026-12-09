@@ -926,14 +926,13 @@ fn an_unknown_host_or_direction_is_refused() {
 /// A fake `fzf` in the fixture's `bin`: it logs each start and the rows it was given, then
 /// prints the rows the `sed` script `$FZF_PICK` selects, or cancels without one.
 fn install_fake_fzf(fixture: &Fixture) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let fzf = fixture.bin.join("fzf");
     fs::write(
         &fzf,
         "#!/bin/sh\nprintf 'started\\n' >> \"$FZF_LOG\"\ncat > \"$FZF_INPUT\"\n[ -n \"$FZF_PICK\" ] || exit 130\nsed -n \"$FZF_PICK\" \"$FZF_INPUT\"\n",
     )
     .unwrap();
-    fs::set_permissions(&fzf, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&fzf).unwrap();
     fixture.base.join("fzf-log")
 }
 

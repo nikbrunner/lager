@@ -4,7 +4,6 @@ use std::fs;
 
 #[cfg(unix)]
 fn guarded_lager(home: &std::path::Path, config: &std::path::Path) -> std::process::Command {
-    use std::os::unix::fs::PermissionsExt;
     let tools = home.join("guard-tools");
     fs::create_dir_all(&tools).unwrap();
     for tool in ["git", "gh", "fzf"] {
@@ -14,7 +13,7 @@ fn guarded_lager(home: &std::path::Path, config: &std::path::Path) -> std::proce
             "#!/bin/sh\nprintf attempted >> \"$ATTEMPT\"\nexit 99\n",
         )
         .unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        support::make_stub(&path).unwrap();
     }
     let mut command = support::lager_with_path(home, config, Some(&tools));
     command.env("ATTEMPT", home.join("attempt"));
@@ -92,7 +91,6 @@ fn unsafe_later_arguments_and_loaded_config_fail_before_interactive_prompts() {
 #[cfg(unix)]
 #[test]
 fn provider_credentials_are_rejected_instead_of_silently_materialized() {
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let config = temp.path().join("config.toml");
     let original = "root = 'repos'\n[providers.'github.com']\npreset = 'github'\n[[repositories]]\nurl = 'github.com/org/*'\n";
@@ -102,13 +100,14 @@ fn provider_credentials_are_rejected_instead_of_silently_materialized() {
     fs::create_dir(&tools).unwrap();
     let gh = tools.join("gh");
     fs::write(&gh, "#!/bin/sh\nprintf '%s' '[{\"data\":{\"organization\":{\"repositories\":{\"nodes\":[{\"name\":\"repo\",\"owner\":{\"login\":\"org\"},\"isArchived\":false,\"sshUrl\":\"ssh://git:SENTINEL@github.com/org/repo\"}],\"pageInfo\":{\"hasNextPage\":false}}}}}]'\n").unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&gh).unwrap();
     for archived in [false, true] {
         if archived {
-            let response = fs::read_to_string(&gh)
+            let script = tools.join("gh.stub");
+            let response = fs::read_to_string(&script)
                 .unwrap()
                 .replace("isArchived\":false", "isArchived\":true");
-            fs::write(&gh, response).unwrap();
+            fs::write(&script, response).unwrap();
         }
         let output = support::lager_with_path(temp.path(), &config, Some(&tools))
             .args(["list", "--remote", "--json"])
@@ -136,7 +135,6 @@ fn provider_credentials_are_rejected_instead_of_silently_materialized() {
 #[cfg(unix)]
 #[test]
 fn clone_argv_and_full_pipeline_preserve_transport_and_equivalent_identity() {
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source");
     fs::create_dir(&source).unwrap();
@@ -168,7 +166,7 @@ fn clone_argv_and_full_pipeline_preserve_transport_and_equivalent_identity() {
         support::real_tool("git").display(), source.display(),
         support::real_tool("git").display(), support::real_tool("git").display()
     )).unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&wrapper).unwrap();
     let file_url = format!("file://{}", source.display());
     for (index, (input, clone_url, equivalent)) in [
         (

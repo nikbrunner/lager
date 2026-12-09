@@ -23,8 +23,9 @@ case "$1 $2" in
     fi
     ;;
   "repo view")
+    # The tests' PATH holds only the fake tools, so the hold loops call /bin/sleep by absolute path.
     # Stands in for a slow lookup until the test removes the hold-view file.
-    while [ -e "$GH_STATE/hold-view" ]; do sleep 0.05; done
+    while [ -e "$GH_STATE/hold-view" ]; do /bin/sleep 0.05; done
     if [ -e "$GH_STATE/free" ] && [ "$3" = "$(cat "$GH_STATE/free")" ]; then
       printf '%s\n' "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2
       exit 1
@@ -54,13 +55,13 @@ case "$1 $2" in
       exit 1
     fi
     # Stands in for a slow GitHub until the test removes the hold file.
-    while [ -e "$GH_STATE/hold" ]; do sleep 0.05; done
+    while [ -e "$GH_STATE/hold" ]; do /bin/sleep 0.05; done
     printf 'true' > "$GH_STATE/archived"
     ;;
   "repo unarchive") printf 'false' > "$GH_STATE/archived" ;;
   "repo edit") printf '%s' "$5" | tr 'a-z' 'A-Z' > "$GH_STATE/visibility" ;;
   "repo create")
-    while [ -e "$GH_STATE/hold-create" ]; do sleep 0.05; done
+    while [ -e "$GH_STATE/hold-create" ]; do /bin/sleep 0.05; done
     # Stands in for --source DIR --remote origin --push.
     source=""; previous=""
     for arg in "$@"; do
@@ -84,7 +85,7 @@ case "$1 $2" in
   "api user")
     # The login, `org` unless `user` names another; `owners-fails` holds gh's error instead.
     # Stands in for a slow GitHub until the test removes the hold-owners file.
-    while [ -e "$GH_STATE/hold-owners" ]; do sleep 0.05; done
+    while [ -e "$GH_STATE/hold-owners" ]; do /bin/sleep 0.05; done
     if [ -e "$GH_STATE/owners-fails" ]; then cat "$GH_STATE/owners-fails" >&2; exit 1; fi
     if [ -e "$GH_STATE/user" ]; then cat "$GH_STATE/user"; else printf 'org\n'; fi
     ;;
@@ -98,7 +99,7 @@ case "$1 $2" in
     printf '\r\n{"login":"org"}\n'
     ;;
   "repo delete")
-    while [ -e "$GH_STATE/hold" ]; do sleep 0.05; done
+    while [ -e "$GH_STATE/hold" ]; do /bin/sleep 0.05; done
     if [ -e "$GH_STATE/fail-delete" ]; then
       printf '%s\n' "HTTP 403: Must have admin rights to Repository." >&2
       exit 1
@@ -125,16 +126,12 @@ esac
 #[cfg(unix)]
 #[allow(dead_code)]
 pub fn install_fake_gh(dir: &Path) -> (PathBuf, PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
     let bin = dir.join("bin");
     let state = dir.join("state");
     for directory in [&bin, &state] {
         std::fs::create_dir_all(directory).expect("create fake gh directory");
     }
-    let gh = bin.join("gh");
-    std::fs::write(&gh, FAKE_GH).expect("write fake gh");
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755))
-        .expect("make gh executable");
+    write_stub(&bin.join("gh"), FAKE_GH).expect("write fake gh");
     std::fs::write(state.join("archived"), "false").expect("write fake gh state");
     std::fs::write(state.join("visibility"), "PRIVATE").expect("write fake gh state");
     (bin, state)
@@ -248,17 +245,94 @@ esac
 #[cfg(unix)]
 #[allow(dead_code)]
 pub fn install_fake_rex(dir: &Path) -> (PathBuf, PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
     let bin = dir.join("bin");
     let state = dir.join("state");
     for directory in [&bin, &state] {
         std::fs::create_dir_all(directory).expect("create fake rex directory");
     }
-    let rex = bin.join("rex");
-    std::fs::write(&rex, FAKE_REX).expect("write fake rex");
-    std::fs::set_permissions(&rex, std::fs::Permissions::from_mode(0o755))
-        .expect("make rex executable");
+    write_stub(&bin.join("rex"), FAKE_REX).expect("write fake rex");
     (bin, state)
+}
+
+/// The shell program behind every stub: it sources the stub's script from `<its own name>.stub`.
+#[cfg(unix)]
+const STUB_RUNNER: &str = "#!/bin/sh\n. \"$0.stub\"\n";
+
+/// Turns the script already written at `path` into an executable stub. The script moves to
+/// `<path>.stub` and `path` becomes a symlink to one shared runner that sources it, so the script
+/// behaves as if it ran directly. A `path` that is already a symlink is left alone.
+///
+/// The first run of each new executable file queues machine-wide under parallel tests, so stubs
+/// share one runner that has already run. To change a stub's script, write `<path>.stub`: the
+/// runner is read-only.
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn make_stub(path: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(path)?.is_symlink() {
+        return Ok(());
+    }
+    std::fs::rename(path, stub_script(path))?;
+    std::os::unix::fs::symlink(stub_runner(), path)
+}
+
+/// Writes `script` as the executable stub `path`, also when `path` is already a stub.
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn write_stub(path: &Path, script: &str) -> std::io::Result<()> {
+    std::fs::write(stub_script(path), script)?;
+    match std::os::unix::fs::symlink(stub_runner(), path) {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        result => result,
+    }
+}
+
+#[cfg(unix)]
+fn stub_script(path: &Path) -> PathBuf {
+    let mut script = path.as_os_str().to_owned();
+    script.push(".stub");
+    PathBuf::from(script)
+}
+
+/// Makes `link` run the stub at `stub`, as a symlink to it would for an ordinary executable.
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn link_stub(stub: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(stub_script(stub), stub_script(link))?;
+    std::os::unix::fs::symlink(stub_runner(), link)
+}
+
+#[cfg(unix)]
+fn stub_runner() -> &'static Path {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::os::unix::fs::PermissionsExt;
+    static RUNNER: OnceLock<PathBuf> = OnceLock::new();
+    RUNNER.get_or_init(|| {
+        let mut hasher = DefaultHasher::new();
+        STUB_RUNNER.hash(&mut hasher);
+        let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+        let runner = directory.join(format!("stub-runner-{:016x}", hasher.finish()));
+        if !runner.exists() {
+            // Parallel test processes may all get here. The hard link lets exactly one file win
+            // and nobody ever runs a half-written one.
+            std::fs::create_dir_all(&directory).expect("create the stub runner directory");
+            let staged = directory.join(format!(".stub-runner-{}", std::process::id()));
+            let _ = std::fs::remove_file(&staged);
+            std::fs::write(&staged, STUB_RUNNER).expect("write the stub runner");
+            // Read-only: a write through a stub symlink would otherwise change the runner that
+            // every stub shares.
+            std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o555))
+                .expect("make the stub runner executable");
+            let linked = std::fs::hard_link(&staged, &runner);
+            std::fs::remove_file(&staged).expect("remove the staged stub runner");
+            if let Err(error) = linked {
+                assert!(
+                    error.kind() == std::io::ErrorKind::AlreadyExists,
+                    "publish the stub runner: {error}"
+                );
+            }
+        }
+        runner
+    })
 }
 
 static TOOLS: OnceLock<tempfile::TempDir> = OnceLock::new();

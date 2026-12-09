@@ -71,8 +71,7 @@ fn no_argument_remove_has_empty_success_and_picker_cancellation_exit() {
     fs::create_dir_all(&bin).unwrap();
     let picker = bin.join("fzf");
     fs::write(&picker, "#!/bin/sh\nexit 1\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&picker, fs::Permissions::from_mode(0o755)).unwrap();
+    support::make_stub(&picker).unwrap();
     let cancelled = lager_with_path(
         &config,
         &home,
