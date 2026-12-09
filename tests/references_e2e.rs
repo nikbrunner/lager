@@ -133,6 +133,7 @@ fn provider_credentials_are_rejected_instead_of_silently_materialized() {
 }
 
 #[cfg(unix)]
+// Slow because 13 rows run about a dozen real lager processes each; issue #45 moves 11 of the 13 rows to a unit test.
 #[test]
 fn clone_argv_and_full_pipeline_preserve_transport_and_equivalent_identity() {
     let temp = tempfile::tempdir().unwrap();

@@ -111,6 +111,7 @@ fn version_identifies_an_untagged_git_checkout() {
     );
 }
 
+// Over 10 s by nature: it clones the repository and runs `cargo run` in the clone three times, a cold build of the product plus two rebuilds. Issue #45 plans to merge it with the fallback test so the clone and the build happen once.
 #[test]
 fn version_changes_after_an_empty_commit() {
     let checkout = tempdir().expect("create temporary checkout");
@@ -203,6 +204,7 @@ fn version_changes_after_an_empty_commit() {
     );
 }
 
+// Near 10 s by nature: it clones the repository and builds the product in the clone. Issue #45 plans to merge it with the empty-commit test so the clone and the build happen once.
 #[test]
 fn version_falls_back_to_package_version_without_git_metadata() {
     let archive = tempdir().expect("create temporary archive");

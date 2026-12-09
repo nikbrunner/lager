@@ -412,6 +412,7 @@ fn submodule_edits_hidden_by_an_ignore_setting_are_named() {
     );
 }
 
+// Slow because six cases each build a real superproject, remote and submodule with Git and then run a removal against them; it stays a binary safety test.
 #[test]
 fn state_inside_a_submodule_repository_is_named() {
     type Setup = fn(&Fixture, &Path);
@@ -735,6 +736,7 @@ fn assert_named_once(fixture: &Fixture, case: &str) {
     assert_eq!(named, 1, "{case}: {stderr}");
 }
 
+// Slow because five cases each build a real superproject, remote and submodules with Git, some cloned again, and then run a removal; it stays a binary safety test.
 #[test]
 fn submodules_that_hold_nothing_unpushed_are_removed_without_force() {
     type Setup = fn(&Fixture);

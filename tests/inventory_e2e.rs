@@ -20290,6 +20290,7 @@ fn inventory_branch_delete_keeps_a_branch_that_changed_after_the_popup_opened() 
 }
 
 #[cfg(unix)]
+// Slow because 205 separate `git commit` processes build the branch; one `git fast-import` would build it in a single process.
 #[test]
 fn inventory_branch_delete_lists_the_newest_200_commits_and_accepts_them_all() {
     let temp = temp_dir();
