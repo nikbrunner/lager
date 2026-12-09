@@ -863,14 +863,6 @@ fn create_no_clone_in_a_terminal_asks_only_whether_to_register() {
 }
 
 #[test]
-fn create_no_clone_still_needs_a_registration_flag_outside_a_tty() {
-    let (fixture, gitconfig) = create_fixture();
-    let output = run_create(&fixture, &gitconfig, &["create", "org/demo", "--no-clone"]);
-    assert_outcome(&output, 2, "");
-    assert!(fixture.calls().is_empty());
-}
-
-#[test]
 fn create_no_clone_refuses_local_from_and_post_clone() {
     let (fixture, gitconfig) = create_fixture();
     for flags in [
@@ -894,15 +886,22 @@ fn create_no_clone_refuses_local_from_and_post_clone() {
 #[test]
 fn create_without_a_registration_flag_outside_a_tty_exits_2() {
     let (fixture, gitconfig) = create_fixture();
-    let output = run_create(&fixture, &gitconfig, &["create", "org/demo"]);
-    assert_outcome(&output, 2, "");
-    assert!(
-        text(&output.stderr)
-            .contains("create requires exactly one of --register or --no-register outside a TTY"),
-        "{}",
-        text(&output.stderr)
-    );
-    assert!(fixture.calls().is_empty());
+    for flags in [&[][..], &["--no-clone"][..]] {
+        let output = run_create(
+            &fixture,
+            &gitconfig,
+            &[&["create", "org/demo"], flags].concat(),
+        );
+        assert_outcome(&output, 2, "");
+        assert!(
+            text(&output.stderr).contains(
+                "create requires exactly one of --register or --no-register outside a TTY"
+            ),
+            "{flags:?}: {}",
+            text(&output.stderr)
+        );
+        assert!(fixture.calls().is_empty(), "{flags:?}");
+    }
 }
 
 #[test]

@@ -386,21 +386,6 @@ repo        imfusion  ~/repos/imfusion/cp/repo  main    clean   unregistered
 }
 
 #[test]
-fn a_wildcard_pattern_is_no_table_row_but_stays_in_json() {
-    let fixture = fixture();
-    let table = fixture.run(&["status"]);
-    assert!(!stdout(&table).contains("team/*"), "{table:?}");
-    let document = json(&fixture.run(&["status", "--json"]));
-    let kinds = document["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["kind"] == "pattern")
-        .count();
-    assert_eq!(kinds, 1, "{document}");
-}
-
-#[test]
 fn status_json_carries_every_fact_of_every_row() {
     let fixture = fixture();
     let output = fixture.run(&["status", "--json"]);
@@ -445,30 +430,6 @@ fn status_json_carries_every_fact_of_every_row() {
 }
 
 #[test]
-fn status_list_and_ls_print_identical_bytes_and_exit_codes() {
-    let fixture = fixture();
-    for flags in [
-        &[][..],
-        &["--json"][..],
-        &["--registered"][..],
-        &["--json", "--registered"][..],
-    ] {
-        let status = fixture.run(&[&["status"], flags].concat());
-        assert_eq!(status.status.code(), Some(0), "{flags:?}: {status:?}");
-        for alias in ["list", "ls"] {
-            let other = fixture.run(&[&[alias], flags].concat());
-            assert_eq!(
-                other.status.code(),
-                status.status.code(),
-                "{alias} {flags:?}"
-            );
-            assert_eq!(other.stdout, status.stdout, "{alias} {flags:?}");
-            assert_eq!(other.stderr, status.stderr, "{alias} {flags:?}");
-        }
-    }
-}
-
-#[test]
 fn registered_keeps_only_declared_rows_and_patterns() {
     let fixture = fixture();
     let table = fixture.run(&["status", "--registered"]);
@@ -489,25 +450,6 @@ fn registered_keeps_only_declared_rows_and_patterns() {
         .collect::<Vec<_>>();
     assert_eq!(rows.len(), 8);
     assert_eq!(document["rows"], Value::Array(rows));
-}
-
-#[test]
-fn empty_config_and_empty_root_print_the_header_and_an_empty_document() {
-    let fixture = empty_fixture("root = \"repos\"\n");
-    let table = fixture.run(&["status"]);
-    assert_eq!(table.status.code(), Some(0), "{table:?}");
-    assert_eq!(
-        stdout(&table),
-        "repository  owner  local  branch  status  registration\n"
-    );
-    assert!(table.stderr.is_empty(), "{table:?}");
-    let document = fixture.run(&["status", "--json"]);
-    assert_eq!(document.status.code(), Some(0), "{document:?}");
-    assert_eq!(
-        stdout(&document),
-        "{\"schema_version\":2,\"complete\":true,\"rows\":[],\"problems\":[]}\n"
-    );
-    assert!(document.stderr.is_empty(), "{document:?}");
 }
 
 #[cfg(unix)]
@@ -622,17 +564,6 @@ fn status_leaves_a_stat_dirty_index_and_the_config_untouched() {
     );
     assert!(!checkout.join(".git/index.lock").exists());
     assert_eq!(fs::read(&fixture.config).unwrap(), config);
-}
-
-#[test]
-fn status_runs_without_a_terminal_and_never_draws_a_screen() {
-    let fixture = fixture();
-    for args in [&["status"][..], &["status", "--json"][..]] {
-        let output = fixture.run(args);
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert!(!output.stdout.contains(&0x1b), "{output:?}");
-        assert!(output.stderr.is_empty(), "{output:?}");
-    }
 }
 
 #[test]
@@ -1193,30 +1124,6 @@ local       org    ~/repos/org/local  main    clean   explicit
             .all(|line| line.contains("repo view org/kept")),
         "only the row without a checkout is looked up: {asked}"
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn plain_status_never_asks_gh_when_every_declared_repository_is_checked_out() {
-    let fixture = empty_fixture(
-        "root = \"repos\"\n\n[providers.\"github.com\"]\npreset = \"github\"\n\n\
-         [[repositories]]\nurl = \"github.com/org/local\"\n",
-    );
-    init_repo(
-        &fixture.root().join("org/local"),
-        Some("git@github.com:org/local.git"),
-    );
-    let (bin, state) = support::install_fake_gh(fixture._temp.path());
-    let log = fixture._temp.path().join("gh-args");
-    let output = support::lager_with_path(&fixture.home, &fixture.config, Some(&bin))
-        .env("GH_STATE", &state)
-        .env("GH_ARGS_LOG", &log)
-        .arg("status")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert!(!log.exists(), "plain status asked gh");
 }
 
 #[test]

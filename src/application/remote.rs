@@ -1798,6 +1798,16 @@ mod tests {
         }
     }
 
+    /// Polls until at most `open` requests are unanswered; every answer on the way is dropped.
+    fn drop_answers_until(discovery: &mut RemoteDiscovery<Stub>, open: usize) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while discovery.running > open {
+            assert_eq!(discovery.poll(), (false, Vec::new()));
+            assert!(Instant::now() < deadline, "the answer did not arrive");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// The stub never ends a request on its own, so dropping waits out the cancellation bound.
     fn discovery(stub: &Stub) -> RemoteDiscovery<Stub> {
         RemoteDiscovery::new(
@@ -1885,8 +1895,7 @@ mod tests {
         // Disabling invalidates the request; its answer changes nothing.
         remote.disable();
         stub.answer(0, Ok(vec![member("a.example/org/late")]));
-        std::thread::sleep(Duration::from_millis(20));
-        assert_eq!(remote.poll(), (false, Vec::new()));
+        drop_answers_until(&mut remote, 0);
         assert_eq!(remote.providers()["a.example"].phase, ProviderPhase::Idle);
         assert!(remote.providers()["a.example"].cached.is_none());
 
@@ -1903,8 +1912,7 @@ mod tests {
             ]
         );
         stub.answer(1, Ok(vec![member("a.example/org/without")]));
-        std::thread::sleep(Duration::from_millis(20));
-        assert_eq!(remote.poll(), (false, Vec::new()));
+        drop_answers_until(&mut remote, 1);
         assert!(remote.loading());
         stub.answer(2, Ok(vec![member("a.example/org/with")]));
         settle(&mut remote, &["a.example"]);
@@ -1918,8 +1926,7 @@ mod tests {
         stub.answer(3, Ok(vec![member("a.example/org/first")]));
         stub.answer(4, Ok(vec![member("a.example/org/second")]));
         settle(&mut remote, &["a.example"]);
-        std::thread::sleep(Duration::from_millis(20));
-        remote.poll();
+        drop_answers_until(&mut remote, 0);
         assert_eq!(identities(&remote), ["a.example/org/second"]);
     }
 

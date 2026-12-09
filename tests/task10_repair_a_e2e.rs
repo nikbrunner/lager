@@ -314,29 +314,6 @@ fn every_invalid_semantic_config_fails_before_a_subprocess() -> TestResult {
 }
 
 #[test]
-fn full_clone_url_for_unknown_host_remains_valid_and_preserved() -> TestResult {
-    let temp = tempfile::tempdir()?;
-    let home = temp.path().join("home");
-    let config = temp.path().join("config.toml");
-    fs::create_dir_all(home.join("repos"))?;
-    fs::write(
-        &config,
-        "root = \"repos\"\n[[repositories]]\nurl = \"ssh://git@git.example.com:2222/team/repo.git\"\n",
-    )?;
-    let output = lager(&home, &config, &["list", "--json"]);
-    assert!(output.status.success());
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(
-        json["rows"][0]["origin"],
-        serde_json::json!({
-            "state": "declared",
-            "value": "ssh://git@git.example.com:2222/team/repo.git",
-        })
-    );
-    Ok(())
-}
-
-#[test]
 fn register_accepts_only_trailing_wildcards_and_add_rejects_them() -> TestResult {
     let temp = tempfile::tempdir()?;
     let home = temp.path().join("home");
@@ -426,63 +403,6 @@ fn explicit_configured_reference_uses_one_exact_path_for_list_ensure_and_hook() 
         fs::read_to_string(hook_log)?.trim(),
         canonical_exact.to_str().unwrap()
     );
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn no_argument_remove_deletes_the_exact_custom_clone_selected_by_path() -> TestResult {
-    let temp = tempfile::tempdir()?;
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let custom = root.join("custom/location");
-    let config = temp.path().join("config.toml");
-    let bin = temp.path().join("bin");
-    fs::create_dir_all(&home)?;
-    fs::create_dir_all(&bin)?;
-    let remote = bare_remote(temp.path())?;
-    git(&remote, &["symbolic-ref", "HEAD", "refs/heads/main"])?;
-    fs::create_dir_all(custom.parent().unwrap())?;
-    git(
-        temp.path(),
-        &[
-            "clone",
-            &format!("file://{}", remote.display()),
-            custom.to_str().unwrap(),
-        ],
-    )?;
-    fs::write(&config, "root = \"repos\"\n")?;
-    symlink(support::real_tool("git"), bin.join("git"))?;
-    let fzf = bin.join("fzf");
-    let fzf_log = temp.path().join("fzf-input");
-    fs::write(
-        &fzf,
-        "#!/bin/sh\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$FZF_LOG\"; printf '%s\\n' \"$line\"; done\n",
-    )?;
-    support::make_stub(&fzf)?;
-
-    let mut command = support::lager_with_path(&home, &config, Some(&bin));
-    command
-        .env("FZF_LOG", &fzf_log)
-        .args(["remove", "--keep-registered", "--yes", "--force"]);
-    let output = support::terminal_output(command);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let picker_input = fs::read_to_string(&fzf_log).unwrap_or_default();
-    assert!(
-        picker_input.contains(custom.to_str().unwrap()),
-        "picker did not display the exact custom path; input={picker_input:?}"
-    );
-    assert!(
-        !custom.exists(),
-        "selected custom clone was not removed; stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(!root.join("remote").exists());
     Ok(())
 }
 

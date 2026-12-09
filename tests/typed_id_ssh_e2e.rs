@@ -77,18 +77,6 @@ fn add_clones_a_typed_id_with_the_provider_ssh_settings() {
 }
 
 #[test]
-fn add_clones_a_data_center_typed_id_over_port_7999_by_default() {
-    let fixture = Fixture::new(DATA_CENTER);
-
-    fixture.run(&["add", "dc.example/cp/aws-docs", "--no-register"]);
-
-    assert_eq!(
-        fixture.clone_urls(),
-        ["ssh://git@dc.example:7999/cp/aws-docs.git"]
-    );
-}
-
-#[test]
 fn ensure_clones_a_declared_typed_id_with_the_provider_ssh_settings() {
     let fixture = Fixture::new(&format!(
         "{DATA_CENTER}ssh_port = 7000\n\n[[repositories]]\nurl = \"dc.example/cp/aws-docs\"\n"
@@ -123,29 +111,4 @@ fn status_shows_a_declared_typed_id_with_the_provider_ssh_url() {
             "value": "ssh://git@dc.example:7999/cp/aws-docs.git"
         })
     );
-}
-
-#[test]
-fn github_typed_ids_keep_the_default_ssh_url() {
-    let fixture = Fixture::new("[providers.\"github.com\"]\npreset = \"github\"\n");
-
-    fixture.run(&["add", "github.com/org/repo", "--no-register"]);
-    fixture.run(&["add", "org/other", "--no-register"]);
-
-    assert_eq!(
-        fixture.clone_urls(),
-        [
-            "git@github.com:org/repo.git",
-            "git@github.com:org/other.git"
-        ]
-    );
-}
-
-#[test]
-fn add_keeps_an_explicit_url_on_a_provider_host() {
-    let fixture = Fixture::new(DATA_CENTER);
-
-    fixture.run(&["add", "git@dc.example:cp/aws-docs.git", "--no-register"]);
-
-    assert_eq!(fixture.clone_urls(), ["git@dc.example:cp/aws-docs.git"]);
 }

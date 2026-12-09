@@ -169,6 +169,8 @@ fn each_command_warns_once_per_unknown_key() {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(!stdout.contains("future"), "{args:?}: {output:?}");
         for warning in [
             "unknown config key `future`",
             "unknown provider key `github.com.future`",
@@ -177,22 +179,6 @@ fn each_command_warns_once_per_unknown_key() {
             assert_eq!(stderr.matches(warning).count(), 1, "{args:?}: {output:?}");
         }
     }
-}
-
-#[test]
-fn unknown_keys_warn_and_survive_binary_mutation() -> Result<(), Box<dyn std::error::Error>> {
-    let temp = tempfile::tempdir()?;
-    let home = temp.path().join("home");
-    let cache = temp.path().join("cache");
-    let config = temp.path().join("config.toml");
-    fs::create_dir_all(&home)?;
-    fs::write(&config, "root = \"repos\"\nfuture_key = \"keep me\"\n")?;
-
-    let output = run(&home, &cache, &config, &["register", "github.com/org/repo"]);
-    assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown config key `future_key`"));
-    assert!(fs::read_to_string(config)?.contains("future_key = \"keep me\""));
-    Ok(())
 }
 
 #[cfg(unix)]

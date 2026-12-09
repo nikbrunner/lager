@@ -248,6 +248,10 @@ fn blocked_primary_does_not_prevent_independent_eligible_removal() {
     )
     .unwrap();
     let output = fixture.remove().arg("file:///eligible").output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("lager: file:///primary: "),
+        "{output:?}"
+    );
     fixture.assert_blocked(output, before.as_bytes());
     assert!(!eligible.exists());
     git(&dependent, &["status", "--porcelain"]);

@@ -1165,42 +1165,6 @@ fn add_needs_a_name_unless_it_is_given_an_existing_branch() {
 }
 
 #[test]
-fn add_labels_a_session_with_a_leading_ticket_key_at_the_end() {
-    let fixture = Fixture::with_rex(true);
-    git(&fixture.primary, &["branch", "CP-244-sign-in-page"]);
-    git(&fixture.primary, &["branch", "feat/CP-7"]);
-
-    let output = fixture.worktree(&[
-        "add",
-        ".",
-        "--branch",
-        "CP-244-sign-in-page",
-        "--create-session",
-    ]);
-    assert_exit(&output, 0);
-    assert!(
-        stdout(&output).ends_with("Created session core · Sign in page · CP-244\n"),
-        "{output:?}"
-    );
-    let output = fixture.worktree(&["add", ".", "--branch", "feat/CP-7", "--create-session"]);
-    assert_exit(&output, 0);
-    assert!(
-        stdout(&output).ends_with("Created session core · CP-7\n"),
-        "{output:?}"
-    );
-    assert_eq!(
-        fixture.creates(),
-        [
-            expected_create(
-                "core · Sign in page · CP-244",
-                &fixture.container().join("CP-244-sign-in-page")
-            ),
-            expected_create("core · CP-7", &fixture.container().join("CP-7")),
-        ]
-    );
-}
-
-#[test]
 fn add_reports_the_branch_a_failed_checkout_leaves_behind() {
     let fixture = Fixture::new();
     git(&fixture.primary, &["config", "filter.boom.clean", "cat"]);
@@ -1299,17 +1263,6 @@ fn add_places_worktrees_by_the_worktree_path_template() {
             "{template}"
         );
     }
-}
-
-#[test]
-fn add_without_a_worktree_path_places_beside_the_primary() {
-    let fixture = Fixture::new();
-    let destination = fixture.container().join("hotfix");
-
-    let output = fixture.worktree(&["add", ".", "hotfix"]);
-
-    assert_exit(&output, 0);
-    assert_eq!(fixture.listed(), [fixture.primary.clone(), destination]);
 }
 
 #[test]

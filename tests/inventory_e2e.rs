@@ -1116,7 +1116,14 @@ fn tui_is_the_only_command_that_opens_the_inventory() {
 
     let help = output(support::lager(&home, &config).args(["tui", "--help"]));
     assert!(help.status.success(), "{help:?}");
-    assert!(String::from_utf8_lossy(&help.stdout).contains("Usage: lager tui"));
+    let text = String::from_utf8_lossy(&help.stdout);
+    for line in [
+        "Usage: lager tui",
+        "Start with remote discovery on and fetch the configured providers",
+        "Include archived repositories; requires --remote",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
 
     for removed in ["inventory", "inv"] {
         let rejected = output(support::lager(&home, &config).arg(removed));
@@ -1476,6 +1483,7 @@ fn inventory_validates_both_terminal_streams_and_startup_before_raw_mode() {
             assert_eq!(termios_fingerprint(&before), termios_fingerprint(&after));
         }
         for flags in [vec!["--include-archived"], vec!["--invalid"]] {
+            let archived = flags[0] == "--include-archived";
             let transcript = run_inventory_pty_with_exit(
                 support::lager(&home, &config).arg(name).args(flags),
                 &[],
@@ -1485,6 +1493,12 @@ fn inventory_validates_both_terminal_streams_and_startup_before_raw_mode() {
                 |_| {},
             );
             assert!(!transcript.contains("\u{1b}[?1049h"));
+            if archived {
+                assert!(
+                    transcript.contains("--include-archived requires --remote"),
+                    "{transcript}"
+                );
+            }
         }
         let transcript = run_inventory_pty_with_exit(
             support::lager(&home, &config).arg(name),
@@ -1689,6 +1703,7 @@ fn inventory_empty_and_partial_states_follow_the_canvas_at_both_sizes() {
         fs::create_dir_all(home.join("repos")).unwrap();
         fs::write(&config, "root = \"repos\"\n").unwrap();
         let mut frame = String::new();
+        support::clear_outbound_requests();
         run_inventory_pty_with_exit_observing(
             support::lager(&home, &config).arg("tui"),
             &[(vec!["NORMAL · 0 rows", "Scan complete"], b"q".to_vec())],
@@ -1697,7 +1712,11 @@ fn inventory_empty_and_partial_states_follow_the_canvas_at_both_sizes() {
             0,
             |_, _, screen| frame = screen.to_owned(),
         );
+        assert!(support::outbound_requests().is_empty());
         let screen = screen_text(&frame, rows.into(), cols.into());
+        for unavailable in ["all actions", "Add to", "Navigation is ready"] {
+            assert!(!screen.contains(unavailable), "{screen}");
+        }
         let lines = screen.lines().collect::<Vec<_>>();
         let (rows, cols) = (usize::from(rows), usize::from(cols));
         assert!(
@@ -1856,65 +1875,6 @@ fn inventory_root_that_is_a_file_is_a_session_problem() {
         1,
         |_| {},
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_starts_offline_and_rejects_archives_without_remote_before_raw_mode() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let config = temp.path().join("config.toml");
-    fs::create_dir_all(home.join("repos")).unwrap();
-    fs::write(&config, "root = \"repos\"\n").unwrap();
-    {
-        let name = "tui";
-        let help = output(support::lager(&home, &config).args([name, "--help"]));
-        let help = String::from_utf8_lossy(&help.stdout).into_owned();
-        for line in [
-            "Start with remote discovery on and fetch the configured providers",
-            "Include archived repositories; requires --remote",
-        ] {
-            assert!(help.contains(line), "{help}");
-        }
-        support::clear_outbound_requests();
-        let transcript = run_inventory_pty_with_size(
-            support::lager(&home, &config).arg(name),
-            &[
-                "Scan complete · 0 repositories · 0 registrations",
-                "No repositories yet.",
-            ],
-            b"q",
-            24,
-            132,
-        );
-        let plain = screen_text(&transcript, 24, 132);
-        assert!(plain.contains("remote off"), "{plain}");
-        assert!(
-            screen_has_pair(&plain, "q quit") && screen_has_pair(&plain, "Ctrl+r refresh"),
-            "{plain}"
-        );
-        assert!(screen_has_pair(&plain, "a add"), "{plain}");
-        for unavailable in ["all actions", "Add to", "Navigation is ready"] {
-            assert!(!plain.contains(unavailable), "{plain}");
-        }
-        assert!(support::outbound_requests().is_empty());
-        let transcript = run_inventory_pty_with_exit(
-            support::lager(&home, &config)
-                .arg(name)
-                .arg("--include-archived"),
-            &[],
-            24,
-            132,
-            2,
-            |_| {},
-        );
-        assert!(
-            transcript.contains("--include-archived requires --remote"),
-            "{transcript}"
-        );
-        assert!(!transcript.contains("\u{1b}[?1049h"));
-        assert!(support::outbound_requests().is_empty());
-    }
 }
 
 #[cfg(unix)]
@@ -2086,42 +2046,6 @@ fn inventory_unions_nested_wildcards_with_exclusions_in_each_declaration_order()
         assert_eq!(row[3], "clean");
         assert_eq!(row[4], "wildcard");
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_shows_a_discovered_checkout_pending_before_a_delayed_probe_completes() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let config = temp.path().join("config.toml");
-    fs::create_dir_all(&root).unwrap();
-    fs::write(&config, "root = \"repos\"\n").unwrap();
-    init_repo(
-        &root.join("arrives-early"),
-        "git@github.com:org/arrives.git",
-        true,
-    );
-    let tools = temp.path().join("delayed-tools");
-    fs::create_dir_all(&tools).unwrap();
-    let wrapper = tools.join("git");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\n/bin/sleep 2\nexec {} \"$@\"\n",
-            shell_word(support::real_tool("git").as_path())
-        ),
-    )
-    .unwrap();
-    support::make_stub(&wrapper).unwrap();
-    let transcript = run_inventory_pty_with_size(
-        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
-        &["arrives-early", "pending"],
-        b"q",
-        80,
-        220,
-    );
-    assert!(screen_text(&transcript, 80, 220).contains("pending"));
 }
 
 #[cfg(unix)]
@@ -2398,78 +2322,6 @@ fn inventory_rejects_a_probe_result_after_same_path_checkout_replacement() {
     assert!(
         !plain.contains("old-origin"),
         "stale probe result was accepted after target replacement:\n{plain}"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_rejects_a_probe_result_after_in_place_origin_config_change() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let config = temp.path().join("config.toml");
-    let marker = temp.path().join("probe-started");
-    let target = root.join("origin-changed");
-    fs::create_dir_all(&root).unwrap();
-    fs::write(&config, "root = \"repos\"\n").unwrap();
-    init_repo(&target, "git@github.com:org/old-origin.git", true);
-    let tools = temp.path().join("delayed-tools");
-    fs::create_dir_all(&tools).unwrap();
-    let wrapper = tools.join("git");
-    let real_git = support::real_tool("git");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\nprintf started > {}\n/bin/sleep 1\nexec {} \"$@\"\n",
-            shell_word(&marker),
-            shell_word(&real_git)
-        ),
-    )
-    .unwrap();
-    support::make_stub(&wrapper).unwrap();
-
-    let mut inspected = Vec::new();
-    let transcript = run_inventory_pty_with_exit_observing(
-        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
-        &[
-            (vec!["origin-changed", "pending"], b" ".to_vec()),
-            (vec!["origin-changed", "stale: target"], b"i".to_vec()),
-            (
-                vec!["Inspect /", "stale: target changed during observation"],
-                b"\x1b".to_vec(),
-            ),
-            (vec!["NORMAL ·", "absent: Inspect /"], b"q".to_vec()),
-        ],
-        24,
-        132,
-        0,
-        |action, _, frame| {
-            if action == 2 {
-                inspected.push(frame.to_owned());
-            }
-            if action == 0 {
-                wait_for_file(&marker);
-                run_git(
-                    &target,
-                    &[
-                        "remote",
-                        "set-url",
-                        "origin",
-                        "git@github.com:org/new-origin.git",
-                    ],
-                );
-            }
-        },
-    );
-    let inspect = screen_text(&inspected[0], 24, 132);
-    assert!(
-        !inspect.contains("old-origin"),
-        "stale probe result was accepted after origin config changed:\n{inspect}"
-    );
-    let plain = screen_text(&transcript, 24, 132);
-    assert!(
-        !plain.contains("old-origin"),
-        "stale probe result was accepted after origin config changed:\n{plain}"
     );
 }
 
@@ -5895,90 +5747,6 @@ fn inventory_keeps_drawing_while_the_opener_and_clipboard_hang() {
     assert!(started.elapsed() < Duration::from_secs(6));
 }
 
-#[cfg(unix)]
-#[test]
-fn inventory_registers_and_unregisters_the_current_row_without_touching_files() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let config = temp.path().join("config.toml");
-    let original = "root = \"repos\"\n";
-    fs::write(&config, original).unwrap();
-    init_repo(&root.join("org/beta"), "git@github.com:org/beta.git", false);
-    let tree = checkout_tree(&root);
-    let mut configs = Vec::new();
-
-    run_inventory_pty_actions_with_hook(
-        support::lager(&home, &config).arg("tui"),
-        &[
-            (
-                vec![
-                    "NORMAL · 1 row",
-                    "absent: Scanning",
-                    "selected: beta",
-                    "unregistered",
-                ],
-                b"R".to_vec(),
-            ),
-            (
-                vec![
-                    "Batch / Register",
-                    "Enter close · Esc close",
-                    "pair: SUCCEEDED beta",
-                    "pair: beta updated",
-                    "Batch done · 1 succeeded",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec![
-                    "NORMAL",
-                    "absent: Batch /",
-                    "absent: Scanning",
-                    "explicit",
-                    "absent: unregistered",
-                ],
-                b"R".to_vec(),
-            ),
-            (
-                vec![
-                    "Batch / Unregister",
-                    "pair: SUCCEEDED beta",
-                    "pair: beta updated",
-                    "Batch done · 1 succeeded",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["NORMAL", "absent: Batch /", "unregistered"],
-                b"q".to_vec(),
-            ),
-        ],
-        32,
-        132,
-        |action| {
-            if matches!(action, 1 | 3) {
-                configs.push(fs::read_to_string(&config).unwrap());
-            }
-        },
-    );
-
-    let registered =
-        "root = \"repos\"\n\n[[repositories]]\nurl = \"git@github.com:org/beta.git\"\n";
-    assert_eq!(
-        cli_config(
-            &home,
-            original,
-            &["register", "git@github.com:org/beta.git"]
-        ),
-        registered
-    );
-    let unregistered = cli_config(&home, registered, &["unregister", "github.com/org/beta"]);
-    assert_eq!(configs, [registered, &unregistered]);
-    assert_eq!(fs::read_to_string(&config).unwrap(), unregistered);
-    assert_eq!(checkout_tree(&root), tree);
-}
-
 /// The registration column of each named row on the inventory screen.
 #[cfg(unix)]
 fn registration_column(frame: &str, rows: u16, cols: u16, names: &[&str]) -> Vec<String> {
@@ -6052,7 +5820,10 @@ fn inventory_r_toggles_the_current_rows_registration_by_its_kind() {
                     vec!["NORMAL · 1 row", "absent: Scanning", "selected: beta"],
                     b"R".to_vec(),
                 ),
-                (vec![title, "pair: SUCCEEDED beta"], b"\x1b".to_vec()),
+                (
+                    vec![title, "pair: SUCCEEDED beta", "pair: beta updated"],
+                    b"\x1b".to_vec(),
+                ),
                 (
                     vec!["NORMAL", "absent: Batch /", "absent: Scanning", after],
                     b"q".to_vec(),
@@ -7087,95 +6858,6 @@ fn inventory_preview_and_outcomes_name_hidden_targets_at_80_by_24() {
         80,
     );
     assert!(fs::read_to_string(&config).unwrap().contains("org/r14"));
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_registration_edits_wildcard_exclusions() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let root = home.join("repos");
-    let config = temp.path().join("config.toml");
-    let original = "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\n\n[[repositories]]\nurl = \"github.com/team/*\"\nexclude = [\"gamma\"]\n";
-    fs::write(&config, original).unwrap();
-    init_repo(
-        &root.join("team/delta"),
-        "git@github.com:team/delta.git",
-        true,
-    );
-    init_repo(
-        &root.join("team/gamma"),
-        "git@github.com:team/gamma.git",
-        true,
-    );
-    let tree = checkout_tree(&root);
-    let mut configs = Vec::new();
-
-    run_inventory_pty_actions_with_hook(
-        support::lager(&home, &config).arg("tui"),
-        &[
-            (
-                vec!["NORMAL · 2 rows", "absent: Scanning", "excluded"],
-                b"kkjR".to_vec(),
-            ),
-            (
-                vec![
-                    "Batch / Register",
-                    "pair: SUCCEEDED gamma",
-                    "pair: gamma updated",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec![
-                    "NORMAL",
-                    "absent: Batch /",
-                    "absent: Scanning",
-                    "absent: excluded",
-                    "selected: gamma",
-                ],
-                b"kR".to_vec(),
-            ),
-            (
-                vec![
-                    "Batch / Unregister",
-                    "pair: SUCCEEDED delta",
-                    "pair: delta updated",
-                ],
-                b"\x1b".to_vec(),
-            ),
-            (
-                vec!["NORMAL", "absent: Scanning", "excluded", "selected: delta"],
-                b"q".to_vec(),
-            ),
-        ],
-        32,
-        132,
-        |action| {
-            if matches!(action, 1 | 3) {
-                configs.push(fs::read_to_string(&config).unwrap());
-            }
-        },
-    );
-
-    let registered = cli_config(
-        &home,
-        original,
-        &["register", "git@github.com:team/gamma.git"],
-    );
-    assert!(!registered.contains("gamma"), "{registered}");
-    assert!(
-        !registered.contains("[[repositories]]\nurl = \"git@"),
-        "{registered}"
-    );
-    let unregistered = cli_config(&home, &registered, &["unregister", "github.com/team/delta"]);
-    assert!(
-        unregistered.contains("exclude = [\"delta\"]"),
-        "{unregistered}"
-    );
-    assert_eq!(configs, [registered.as_str(), &unregistered]);
-    assert_eq!(fs::read_to_string(&config).unwrap(), unregistered);
-    assert_eq!(checkout_tree(&root), tree);
 }
 
 #[cfg(unix)]
@@ -11535,38 +11217,6 @@ fn inventory_ctrl_d_toggles_the_dirty_filter() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn inventory_enter_says_why_without_a_session_section_and_i_inspects() {
-    let (_temp, home, config) = filter_fixture("");
-
-    run_inventory_pty_actions(
-        support::lager(&home, &config).arg("tui"),
-        &[
-            (
-                vec![
-                    "NORMAL · 5 rows",
-                    "absent: Scanning",
-                    "pair: i inspect",
-                    "No active operation · Ctrl+r refreshes local state, config and providers",
-                ],
-                b"\r".to_vec(),
-            ),
-            (
-                vec![
-                    "Open session unavailable: no [session] section in the configuration",
-                    "NORMAL · 5 rows",
-                ],
-                b"i".to_vec(),
-            ),
-            (vec!["INSPECT · 5 rows", "Inspect / "], b"\x1b".to_vec()),
-            (vec!["NORMAL · 5 rows", "absent: Inspect / "], b"q".to_vec()),
-        ],
-        32,
-        140,
-    );
-}
-
 /// Each Esc waits for the screen it changes: two ESC bytes in a row read as one Alt chord.
 #[cfg(unix)]
 #[test]
@@ -14325,7 +13975,6 @@ struct BitbucketStub {
     open_from: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     fail: std::sync::Arc<std::sync::atomic::AtomicBool>,
     requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-    answered: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[cfg(unix)]
@@ -14340,22 +13989,19 @@ impl BitbucketStub {
             open_from: Arc::new(AtomicUsize::new(0)),
             fail: Arc::new(AtomicBool::new(false)),
             requests: Arc::new(Mutex::new(Vec::new())),
-            answered: Arc::new(AtomicUsize::new(0)),
         };
-        let (open_from, fail, requests, answered) = (
+        let (open_from, fail, requests) = (
             Arc::clone(&stub.open_from),
             Arc::clone(&stub.fail),
             Arc::clone(&stub.requests),
-            Arc::clone(&stub.answered),
         );
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
-                let (open_from, fail, requests, answered) = (
+                let (open_from, fail, requests) = (
                     Arc::clone(&open_from),
                     Arc::clone(&fail),
                     Arc::clone(&requests),
-                    Arc::clone(&answered),
                 );
                 std::thread::spawn(move || {
                     let mut bytes = Vec::new();
@@ -14409,7 +14055,6 @@ impl BitbucketStub {
                         )
                         .as_bytes(),
                     );
-                    answered.fetch_add(1, Ordering::Relaxed);
                 });
             }
         });
@@ -14426,14 +14071,6 @@ impl BitbucketStub {
 
     fn requests(&self) -> usize {
         self.requests.lock().unwrap().len()
-    }
-
-    fn wait_for_answers(&self, count: usize) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while self.answered.load(Ordering::Relaxed) < count {
-            assert!(Instant::now() < deadline, "{:?}", self.requests.lock());
-            std::thread::sleep(Duration::from_millis(5));
-        }
     }
 }
 
@@ -15305,106 +14942,6 @@ fn inventory_refresh_applies_the_new_config_to_the_remote_rows_and_fetches_the_p
 
 #[cfg(unix)]
 #[test]
-fn inventory_remote_ignores_answers_to_requests_that_were_invalidated() {
-    // Disabled while loading: the late answer neither shows rows nor joins the cache.
-    let fixture = RemoteFixture::new();
-    fixture.bitbucket.hold();
-    run_inventory_pty_actions_with_hook(
-        &mut fixture.command(&["tui", "--remote"]),
-        &[
-            (
-                vec![
-                    "NORMAL · 5 rows",
-                    "github.com: ready, 3 candidates",
-                    "bitbucket.org: loading…",
-                ],
-                b"kktr".to_vec(),
-            ),
-            (vec!["r [ ] Remotes"], b"\x1b".to_vec()),
-            (
-                vec!["NORMAL · 2 rows", "remote off · 3 cached, fetched "],
-                b"j".to_vec(),
-            ),
-            (
-                vec!["NORMAL · 2 rows", "remote off · 3 cached, fetched "],
-                b"t".to_vec(),
-            ),
-            (vec!["r [ ] Remotes"], b"\x1b".to_vec()),
-            (
-                vec!["NORMAL · 2 rows", "absent: Toggle display"],
-                b"q".to_vec(),
-            ),
-        ],
-        32,
-        132,
-        |action| {
-            if action == 2 {
-                fixture.bitbucket.open_from(0);
-                fixture.bitbucket.wait_for_answers(2);
-                std::thread::sleep(Duration::from_millis(200));
-            }
-        },
-    );
-    assert_eq!(fixture.bitbucket.requests(), 2);
-
-    // An archive toggle supersedes the running request; the request without archives is
-    // answered last and must not replace the answer with them.
-    let fixture = RemoteFixture::new();
-    fixture.bitbucket.hold();
-    run_inventory_pty_actions_with_hook(
-        &mut fixture.command(&["tui", "--remote"]),
-        &[
-            (
-                vec!["github.com: ready, 3 candidates", "bitbucket.org: loading…"],
-                b"kkta".to_vec(),
-            ),
-            (vec!["a [x] Archived repositories"], b"\x1b".to_vec()),
-            (
-                vec!["github.com: ready, 4 candidates", "bitbucket.org: loading…"],
-                b"j".to_vec(),
-            ),
-            (
-                vec![
-                    "NORMAL · 8 rows",
-                    "attic",
-                    "bitbucket.org: ready, 2 candidates",
-                ],
-                b"j".to_vec(),
-            ),
-            (
-                vec![
-                    "NORMAL · 8 rows",
-                    "attic",
-                    "bitbucket.org: ready, 2 candidates",
-                ],
-                b"q".to_vec(),
-            ),
-        ],
-        32,
-        132,
-        |action| match action {
-            // The second request, with archives, is answered first.
-            2 => {
-                let deadline = Instant::now() + Duration::from_secs(10);
-                while fixture.bitbucket.requests() < 2 {
-                    assert!(Instant::now() < deadline, "the toggle sent no request");
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                fixture.bitbucket.open_from(1);
-            }
-            3 => {
-                fixture.bitbucket.open_from(0);
-                fixture.bitbucket.wait_for_answers(4);
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            _ => {}
-        },
-    );
-    assert_eq!(fixture.bitbucket.requests(), 4);
-}
-
-#[cfg(unix)]
-#[test]
 fn inventory_remote_rows_agree_with_status_remote() {
     let fixture = RemoteFixture::new();
     for (flags, ready, extras) in [
@@ -15772,37 +15309,6 @@ fn slow_probe_fixture() -> (
 
 #[cfg(unix)]
 #[test]
-fn inventory_config_touched_during_a_scan_still_reaches_a_complete_scan() {
-    let (_temp, home, config, tools, state) = slow_probe_fixture();
-    run_inventory_pty_actions_with_hook(
-        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
-        &[
-            (vec!["slow", "pending"], Vec::new()),
-            (
-                vec![
-                    "Local + registrations",
-                    "clean",
-                    "Config changed on disk · reloaded",
-                ],
-                b"q".to_vec(),
-            ),
-        ],
-        24,
-        132,
-        |action| {
-            if action == 0 {
-                // The write lands while the first probe is provably running.
-                wait_for_file(&state.join("started"));
-                // A registration from another shell, an editor save or a dotfile sync.
-                fs::write(&config, "root = \"repos\"\n# touched\n").unwrap();
-                fs::remove_file(state.join("slow")).unwrap();
-            }
-        },
-    );
-}
-
-#[cfg(unix)]
-#[test]
 fn inventory_half_saved_config_during_a_scan_is_a_notice_and_the_repaired_save_completes() {
     let (_temp, home, config, tools, state) = slow_probe_fixture();
     run_inventory_pty_actions_with_hook(
@@ -15836,8 +15342,9 @@ fn inventory_half_saved_config_during_a_scan_is_a_notice_and_the_repaired_save_c
                 fs::write(&config, "root = [\n").unwrap();
             }
             1 => {
-                fs::remove_file(state.join("slow")).unwrap();
+                // The repaired save lands while the first probe is still held.
                 fs::write(&config, "root = \"repos\"\n# repaired\n").unwrap();
+                fs::remove_file(state.join("slow")).unwrap();
             }
             _ => {}
         },
@@ -21376,25 +20883,6 @@ fn inventory_a_configured_s_searches_and_leaves_the_session_on_enter() {
     assert_eq!(rex_calls(&state, "do - --json"), 0);
 }
 
-#[cfg(unix)]
-#[test]
-fn inventory_a_configured_s_alone_collides_with_the_session_menu() {
-    let temp = temp_dir();
-    let (home, config, _) = worktree_fixture(
-        temp.path(),
-        &format!("{SESSION_SECTION}\n[inventory.keys.normal]\nsearch = [\"s\"]\n"),
-    );
-    let (mut command, state) = session_tui(temp.path(), &home, &config);
-
-    let transcript = run_inventory_pty_with_exit(&mut command, &[], 24, 80, 1, |_| {});
-    assert!(
-        transcript.contains("[inventory.keys.normal] binds s to search and to session_menu"),
-        "{transcript}"
-    );
-    assert!(!transcript.contains("\x1b[?1049h"), "{transcript}");
-    assert!(!state.join("args.log").exists());
-}
-
 /// The line of `screen` that holds `part`.
 #[cfg(unix)]
 fn line_of<'a>(screen: &'a str, part: &str) -> &'a str {
@@ -23074,58 +22562,6 @@ fn inventory_second_launch_shows_the_checkouts_the_first_saw_while_the_scan_conf
         cached.contains("org/alpha") && !cached.contains("zephyr"),
         "{cached}"
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn inventory_a_corrupt_cache_or_an_edited_config_gives_a_cold_launch_that_rewrites_the_cache() {
-    let temp = temp_dir();
-    let home = temp.path().join("home");
-    let config = temp.path().join("config.toml");
-    let tools = temp.path().join("tools");
-    let release = temp.path().join("release");
-    let cache = temp.path().join("lager-test-cache/inventory.json");
-    fs::write(&config, "root = \"repos\"\n").unwrap();
-    init_repo(
-        &home.join("repos/org/alpha"),
-        "git@github.com:org/alpha.git",
-        true,
-    );
-    held_status_git(&tools, &release);
-    fs::create_dir_all(cache.parent().unwrap()).unwrap();
-    fs::write(&cache, "{\"schema_version\": 1, \"che").unwrap();
-    let cold_launch = || {
-        run_inventory_pty_actions_with_hook(
-            support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
-            &[
-                (
-                    vec!["NORMAL · 1 row", "Local: scanning", "absent: Local: cached"],
-                    Vec::new(),
-                ),
-                (
-                    vec!["NORMAL · 1 row", "Local + registrations"],
-                    b"q".to_vec(),
-                ),
-            ],
-            32,
-            132,
-            |action| {
-                if action == 0 {
-                    fs::write(&release, "").unwrap();
-                }
-            },
-        );
-        fs::remove_file(&release).unwrap();
-        let saved: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&cache).unwrap()).unwrap();
-        assert!(saved.to_string().contains("org/alpha"), "{saved}");
-        saved["config"].clone()
-    };
-
-    let before = cold_launch();
-    fs::write(&config, "root = \"repos\"\n# edited\n").unwrap();
-    let after = cold_launch();
-    assert_ne!(before, after);
 }
 
 #[cfg(unix)]

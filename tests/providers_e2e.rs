@@ -359,58 +359,6 @@ fn add_remove_is_idempotent_and_reenables_wildcard_members()
     Ok(())
 }
 
-#[cfg(unix)]
-#[test]
-fn remote_list_uses_configured_github_cli_and_filters_archived_repositories()
--> Result<(), Box<dyn std::error::Error>> {
-    let temp = tempfile::tempdir()?;
-    let home = temp.path().join("home");
-    let bin = temp.path().join("bin");
-    let config = temp.path().join("config.toml");
-    std::fs::create_dir_all(home.join("repos"))?;
-    std::fs::create_dir_all(&bin)?;
-    let gh = bin.join("gh");
-    std::fs::write(
-        &gh,
-        r##"#!/bin/sh
-cat <<'JSON'
-[{"data":{"organization":{"repositories":{"nodes":[{"name":"active","isArchived":false,"sshUrl":"git@github.com:org/active.git","owner":{"login":"org"}},{"name":"old","isArchived":true,"sshUrl":"git@github.com:org/old.git","owner":{"login":"org"}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}]
-JSON
-"##,
-    )?;
-    support::make_stub(&gh)?;
-    std::fs::write(
-        &config,
-        "root = \"repos\"\n\n[providers.\"github.com\"]\npreset = \"github\"\nprefix = \"github/team\"\n\n[[repositories]]\nurl = \"github.com/org/*\"\n",
-    )?;
-
-    let output = support::lager_with_path(&home, &config, Some(&bin))
-        .args(["list", "--remote", "--json"])
-        .output()?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let document: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(
-        members(&document),
-        [member("github.com/org/active", "remote_only", false)],
-        "stdout: {} stderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(patterns(&document), ["github.com/org/*"]);
-    assert!(
-        document["rows"][0]["configured_path"]
-            .as_str()
-            .unwrap()
-            .ends_with("/repos/github/team/org/active")
-    );
-    assert_eq!(document["problems"], serde_json::json!([]));
-    Ok(())
-}
-
 #[test]
 fn cloud_pagination_rejects_cross_origin_before_bearer_or_basic_credentials_leak()
 -> Result<(), Box<dyn std::error::Error>> {

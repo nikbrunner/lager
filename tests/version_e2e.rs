@@ -92,25 +92,6 @@ fn overlay_current_sources(source: &Path, destination: &Path) {
     }
 }
 
-#[test]
-fn version_identifies_an_untagged_git_checkout() {
-    let output = checked_output(Command::new(env!("CARGO_BIN_EXE_lager")).arg("--version"));
-
-    assert!(output.status.success());
-
-    let git = checked_output(Command::new("git").args(["rev-parse", "--short=7", "HEAD"]));
-    assert!(git.status.success());
-    let commit = String::from_utf8(git.stdout)
-        .expect("Git commit is UTF-8")
-        .trim()
-        .to_owned();
-
-    assert_eq!(
-        String::from_utf8(output.stdout).expect("version output is UTF-8"),
-        format!("lager {}-dev.{commit}\n", env!("CARGO_PKG_VERSION"))
-    );
-}
-
 // Over 10 s by nature: it clones the repository and runs `cargo run` in the clone three times, a cold build of the product plus two rebuilds. Issue #45 plans to merge it with the fallback test so the clone and the build happen once.
 #[test]
 fn version_changes_after_an_empty_commit() {

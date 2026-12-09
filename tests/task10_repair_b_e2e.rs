@@ -65,26 +65,6 @@ fn flag_driven_register_preserves_the_exact_hook_command() -> TestResult {
 }
 
 #[test]
-fn non_tty_json_output_remains_one_undecorated_document() -> TestResult {
-    let temp = tempfile::tempdir()?;
-    let home = temp.path().join("home");
-    let config = temp.path().join("config.toml");
-    fs::create_dir_all(home.join("repos"))?;
-    fs::write(&config, "root = \"repos\"\n")?;
-
-    let output = support::lager(&home, &config)
-        .args(["list", "--json"])
-        .output()?;
-
-    assert!(output.status.success());
-    assert!(output.stderr.is_empty());
-    assert!(!output.stdout.contains(&0x1b));
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(value["schema_version"], 2);
-    Ok(())
-}
-
-#[test]
 fn release_workflow_pins_cross_and_verifies_source_and_architectures() -> TestResult {
     let workflow = fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),

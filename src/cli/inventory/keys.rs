@@ -623,6 +623,19 @@ mod tests {
         let slash = parse_key("/").unwrap();
         assert_eq!(bindings.action(Mode::Worktrees, slash), Some(Action::Fetch));
         assert_eq!(bindings.keys(Mode::Worktrees, Action::Filter), ["n"]);
+        let error = Bindings::load(
+            [(
+                "normal".to_owned(),
+                [("search".to_owned(), vec!["s".to_owned()])].into(),
+            )]
+            .into(),
+        )
+        .err()
+        .expect("the default of session_menu stays");
+        assert_eq!(
+            error,
+            "[inventory.keys.normal] binds s to search and to session_menu"
+        );
     }
 
     #[test]

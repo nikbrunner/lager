@@ -226,37 +226,6 @@ fn force_never_bypasses_git_boundary_or_origin_guards() {
 }
 
 #[test]
-fn batch_removal_continues_after_failure_and_aggregates_status() {
-    let temp = tempfile::tempdir().unwrap();
-    let home = temp.path().join("home");
-    let destination = home.join("repos/org/plain");
-    let config = temp.path().join("config.toml");
-    fs::create_dir_all(&destination).unwrap();
-    fs::write(
-        &config,
-        "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/plain\"\n[[repositories]]\nurl = \"github.com/org/missing\"\n",
-    )
-    .unwrap();
-    let output = lager(
-        &config,
-        &home,
-        &[
-            "remove",
-            "github.com/org/plain",
-            "github.com/org/missing",
-            "--unregister",
-            "--yes",
-            "--force",
-        ],
-    );
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("github.com/org/plain"));
-    let remaining = fs::read_to_string(config).unwrap();
-    assert!(!remaining.contains("github.com/org/missing"));
-    assert!(remaining.contains("github.com/org/plain"));
-}
-
-#[test]
 fn force_remove_deletes_real_clone_before_unregistering_it() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");

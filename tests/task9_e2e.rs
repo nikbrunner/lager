@@ -147,33 +147,6 @@ mod unix {
     }
 
     #[test]
-    fn json_keeps_unknown_config_warnings_on_stderr() -> Result<(), Box<dyn std::error::Error>> {
-        let temp = tempfile::tempdir()?;
-        let home = temp.path().join("home");
-        let cache = temp.path().join("cache");
-        let config = temp.path().join("config.toml");
-        let bin = isolated_path(temp.path())?;
-        fs::create_dir_all(home.join("repos"))?;
-        fs::write(
-            &config,
-            "root = \"repos\"\nfuture_key = \"preserve\"\n\n[[repositories]]\nurl = \"github.com/org/repo\"\n",
-        )?;
-
-        let output = run(&config, &home, &cache, &bin, &["list", "--json"])?;
-        assert!(output.status.success());
-        let document: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-        assert_eq!(document["schema_version"], 2);
-        assert_eq!(document["rows"][0]["identity"], "github.com/org/repo");
-        assert_eq!(document["rows"].as_array().unwrap().len(), 1);
-        assert!(String::from_utf8_lossy(&output.stderr).contains("future_key"));
-        // Rows carry a `warnings` key; the config warning itself stays off stdout.
-        assert!(!String::from_utf8_lossy(&output.stdout).contains("lager: warning"));
-        assert!(!String::from_utf8_lossy(&output.stdout).contains("future_key"));
-        assert!(fs::read_to_string(config)?.contains("future_key = \"preserve\""));
-        Ok(())
-    }
-
-    #[test]
     fn non_tty_add_rejects_missing_registration_before_mutation()
     -> Result<(), Box<dyn std::error::Error>> {
         let temp = tempfile::tempdir()?;
