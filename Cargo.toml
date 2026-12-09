@@ -35,3 +35,9 @@ tempfile = "3"
 [[bin]]
 name = "lager"
 path = "src/main.rs"
+
+# On macOS, debug info leaves thousands of object files per test build in
+# target/debug/deps, and macOS scans each new test binary slowly once the
+# folder holds that many. Debugging a test needs CARGO_PROFILE_TEST_DEBUG=2.
+[profile.test]
+debug = false
