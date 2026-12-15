@@ -1221,7 +1221,7 @@ A session's label is the primary checkout's directory name, such as `core`. A li
 
 Success lines go to stdout, error lines to stderr. `PATH` is the canonical checkout path. `REASON` is Rex's own first line, such as `no Rex server is running at SOCKET, and autostart is disabled`, or one of lager's: `rex is not installed`, `no Rex app connected`, `rex did not answer within 10 s`, `rex listed no session ids`.
 
-Every command that gets past its arguments asks Rex first, `list` and a `close` that finds nothing included, so with Rex unavailable each one exits `1`. An `open` or `close` without `REPOSITORY` outside a terminal fails before that and calls no Rex. Lager never starts the Rex server. `open` creates the session before it asks Rex to show it, so when showing fails the session stays and `list` shows it.
+Every command that gets past its arguments asks Rex first, `list` and a `close` that finds nothing included, so with Rex unavailable each one exits `1`. An `open` or `close` without `REPOSITORY` outside a terminal fails before that and calls no Rex. Lager never starts the Rex server. `open` creates the session before it asks Rex to show it, so when showing fails the session stays and `list` shows it. It asks the connected Rex app that owns the pane lager runs in, named by `REX_BLOCK`, else the app that connected last.
 
 `close` forgets the session, then asks Rex to end it. When Rex fails, the record comes back. Closing a session ends every program in its panes. Run from inside the session it closes, the command ends with the session, so its `Closed session` line is not seen; the session is closed and forgotten all the same.
 

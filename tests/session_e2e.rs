@@ -264,6 +264,44 @@ fn open_creates_once_and_selects_on_the_newest_connected_app() {
 }
 
 #[test]
+fn open_selects_on_the_app_that_owns_the_pane() {
+    for (owner, selected) in [
+        (Some("client:old"), "client:old"),
+        (Some("client:lost"), "client:app"),
+        (None, "client:app"),
+    ] {
+        let fixture = Fixture::new();
+        if let Some(owner) = owner {
+            fs::write(fixture.state.join("owner"), owner).unwrap();
+        }
+
+        let output = fixture
+            .command(&fixture.primary)
+            .env("REX_BLOCK", "block:pane")
+            .args(["session", "open", "."])
+            .output()
+            .unwrap();
+        assert_eq!(stderr(&output), "");
+        assert_eq!(stdout(&output), "Opened session core\n");
+        let calls = fixture.calls();
+        assert!(
+            calls.contains(&"block inspect --json -- block:pane".to_owned()),
+            "{calls:?}"
+        );
+        let selects: Vec<_> = calls
+            .iter()
+            .filter(|call| call.contains("client.perform"))
+            .collect();
+        assert_eq!(selects.len(), 1, "{calls:?}");
+        assert!(
+            selects[0].contains(&format!("\"client_id\":\"{selected}\"")),
+            "owner {owner:?}: {}",
+            selects[0]
+        );
+    }
+}
+
+#[test]
 fn open_without_an_app_fails_on_a_running_host() {
     let fixture = Fixture::new();
     fixture.mode("no-app");

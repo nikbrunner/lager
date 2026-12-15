@@ -144,7 +144,8 @@ pub fn install_fake_gh(dir: &Path) -> (PathBuf, PathBuf) {
 /// file in `$REX_STATE` switches a mode: `offline` (each refused call is also logged to
 /// `$REX_STATE/answered`), `create-fails`, `slow-create`, `hold-create` (create waits until a
 /// `release` file appears), `bad-list`, `destroy-fails`, `rename-fails`, `vanished` (destroy answers that the
-/// session is gone while the list still shows it), `no-app`.
+/// session is gone while the list still shows it), `no-app`. The file `owner` holds the client
+/// that owns every block; without it no block is found.
 #[allow(dead_code)]
 pub const FAKE_REX: &str = r##"#!/bin/sh
 printf '%s\n' "$*" >> "$REX_ARGS_LOG"
@@ -225,6 +226,13 @@ case "$1 $2 $3" in
     printf ']}\n'
     ;;
   "api call client.perform") printf '{"performed_by":"client:app"}\n' ;;
+  "block inspect --json")
+    if [ ! -e "$REX_STATE/owner" ]; then
+      printf 'Error: block target "%s" not found\n' "$5" >&2
+      exit 3
+    fi
+    printf '{"session_id":"session:pane","block":{"block_id":"%s","owner":"%s"}}\n' "$5" "$(cat "$REX_STATE/owner")"
+    ;;
   "session rename --")
     if [ -e "$REX_STATE/rename-fails" ]; then
       printf '%s\n' 'Error: stream response "control-1" failed: internal error (status=500 code=internal)' >&2

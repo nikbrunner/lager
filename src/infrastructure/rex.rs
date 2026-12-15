@@ -110,6 +110,7 @@ impl SessionHost for Rex {
     fn show(&self, id: &str) -> Result<(), HostError> {
         let clients = call("client.list", Some(json!({ "kinds": ["app"] })))
             .map_err(|failure| failure.error)?;
+        let owner = pane_owner();
         // shortcut: compares `connected_at` as RFC 3339 text, which orders correctly only while
         // all app clients share one UTC offset; parse it to an instant once that matters.
         let client = clients["clients"]
@@ -117,7 +118,12 @@ impl SessionHost for Rex {
             .into_iter()
             .flatten()
             .filter(|client| client["connection_state"].as_str() != Some("lost"))
-            .max_by_key(|client| client["connected_at"].as_str().unwrap_or_default())
+            .max_by_key(|client| {
+                (
+                    owner.is_some() && client["client_id"].as_str() == owner.as_deref(),
+                    client["connected_at"].as_str().unwrap_or_default(),
+                )
+            })
             .and_then(|client| client["client_id"].as_str())
             .ok_or_else(|| HostError::Failed("no Rex app connected".to_owned()))?;
         call(
@@ -180,6 +186,14 @@ fn call(method: &str, arguments: Option<Value>) -> Result<Value, Failure> {
     let mut args = vec!["api", "call", method];
     args.extend(arguments.as_deref());
     run(&args, None)
+}
+
+/// The client that owns the pane lager runs in, which is the app the user works in when several
+/// are connected. `None` outside Rex and for a pane without an owner.
+fn pane_owner() -> Option<String> {
+    let block = env::var("REX_BLOCK").ok()?;
+    let pane = run(&["block", "inspect", "--json", "--", &block], None).ok()?;
+    pane["block"]["owner"].as_str().map(str::to_owned)
 }
 
 /// The first `rex` on `PATH`, else a Homebrew install, else the one in `REX_BIN_DIR`, else the

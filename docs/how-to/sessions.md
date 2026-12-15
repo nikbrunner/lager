@@ -124,7 +124,7 @@ The listing shows the label, path and session id of every checkout with a live s
 
 - A running Rex server. Lager never starts it. With no server, every session command prints `error: session host unavailable: …` and exits `1`.
 - The `rex` command. Lager looks for it on `PATH`, then at `/opt/homebrew/bin/rex`, `/usr/local/bin/rex`, in `REX_BIN_DIR`, and in the Rex Server app under `~/Library/Application Support/com.superlogical.rex`. A shell with a short `PATH` still finds the bundled one.
-- A connected Rex app. `open` asks the app to select the session. Without one it prints `error: session host failed: no Rex app connected`.
-- Remote Control turned on in Rex. Rex can refuse the select while this setting is off, and it is off by default. When `open` does not switch Rex to the session, check this setting first.
+- A connected Rex app. `open` asks the app to select the session. With apps on several machines connected, it asks the one that owns the pane lager runs in, which is the app you work in. Outside Rex, or in a pane no connected app owns, it asks the app that connected last. Without one it prints `error: session host failed: no Rex app connected`.
+- Remote Control turned on in that app. Rex can refuse the select while this setting is off, and it is off by default. When `open` does not switch Rex to the session, check this setting first.
 
 `create`, `close` and `list` need only the server.
