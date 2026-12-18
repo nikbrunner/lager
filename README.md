@@ -169,11 +169,7 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo nextest run --locked --all-targets
 ```
 
-release-please cuts releases from `main` once CI passes on its tip. The release workflow builds archives
-for Linux and macOS on x86_64 and ARM64, checks the tag against the crate version
-and `lager --version`, and publishes checksums and build provenance. Before a
-release, the help text and the config, CLI and JSON references match the behavior,
-and the Cargo, Mise and archive installs work.
+Releases come from `main` through release-please. [Releases](docs/releases.md) describes the process.
 
 ## License
 
