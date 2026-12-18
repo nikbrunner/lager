@@ -178,7 +178,7 @@ Each primary checkout's linked worktrees come from its Git directory, wherever
 they sit. The repository scan leaves them out; once it has finished, a worktree
 discovery observes them in the background, and again after every refresh. Worktree
 rows are hidden at start. `t w` (Worktree rows in Toggle display) shows or hides
-them; switched on while the discovery still runs, the status line reads
+them, and a filter for open sessions or dirty rows shows them while it is ticked; switched on while the discovery still runs, the status line reads
 `Worktrees loading…` until the rows appear. A worktree observation that fails is a problem only while the rows are
 shown; hidden, it neither counts in the header nor sets the exit status. Hiding the
 rows moves the cursor from a worktree row to its repository. A shown worktree row sits directly below the repository's row: an
@@ -314,6 +314,11 @@ the popup, so the popup, the source line and the header show it. Without a
 `[session]` section, or before the session list has answered, it changes
 nothing and the status line gives the reason.
 `Ctrl+d` ticks or clears the Changes value `dirty` the same way.
+Ticking `open` or `dirty`, by key or in the popup, shows the worktree rows, so a
+worktree with a session or changes of its own is found too. Once neither is
+ticked, the rows the filter switched on are hidden again. A change with `t w`
+wins: rows switched on there outlast the filter, and rows hidden there stay
+hidden while it is ticked.
 `t` opens Toggle display, a popup of three lines, each with a fixed letter:
 `w` Worktree rows, `r` Remotes, which turns remote discovery on or off, and `a`
 Archived repositories, the archive preference, which needs Remotes and says so

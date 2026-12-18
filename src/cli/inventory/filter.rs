@@ -145,6 +145,11 @@ impl Filter {
         self.0.clear();
     }
 
+    /// Whether a ticked value looks for checkouts to act on, which linked worktrees are too.
+    pub(super) fn wants_worktrees(&self) -> bool {
+        self.0.contains(&Value::Dirty) || self.0.contains(&Value::SessionOpen)
+    }
+
     /// Session values apply only while `hosted` is known.
     pub(super) fn matches(
         &self,

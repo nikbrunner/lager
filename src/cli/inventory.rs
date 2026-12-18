@@ -201,6 +201,8 @@ struct InventorySession {
     listing: u64,
     /// Linked worktrees show as rows below their repository.
     show_worktrees: bool,
+    /// The filter switched the worktree rows on, so clearing it hides them again.
+    worktrees_by_filter: bool,
     /// The worktree discovery that follows a finished scan of this generation.
     discovery: Option<WorktreeDiscovery>,
     /// The discovery of the current generation has reported every repository.
@@ -313,6 +315,7 @@ impl InventorySession {
         );
         let mut session = Self {
             show_worktrees: false,
+            worktrees_by_filter: false,
             discovery: None,
             worktrees_ready: false,
             announce_worktrees: false,
@@ -931,6 +934,27 @@ impl InventorySession {
             }
         }
         self.announce_worktrees = self.show_worktrees && !self.worktrees_ready;
+    }
+
+    /// Ticks or clears `value` in `filter`, or clears every value without one. Worktree rows
+    /// show while the filter wants them; rows switched by hand stay as they are.
+    fn change_filter(&mut self, filter: &mut filter::Filter, value: Option<&filter::Value>) {
+        let wanted = filter.wants_worktrees();
+        match value {
+            Some(value) => filter.toggle(value),
+            None => filter.clear(),
+        }
+        if filter.wants_worktrees() == wanted {
+            return;
+        }
+        if wanted {
+            if std::mem::take(&mut self.worktrees_by_filter) {
+                self.toggle_worktrees();
+            }
+        } else if !self.show_worktrees {
+            self.toggle_worktrees();
+            self.worktrees_by_filter = true;
+        }
     }
 
     /// Worktree rows were asked for before their discovery had reported them all.
@@ -2098,16 +2122,11 @@ impl TerminalSession {
                                 selection.filtering = false;
                             }
                             Some(Action::ClearFilter) if view == View::Filter => {
-                                selection.filter.clear();
+                                session.change_filter(&mut selection.filter, None);
                             }
                             Some(Action::Toggle) if view == View::Filter => {
-                                let items = filter::items(
-                                    &report.rows,
-                                    &session.root,
-                                    session.hosted_paths(),
-                                );
-                                if let Some(item) = items.get(selection.filter_cursor) {
-                                    selection.filter.toggle(&item.value);
+                                if let Some(value) = &selection.filter_value {
+                                    session.change_filter(&mut selection.filter, Some(value));
                                 }
                             }
                             Some(
@@ -2116,20 +2135,21 @@ impl TerminalSession {
                                 | Action::PageUp
                                 | Action::PageDown),
                             ) if view == View::Filter => {
-                                let last = filter::items(
+                                let items = filter::items(
                                     &report.rows,
                                     &session.root,
                                     session.hosted_paths(),
-                                )
-                                .len()
-                                .saturating_sub(1);
+                                );
                                 selection.filter_cursor = match action {
                                     Action::Up => selection.filter_cursor.saturating_sub(1),
                                     Action::PageUp => selection.filter_cursor.saturating_sub(10),
                                     Action::Down => selection.filter_cursor + 1,
                                     _ => selection.filter_cursor + 10,
                                 }
-                                .min(last);
+                                .min(items.len().saturating_sub(1));
+                                selection.filter_value = items
+                                    .get(selection.filter_cursor)
+                                    .map(|item| item.value.clone());
                             }
                             Some(Action::Search) => selection.search = true,
                             Some(Action::ClearSearch) => selection.query.clear(),
@@ -2463,7 +2483,15 @@ impl TerminalSession {
             );
         }
         let items = filter::items(&report.rows, &session.root, session.hosted_paths());
-        selection.filter_cursor = selection.filter_cursor.min(items.len().saturating_sub(1));
+        selection.filter_cursor = items
+            .iter()
+            .position(|item| Some(&item.value) == selection.filter_value.as_ref())
+            .unwrap_or(selection.filter_cursor)
+            .min(items.len().saturating_sub(1));
+        selection.filter_value = items
+            .get(selection.filter_cursor)
+            .filter(|_| selection.filtering)
+            .map(|item| item.value.clone());
         let (filter_body, filter_line) = filter::body(
             &items,
             &selection.filter,
@@ -5543,7 +5571,9 @@ fn run_direct(
 fn root_key(session: &mut InventorySession, selection: &mut Selection, action: Action) {
     match action {
         Action::OpenSessions => match (&session.hosted, session.session_layout.is_some()) {
-            (Some(Ok(_)), _) => selection.filter.toggle(&filter::Value::SessionOpen),
+            (Some(Ok(_)), _) => {
+                session.change_filter(&mut selection.filter, Some(&filter::Value::SessionOpen));
+            }
             (Some(Err(reason)), _) => {
                 session.message = Some(format!("Open sessions unavailable: {}", escape(reason)));
             }
@@ -5559,7 +5589,9 @@ fn root_key(session: &mut InventorySession, selection: &mut Selection, action: A
                 );
             }
         },
-        Action::Dirty => selection.filter.toggle(&filter::Value::Dirty),
+        Action::Dirty => {
+            session.change_filter(&mut selection.filter, Some(&filter::Value::Dirty));
+        }
         Action::ToggleDisplay => {
             selection.toggle = Some(0);
             selection.toggle_notice = None;
@@ -6068,7 +6100,10 @@ fn toggle_display(
         return;
     }
     match letter {
-        'w' => session.toggle_worktrees(),
+        'w' => {
+            session.toggle_worktrees();
+            session.worktrees_by_filter = false;
+        }
         'r' if session.remote.enabled() => {
             selection.toggle_notice = Some(disable_remote(session, report));
         }
@@ -6838,6 +6873,8 @@ struct Selection {
     /// The Filter popup is open; its cursor counts values, headings excluded.
     filtering: bool,
     filter_cursor: usize,
+    /// The value under the popup's cursor, which stays on it while values come and go.
+    filter_value: Option<filter::Value>,
     filter_scroll: u16,
     help: bool,
     help_mode: Mode,
@@ -7730,6 +7767,7 @@ mod tests {
             farewell: None,
             listing: 0,
             show_worktrees: false,
+            worktrees_by_filter: false,
             discovery: None,
             worktrees_ready: false,
             announce_worktrees: false,

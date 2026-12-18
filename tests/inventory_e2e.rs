@@ -18161,6 +18161,120 @@ fn inventory_a_filter_kept_only_by_a_worktree_starts_the_cursor_on_that_worktree
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn inventory_ctrl_d_shows_worktree_rows_and_hides_only_those_it_switched_on() {
+    let temp = temp_dir();
+    let (home, config, _) = nested_fixture(temp.path(), "");
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "absent: └ hot"],
+                b"\x04".to_vec(),
+            ),
+            (
+                vec![
+                    "NORMAL · 1 of 1 rows · 1 worktree",
+                    "filter: dirty",
+                    "└ hot",
+                    "absent: ├ cold",
+                ],
+                b"\x04".to_vec(),
+            ),
+            (
+                vec![
+                    "NORMAL · 1 row",
+                    "absent: filter:",
+                    "absent: └ hot",
+                    "selected: core",
+                ],
+                b"twq".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row · 2 worktrees", "absent: Toggle display"],
+                b"\x04".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 of 1 rows · 1 worktree", "filter: dirty"],
+                b"\x04".to_vec(),
+            ),
+            // Switched on by hand, the rows outlast the filter.
+            (
+                vec!["NORMAL · 1 row · 2 worktrees", "absent: filter:"],
+                b"\x04".to_vec(),
+            ),
+            // Hidden by hand, they stay hidden under the filter.
+            (
+                vec!["NORMAL · 1 of 1 rows · 1 worktree", "filter: dirty"],
+                b"twq".to_vec(),
+            ),
+            (
+                vec![
+                    "NORMAL · 0 of 1 rows",
+                    "filter: dirty",
+                    "absent: Toggle display",
+                ],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+}
+
+/// The popup offers `dirty` only once the worktree rows are there, above the cursor.
+#[cfg(unix)]
+#[test]
+fn inventory_filter_popup_keeps_its_cursor_when_a_tick_shows_worktree_rows() {
+    let temp = temp_dir();
+    let (home, config, _) = nested_fixture(temp.path(), SESSION_SECTION);
+    let (mut command, _) = session_tui(temp.path(), &home, &config);
+    run_inventory_pty_with_exit(
+        &mut command,
+        &[(
+            vec!["NORMAL · 1 row", "absent: Scanning", "selected: core"],
+            b"\r".to_vec(),
+        )],
+        32,
+        132,
+        0,
+        |_| {},
+    );
+
+    let (mut command, _) = session_tui(temp.path(), &home, &config);
+    run_inventory_pty_actions(
+        &mut command,
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "pair: ● core"],
+                b"f".to_vec(),
+            ),
+            (
+                vec!["pair: clean 1", "pair: open 1", "absent: dirty"],
+                b"jjj ".to_vec(),
+            ),
+            (
+                vec![
+                    "filter: session open",
+                    "pair: dirty 1",
+                    "pair: none 2",
+                    "> [x] open",
+                ],
+                b" ".to_vec(),
+            ),
+            (
+                vec!["absent: filter:", "absent: dirty", "> [ ] open"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: └ hot"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+}
+
 /// A `git` whose `status` fails in a linked worktree.
 #[cfg(unix)]
 fn failing_worktree_status_git(tools: &std::path::Path) {
@@ -19770,7 +19884,19 @@ fn inventory_enter_on_a_worktree_row_opens_its_own_session_and_marks_that_row() 
     let transcript = run_inventory_pty_with_exit(
         &mut command,
         &[
-            (vec!["NORMAL · 1 row", "absent: Scanning"], b"twq".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"f".to_vec()),
+            // The popup counts sessions once the session list has answered.
+            (vec!["pair: none 1"], b"\x1b".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: none 1"], b"\x13".to_vec()),
+            // Ctrl+s finds the worktree's session while worktree rows are off.
+            (
+                vec!["NORMAL · 1 of 1 rows · 1 worktree", "● └ cold"],
+                b"\x13".to_vec(),
+            ),
+            (
+                vec!["NORMAL · 1 row", "absent: filter:", "absent: └ cold"],
+                b"twq".to_vec(),
+            ),
             (
                 vec![
                     "NORMAL · 1 row · 2 worktrees",
