@@ -550,6 +550,22 @@ impl InventorySession {
         matches!(self.hosted, Some(Ok(_))).then_some(&self.hosted_rows)
     }
 
+    /// The path the scan lists the checkout at `path` under; a symlink can make the two differ.
+    fn scanned_path(&self, path: &Path) -> PathBuf {
+        let canonical = std::fs::canonicalize(path).ok();
+        self.scan
+            .checkouts
+            .iter()
+            .flat_map(|checkout| {
+                std::iter::once(&checkout.path).chain(checkout.worktrees.iter().map(|w| &w.path))
+            })
+            .find(|known| {
+                known.as_path() == path
+                    || canonical.is_some() && std::fs::canonicalize(known).ok() == canonical
+            })
+            .map_or_else(|| path.to_owned(), Clone::clone)
+    }
+
     /// Observes the checkout at `path` again, in place of a scan of every row. A linked worktree
     /// is observed alone; a checkout's worktrees are observed again only while they are shown.
     fn reprobe(&mut self, path: &Path) {
@@ -1600,10 +1616,12 @@ impl TerminalSession {
                 session.worker.cancel();
                 return code;
             }
-            if let Some(path) = session.lazygit.take()
-                && let Some(code) = self.run_lazygit(session, &path, interrupted)
-            {
-                return code;
+            let mut rechecked = false;
+            if let Some(path) = session.lazygit.take() {
+                if let Some(code) = self.run_lazygit(session, &path, interrupted) {
+                    return code;
+                }
+                rechecked = selection.delete.is_some();
             }
             session.receive_events();
             if session.farewell.is_some() && !session.job_running() && !session.github.shown() {
@@ -1678,6 +1696,9 @@ impl TerminalSession {
             let visible_rows = visible.rows;
             selection.best = visible.best;
             selection.reconcile(&visible_rows, session.complete);
+            if rechecked {
+                delete::recheck(session, &mut selection, &report, &visible_rows);
+            }
             // A confirmation is answered only by keys typed once it is on screen.
             if matches!(
                 selection.view(),
@@ -4123,6 +4144,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 ),
                 popup(single_in(Mode::Popup, Accept), "choose", &[Accept]),
                 popup(single_in(Mode::Popup, Toggle), "tick", &[Toggle]),
+                popup("g".to_owned(), DELETE_LAZYGIT, &[]),
                 popup("y".to_owned(), DELETE_ANYWAY, &[]),
                 popup(single_in(Mode::Popup, Cancel), "close", &[Cancel]),
                 popup(help_quit_in(Mode::Popup), "help / quit", &[Help, Quit]),
@@ -4270,6 +4292,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
             entry(pair(PageUp, PageDown), "scroll", &[PageUp, PageDown]),
             entry(single(Accept), "choose", &[Accept]),
             entry(single(Toggle), "tick", &[Toggle]),
+            entry("g".to_owned(), DELETE_LAZYGIT, &[]),
             entry("y".to_owned(), DELETE_ANYWAY, &[]),
             entry(single(Cancel), "close", &[Cancel]),
             entry(help_quit(), "help / quit", &[Help, Quit]),
@@ -4422,6 +4445,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
 }
 
 /// What the session key does in a worktree's plan.
+const DELETE_LAZYGIT: &str = "Delete question: open lazygit";
 const DELETE_ANYWAY: &str = "Delete question: delete anyway";
 const SESSION_TICK: &str = "plan: open the session after";
 
@@ -6051,6 +6075,8 @@ fn popup_letters() -> Vec<char> {
         .map(|(letter, _)| *letter)
         .chain(CopyField::ALL.map(yank_letter))
         .chain(github::Item::ALL.map(github::Item::letter))
+        // The lazygit line of the Delete question.
+        .chain(['g'])
         .chain(
             session_menu::Item::ALL
                 .into_iter()

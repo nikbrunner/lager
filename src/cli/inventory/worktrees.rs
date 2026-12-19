@@ -783,7 +783,7 @@ fn refusal_reason(popup: &Popup, here: &str, refusal: CheckOutError) -> String {
 }
 
 /// The most unmerged commits the Delete popup lists; the count covers them all.
-const SHOWN_COMMITS: usize = 200;
+pub(super) const SHOWN_COMMITS: usize = 200;
 
 /// The selected branch as the Delete popup confirms it, or why it cannot be deleted.
 fn branch_target(popup: &Popup) -> Option<Result<BranchDeletion, String>> {
@@ -817,6 +817,13 @@ pub(super) fn delete_branch(
 ) {
     selection.behind_job = selection.worktrees.take();
     super::github::delete_branch(session, selection, target);
+}
+
+/// Reads the open tabs again, after something outside them changed a worktree or a branch.
+pub(super) fn reload(selection: &mut Selection) {
+    if let Some(popup) = selection.worktrees.as_mut() {
+        popup.reload();
+    }
 }
 
 /// Shows the tabs a branch delete hid, read again.

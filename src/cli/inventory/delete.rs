@@ -21,9 +21,9 @@ use super::{
     removal_notes, rows_hint, short_names, start_batch, tint, unlisted_target, warn,
 };
 use crate::application::batch::{self, Batch, BatchAction, BatchTarget, Eligibility};
-use crate::application::branches::BranchDeletion;
+use crate::application::branches::{self, BranchDeletion, DeletionError};
 use crate::application::git_dir;
-use crate::application::ports::Visibility;
+use crate::application::ports::{ToolInspector, Visibility};
 use crate::application::remote;
 use crate::application::warehouse;
 use crate::application::worktrees::{self, RemovalInspection};
@@ -32,6 +32,7 @@ use crate::domain::config::RemoteAction;
 use crate::domain::repository::RepositoryRef;
 use crate::infrastructure::filesystem::Filesystem;
 use crate::infrastructure::git::NativeGit;
+use crate::infrastructure::tools::NativeTools;
 use crate::presentation::escape;
 
 /// A place the repository exists, one tick of the popup.
@@ -103,11 +104,14 @@ pub(super) struct Delete {
     /// The width, page and scroll limit `scroll` and `seen` count rows in.
     layout: (u16, u16, u16),
     branch: Option<BranchDeletion>,
+    /// The checkout lazygit opens in from the question, and whether lazygit is installed.
+    lazygit: Option<(PathBuf, bool)>,
 }
 
 /// A line of the question.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
+    Lazygit,
     Delete,
 }
 
@@ -166,9 +170,52 @@ impl Delete {
                 .any(|target| git_dir::needs_consent(&target.removal.losses))
     }
 
+    /// What is ticked deletes some local work, ignored files included.
+    fn loses_work(&self) -> bool {
+        if let Some(target) = &self.branch {
+            return !target.commits.is_empty();
+        }
+        if self.ticked(Place::Worktree) {
+            return self.worktree.as_ref().is_some_and(RemovalInspection::lossy);
+        }
+        if self.naming() {
+            return self.github_checkout().is_some_and(|(_, checkout)| {
+                checkout.as_ref().map_or(true, |losses| !losses.is_empty())
+            });
+        }
+        self.ticked(Place::Checkout)
+            && self
+                .batch
+                .iter()
+                .flat_map(|batch| &batch.targets)
+                .filter(|target| target.blocked.is_none())
+                .any(|target| !target.removal.losses.is_empty())
+    }
+
+    /// The one checkout lazygit can look at before the losses are accepted; marked rows have none.
+    fn lazygit_path(&self) -> Option<PathBuf> {
+        if let Some(target) = &self.branch {
+            return Some(target.checkout.clone());
+        }
+        if self.ticked(Place::Worktree) {
+            return self
+                .worktree
+                .as_ref()
+                .map(|inspection| inspection.path.clone());
+        }
+        if self.naming() {
+            return self.github_checkout().map(|(path, _)| path.clone());
+        }
+        let target = self.batch.as_ref()?.targets.first();
+        target
+            .filter(|_| self.ticked(Place::Checkout) && !self.marked)
+            .and_then(|target| target.path.clone())
+    }
+
     /// The lines of the question.
     fn choices(&self) -> Vec<Choice> {
-        vec![Choice::Delete]
+        let lazygit = self.lazygit.is_some().then_some(Choice::Lazygit);
+        lazygit.into_iter().chain([Choice::Delete]).collect()
     }
 
     fn last(&self) -> usize {
@@ -466,6 +513,7 @@ pub(super) fn open(
         seen: 0,
         layout: (0, 0, 0),
         branch: None,
+        lazygit: None,
     });
 }
 
@@ -506,6 +554,7 @@ pub(super) fn open_branch(
         seen: 0,
         layout: (0, 0, 0),
         branch: Some(target),
+        lazygit: None,
     });
 }
 
@@ -580,6 +629,7 @@ pub(super) fn open_worktree(
         seen: 0,
         layout: (0, 0, 0),
         branch: None,
+        lazygit: None,
     });
 }
 
@@ -643,16 +693,21 @@ pub(super) fn key(
         }
         Some(Action::Toggle) if open.asking => {}
         Some(Action::Toggle) => toggle(session, selection, report, visible_rows),
-        Some(Action::Accept) if open.asking => {
-            if open.choices().get(open.choice) == Some(&Choice::Delete) {
+        Some(Action::Accept) if open.asking => match open.choices().get(open.choice) {
+            Some(Choice::Delete) => {
                 return confirm(session, selection, report, visible_rows, limit, readable);
             }
-        }
+            Some(Choice::Lazygit) => open_lazygit(session, selection),
+            None => {}
+        },
         Some(Action::Accept) if !readable => session.message = Some(TOO_SMALL.to_owned()),
         Some(Action::Accept) => return accept(session, selection, report, visible_rows, false),
         None if open.asking => {
             if key.modifiers.is_empty() && key.code == KeyCode::Char('y') {
                 return confirm(session, selection, report, visible_rows, limit, readable);
+            }
+            if key.modifiers.is_empty() && key.code == KeyCode::Char('g') {
+                open_lazygit(session, selection);
             }
         }
         None if open.naming() => open.name.edit(key),
@@ -688,13 +743,127 @@ fn confirm(
     None
 }
 
+/// Starts lazygit in the checkout the question is about; the inventory checks everything again
+/// when it returns.
+fn open_lazygit(session: &mut InventorySession, selection: &Selection) {
+    match selection
+        .delete
+        .as_ref()
+        .and_then(|open| open.lazygit.as_ref())
+    {
+        Some((path, true)) => session.lazygit = Some(session.scanned_path(path)),
+        Some((_, false)) => session.message = Some("lazygit not found on PATH".to_owned()),
+        None => {}
+    }
+}
+
+/// Reads again everything the popup inspected, after lazygit may have changed it. Nothing the
+/// question showed or the user scrolled through carries over. The popup returns to its ticks when
+/// nothing needs a yes any more, asks again with the new list otherwise, and closes with a line
+/// when its worktree or branch is gone.
+pub(super) fn recheck(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    report: &InventoryReport,
+    visible_rows: &[&model::InventoryRow],
+) {
+    let Some(open) = selection.delete.as_mut() else {
+        return;
+    };
+    let gone = if let Some(previous) = open.branch.clone() {
+        match branches::recount(&NativeGit, &previous) {
+            Ok(mut now) => {
+                now.commits.truncate(super::worktrees::SHOWN_COMMITS);
+                open.branch = Some(now);
+                None
+            }
+            Err(DeletionError::CheckedOut(path)) => Some(format!(
+                "! Delete: {} is checked out in {}",
+                escape(previous.listed()),
+                home_relative(&path, &session.home)
+            )),
+            Err(DeletionError::Uncounted(reason)) => {
+                Some(format!("Delete unavailable: {}", escape(reason)))
+            }
+        }
+    } else if let Some(previous) = open.worktree.clone() {
+        let now = worktrees::inspect_removal(
+            &NativeGit,
+            &Filesystem,
+            &previous.path,
+            previous.primary.as_deref(),
+            previous.command.as_deref(),
+        );
+        match now.blockers.first() {
+            Some(blocker) => Some(format!("Delete unavailable: {}", escape(&blocker.message))),
+            None => {
+                open.worktree = Some(now);
+                None
+            }
+        }
+    } else {
+        if open.batch.is_some() {
+            let action = if open.ticked(Place::Registration) {
+                BatchAction::RemoveUnregister
+            } else {
+                BatchAction::Remove
+            };
+            open.batch = Some(freeze(session, report, visible_rows, &open.keys, action));
+        }
+        if let Some((reference, _)) = open.github.take() {
+            let checkout = github::checkout(session, &reference);
+            open.github = Some((reference, checkout));
+        }
+        None
+    };
+    if gone.is_some() {
+        selection.delete = None;
+        super::worktrees::reload(selection);
+        session.message = gone;
+        return;
+    }
+    open.asking = false;
+    open.scroll = 0;
+    open.seen = 0;
+    let (asks, lost) = (open.needs_consent(), open.loses_work());
+    // A blocked target may still hold work the losses do not list.
+    let blocked = !open.naming()
+        && open.ticked(Place::Checkout)
+        && open
+            .batch
+            .iter()
+            .flat_map(|batch| &batch.targets)
+            .any(|target| target.blocked.is_some());
+    let status = match (asks || blocked, lost) {
+        (true, _) => "Checked again after lazygit",
+        (false, true) => "Checked again after lazygit · only ignored files left",
+        (false, false) => "Checked again after lazygit · no local losses left",
+    };
+    session.message = Some(match session.message.take() {
+        Some(message) => format!("{message} · {status}"),
+        None => status.to_owned(),
+    });
+    selection.preview_fresh = true;
+    if asks {
+        ask(selection);
+    }
+}
+
 /// Opens the question about the losses.
 fn ask(selection: &mut Selection) {
     if let Some(open) = selection.delete.as_mut() {
         open.asking = true;
         open.scroll = 0;
         open.seen = 0;
-        open.choice = open.choices().len();
+        open.lazygit = open
+            .lazygit_path()
+            .map(|path| (path, NativeTools.command_available("lazygit")));
+        // The selection starts on lazygit, so a second Enter never deletes.
+        open.choice = if open.lazygit.is_some() {
+            0
+        } else {
+            open.choices().len()
+        };
         // Keys typed before the question is drawn never answer it.
         selection.preview_fresh = true;
     }
@@ -1032,10 +1201,20 @@ fn sections(
             .into_iter()
             .enumerate()
             .map(|(index, choice)| {
-                let label = match choice {
-                    Choice::Delete => "y  Delete anyway",
+                let (label, unavailable) = match (choice, &open.lazygit) {
+                    (Choice::Lazygit, Some((_, false))) => {
+                        ("g  Open lazygit", "lazygit not found on PATH")
+                    }
+                    (Choice::Lazygit, _) => ("g  Open lazygit", ""),
+                    (Choice::Delete, _) => ("y  Delete anyway", ""),
                 };
-                choice_line(label, "", true, index == open.choice, columns)
+                choice_line(
+                    label,
+                    unavailable,
+                    unavailable.is_empty(),
+                    index == open.choice,
+                    columns,
+                )
             })
             .collect()
     } else {

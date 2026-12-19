@@ -687,17 +687,31 @@ the visible list.
 
 Losses that need a yes are every loss except ignored files alone. With them,
 Enter opens the question, a screen of its own with the title `loses local work`:
-the losses again under `LOSSES`, then `y  Delete anyway`, and the footer `j/k
-select · Enter choose · Esc back`. The question works for a checkout, for marked
-rows, for GitHub with a checkout, for a worktree and for a branch with commits
-nothing else holds. `y`, or Enter on that line, deletes exactly the losses
-listed. Until the list has been paged to its end, `y` does nothing and the
-status line reads `Scroll through every loss before deleting`. No line is
-selected when the question opens, so a second Enter deletes nothing, and keys
-typed before the question is drawn are discarded. Esc goes back to the ticks,
-with the ticks and the typed name as they were. With marks, `y` runs the eligible
-targets one after another, and Enter does when no loss needs a yes; blocked
-targets are reported as `BLOCKED` and the others go on.
+the losses again under `LOSSES`, then `g  Open lazygit` and `y  Delete anyway`,
+and the footer `j/k select · Enter choose · Esc back`. The question works for a
+checkout, for marked rows, for GitHub with a checkout, for a worktree and for a
+branch with commits nothing else holds. `y`, or Enter on that line, deletes
+exactly the losses listed. Until the list has been paged to its end, `y` does
+nothing and the status line reads `Scroll through every loss before deleting`.
+The selection starts on lazygit, so a second Enter never deletes, and keys typed
+before the question is drawn are discarded. Esc goes back to the ticks, with the
+ticks and the typed name as they were. With marks, `y` runs the eligible targets
+one after another, and Enter does when no loss needs a yes; blocked targets are
+reported as `BLOCKED` and the others go on.
+
+`g`, or Enter on that line, opens lazygit in the checkout, the worktree, or the
+repository of the branch. Marked rows have no lazygit line, since it opens one
+checkout. Without lazygit on `PATH` the line is dim and reads `lazygit not found
+on PATH`, and `g` and Enter on it change nothing. When lazygit exits, everything
+the popup inspected is read again, and nothing confirmed before carries over:
+the losses, the GitHub repository's checkout, the worktree's blockers and the
+branch's commits. With nothing left that needs a yes the popup returns to its
+ticks and the typed name, and the status line reads `Checked again after lazygit
+· no local losses left`, or `· only ignored files left`; Enter deletes. A checkout
+that lazygit left blocked reads plain `Checked again after lazygit`, since work may
+remain that the losses do not list. With
+losses left the question opens again with the new list. A worktree or branch that
+is gone closes the popup with a line that says so.
 GitHub runs the same delete as `remove --remote`: ticking it ticks Checkout and
 Registration too, which stay ticked while GitHub is, and the popup adds a field to
 type the repository's name, `owner/name`. Enter is refused with `! Delete: the

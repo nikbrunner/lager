@@ -3671,12 +3671,12 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "PageUp/PageDown        scroll",
             "Enter                  choose",
             "Space                  tick",
+            "g                      Delete question: open lazygit",
             "y                      Delete question: delete anyway",
             "Esc/q                  close",
             "? / Ctrl+q             help / quit",
             "",
             "Batch progress",
-            "Esc           cancel",
         ],
         "{screen}"
     );
@@ -6004,6 +6004,7 @@ fn inventory_help_scrolls_to_every_group_and_the_keyless_actions_at_80_columns()
                 vec![
                     "pair: Space tick",
                     "Batch progress",
+                    "pair: Esc cancel",
                     "pair: Enter/Esc/q close",
                     "absent: Inventory",
                     "absent: No default key",
@@ -8911,7 +8912,12 @@ fn inventory_remove_only_asks_once_then_continues_past_blocked_targets_and_keeps
                 b"\r".to_vec(),
             ),
             (
-                vec!["loses local work", "LOSS ACKNOWLEDGMENT REQUIRED draft"],
+                vec![
+                    "loses local work",
+                    "LOSS ACKNOWLEDGMENT REQUIRED draft",
+                    "pair: y Delete",
+                    "absent: Open lazygit",
+                ],
                 b"y".to_vec(),
             ),
             (
@@ -19621,7 +19627,7 @@ fn inventory_branch_delete_counts_a_loss_as_shown_only_at_the_layout_it_was_show
                 vec!["loses local work", "more lines", "pair: y Delete"],
                 b"\x1b[6~\x1b[6~\x1b[6~\x1b[6~".to_vec(),
             ),
-            (vec!["loses local work", "… 5 more lines"], b"y".to_vec()),
+            (vec!["loses local work", "… 10 more lines"], b"y".to_vec()),
             (
                 vec![
                     "Scroll through every loss before deleting · PageDown",
@@ -19686,14 +19692,11 @@ fn inventory_branch_delete_shows_the_new_layout_before_a_page_key_after_a_resize
                 vec!["loses local work", "more lines", "pair: y Delete"],
                 b"\x1b[6~\x1b[6~\x1b[6~".to_vec(),
             ),
-            (vec!["loses local work", "… 76 more lines"], Vec::new()),
-            // The resize leaves the end of the list on screen. The page key typed first only
-            // starts counting again from the top, which is drawn next.
+            (vec!["loses local work", "… 80 more lines"], Vec::new()),
+            // The resize leaves the old scroll on screen. The page key typed first only starts
+            // counting again from the top, which is drawn next.
             (
-                vec![
-                    "loses local work",
-                    "spike step 1: the quick brown fox jumps over the lazy dog",
-                ],
+                vec!["loses local work", "… 4 more lines"],
                 b"\x1b[6~".to_vec(),
             ),
             (vec!["spike step 60:", "more lines"], b"\x1b[6~".to_vec()),
@@ -22807,5 +22810,400 @@ fn inventory_kept_catalogs_show_at_once_on_a_remote_launch_and_never_fetch_with_
     assert_eq!(
         (fixture.gh_requests(), fixture.bitbucket.requests()),
         (4, 4)
+    );
+}
+
+/// A `draft` checkout with a modified tracked file and an untracked one, and a lazygit that
+/// runs `script` there after logging the directory it was started in.
+#[cfg(unix)]
+fn lazygit_question_fixture(
+    temp: &std::path::Path,
+    script: &str,
+) -> (
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let home = temp.join("home");
+    let config = temp.join("config.toml");
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    let draft = home.join("repos/org/draft");
+    tracked_repo(&draft, "git@github.com:org/draft.git");
+    fs::write(draft.join("README"), "modified\n").unwrap();
+    fs::write(draft.join("notes"), "untracked\n").unwrap();
+    let tools = temp.join("tools");
+    let log = temp.join("lazygit.log");
+    desktop_stubs(
+        &tools,
+        &["lazygit"],
+        &format!("pwd -P >> {}\n{script}", shell_word(&log)),
+    );
+    (home, config, draft, tools, log)
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_question_opens_lazygit_and_returns_to_the_ticks_when_nothing_is_lost() {
+    let temp = temp_dir();
+    let (home, config, draft, tools, log) =
+        lazygit_question_fixture(temp.path(), "git checkout -q -- README\ngit clean -fq");
+
+    let started_in = format!("{}\n", fs::canonicalize(&draft).unwrap().display());
+    run_inventory_pty_actions(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"d".to_vec()),
+            (
+                vec!["Delete · draft", "[x] Checkout", "LOSSES"],
+                b"\r".to_vec(),
+            ),
+            // The selection starts on lazygit; y stays below it.
+            (
+                vec![
+                    "loses local work",
+                    "pair: g Open",
+                    "pair: y Delete",
+                    "absent: lazygit not found",
+                ],
+                b"g".to_vec(),
+            ),
+            (
+                vec![
+                    "Checked again after lazygit · no local losses left",
+                    "Delete · draft",
+                    "[x] Checkout",
+                    "absent: loses local work",
+                    "absent: LOSSES",
+                    "Space tick · Enter delete · Esc cancel",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Batch / Remove only", "pair: SUCCEEDED draft"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(fs::read_to_string(&log).unwrap(), started_in);
+    assert!(!draft.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_question_asks_again_with_the_new_list_when_lazygit_leaves_losses() {
+    let temp = temp_dir();
+    let (home, config, draft, tools, _) = lazygit_question_fixture(
+        temp.path(),
+        "git checkout -q -- README\ngit clean -fq\nprintf 'new\\n' > extra",
+    );
+
+    run_inventory_pty_actions(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"d".to_vec()),
+            (
+                vec![
+                    "Delete · draft",
+                    "  - unstaged changes",
+                    "  - untracked files",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["loses local work", "pair: g Open"], b"g".to_vec()),
+            // Nothing the first question showed carries over: the new list is a new question.
+            (
+                vec![
+                    "Checked again after lazygit",
+                    "loses local work",
+                    "  - untracked files",
+                    "absent: unstaged changes",
+                    "pair: g Open",
+                    "pair: y Delete",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["[x] Checkout", "absent: loses local work"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert!(draft.join("extra").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_question_does_not_claim_the_work_is_gone_when_lazygit_leaves_a_blocked_checkout() {
+    let temp = temp_dir();
+    let (home, config, draft, tools, _) = lazygit_question_fixture(
+        temp.path(),
+        "git checkout -q -- README\ngit clean -fq\ngit worktree add -q --detach ../draft.linked",
+    );
+
+    run_inventory_pty_actions(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"d".to_vec()),
+            (vec!["Delete · draft", "[x] Checkout"], b"\r".to_vec()),
+            (vec!["loses local work", "pair: g Open"], b"g".to_vec()),
+            (
+                vec![
+                    "Checked again after lazygit",
+                    "[x] Checkout",
+                    "BLOCKED",
+                    "absent: no local losses left",
+                    "absent: loses local work",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Delete unavailable:", "absent: Batch /"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert!(draft.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_question_dims_the_lazygit_line_without_lazygit_and_deletes_nothing() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let config = temp.path().join("config.toml");
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    let draft = home.join("repos/org/draft");
+    tracked_repo(&draft, "git@github.com:org/draft.git");
+    fs::write(draft.join("notes"), "untracked\n").unwrap();
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"d".to_vec()),
+            (vec!["Delete · draft", "[x] Checkout"], b"\r".to_vec()),
+            (
+                vec![
+                    "loses local work",
+                    "pair: g Open",
+                    "lazygit not found on PATH",
+                    "pair: y Delete",
+                ],
+                b"\r".to_vec(),
+            ),
+            // Enter and g on the dimmed line change nothing.
+            (
+                vec!["lazygit not found on PATH", "absent: Batch /"],
+                b"g".to_vec(),
+            ),
+            (
+                vec!["loses local work", "absent: Batch /"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["[x] Checkout", "absent: loses local work"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Delete cancelled · nothing changed", "absent: Delete ·"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+    );
+    assert!(draft.join("notes").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_github_question_returns_to_the_name_field_after_lazygit_cleans_the_checkout() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n",
+    );
+    fs::write(fixture.state.join("scopes"), "repo, delete_repo").unwrap();
+    let checkout = fixture.checkout("demo");
+    fs::write(checkout.join("notes"), "untracked\n").unwrap();
+    desktop_stubs(&fixture.bin, &["lazygit"], "git clean -fq");
+
+    run_inventory_pty_actions(
+        &mut fixture.command(),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: demo"],
+                b"d".to_vec(),
+            ),
+            (vec!["[ ] GitHub", "LOSSES"], b"jj ".to_vec()),
+            (
+                vec!["[x] GitHub", "Type org/demo to confirm"],
+                b"org/demo\r".to_vec(),
+            ),
+            (
+                vec![
+                    "loses local work",
+                    "org/demo on GitHub, permanently",
+                    "  - untracked files",
+                    "pair: g Open",
+                ],
+                b"g".to_vec(),
+            ),
+            // The typed name stays; GitHub is the only loss left, and the name confirms it.
+            (
+                vec![
+                    "Checked again after lazygit · no local losses left",
+                    "[x] GitHub",
+                    "Type org/demo to confirm",
+                    "org/demo on GitHub, permanently",
+                    "absent: untracked files",
+                    "absent: loses local work",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "org/demo: deleted remote, removed, unregistered",
+                    "RESULTS ·",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Delete ·"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(
+        fixture
+            .calls()
+            .contains(&"github.com repo delete org/demo --yes".to_owned())
+    );
+    assert!(!checkout.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_worktree_question_closes_the_popup_when_lazygit_removes_the_worktree() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    let draft = dirty_worktree(&core);
+    let tools = temp.path().join("tools");
+    desktop_stubs(
+        &tools,
+        &["lazygit"],
+        &format!(
+            "wt=$(pwd -P)\ncd /\ngit -C {} worktree remove --force \"$wt\"",
+            shell_word(&core)
+        ),
+    );
+
+    run_inventory_pty_actions(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"w".to_vec()),
+            (
+                vec!["pair: ~/repos/org/core.worktrees/draft draft"],
+                b"jd".to_vec(),
+            ),
+            (LOSS_CONFIRMATION.to_vec(), b"\r".to_vec()),
+            (vec!["loses local work", "pair: g Open"], b"g".to_vec()),
+            (
+                vec!["Delete unavailable: path is absent", "absent: Delete ·"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(!draft.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_question_returns_to_the_branch_popup_when_lazygit_merges_the_branch() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "spike"]);
+    commit_on_branch(&core, "spike", "spike: first sketch");
+    let tools = temp.path().join("tools");
+    desktop_stubs(&tools, &["lazygit"], "git merge -q --ff-only spike");
+
+    run_inventory_pty_actions(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "spike"], b"/spike\rd".to_vec()),
+            (vec!["Delete branch · core", "NOT MERGED"], b"\r".to_vec()),
+            (
+                vec!["loses local work", "spike: first sketch", "pair: g Open"],
+                b"g".to_vec(),
+            ),
+            (
+                vec![
+                    "Checked again after lazygit · no local losses left",
+                    "Delete branch · core",
+                    "absent: NOT MERGED",
+                    "absent: loses local work",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Deleted branch spike", "✓ delete spike  deleted"],
+                b"\r".to_vec(),
+            ),
+            (vec!["[Local]", "absent: Delete branch"], b"\x1b".to_vec()),
+            (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert_eq!(git_stdout(&core, &["branch", "--list", "spike"]), "");
+    assert_eq!(
+        git_stdout(&core, &["log", "-1", "--format=%s", "main"]),
+        "spike: first sketch"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_branch_question_closes_the_popup_when_lazygit_deletes_the_branch() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "spike"]);
+    commit_on_branch(&core, "spike", "spike: first sketch");
+    let tools = temp.path().join("tools");
+    desktop_stubs(&tools, &["lazygit"], "git branch -q -D spike");
+
+    run_inventory_pty_actions(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "spike"], b"/spike\rd".to_vec()),
+            (vec!["Delete branch · core", "NOT MERGED"], b"\r".to_vec()),
+            (vec!["loses local work", "pair: g Open"], b"g".to_vec()),
+            (
+                vec!["Delete unavailable: spike is gone", "absent: Delete branch"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
+        ],
+        32,
+        132,
     );
 }

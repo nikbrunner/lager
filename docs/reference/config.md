@@ -273,8 +273,8 @@ and `d` closes it. Show session, the line marked `↵`, has no letter: accept ru
 it while it is selected, which it is when the popup opens on an open session.
 The Rename field takes the input settings.
 
-The question of the Delete popup has the fixed letter `y`, which deletes. The
-fixed letters of these popups take no popup binding: a key map that
+The question of the Delete popup has the fixed letters `g`, which opens lazygit,
+and `y`, which deletes. The fixed letters of these popups take no popup binding: a key map that
 binds one of them in `[inventory.keys.popup]` fails to load, such as
 `[inventory.keys.popup] binds y to accept and to a fixed popup letter`.
 

@@ -645,6 +645,10 @@ mod tests {
                 "[inventory.keys.popup] binds y to accept and to a fixed popup letter",
             ),
             (
+                "[inventory.keys.popup]\naccept = [\"g\"]",
+                "[inventory.keys.popup] binds g to accept and to a fixed popup letter",
+            ),
+            (
                 "[inventory.keys.menu]\naccept = [\"Enter\"]",
                 "unknown inventory key mode `menu`",
             ),

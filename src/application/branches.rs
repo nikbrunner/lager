@@ -189,6 +189,47 @@ pub fn deletion<G: WorktreeGit + BranchGit>(
     })
 }
 
+/// Counts what deleting the branch of `previous` loses as the branch is now, in the same working
+/// tree.
+pub fn recount<G: WorktreeGit + BranchGit>(
+    git: &G,
+    previous: &BranchDeletion,
+) -> Result<BranchDeletion, DeletionError> {
+    let BranchDeletion {
+        checkout,
+        name,
+        remote,
+        ..
+    } = previous;
+    if remote.is_none() {
+        let held = format!("refs/heads/{name}");
+        let entries = git
+            .entries(checkout)
+            .map_err(|fault| DeletionError::Uncounted(fault.error))?;
+        if let Some(entry) = entries
+            .iter()
+            .find(|entry| entry.branch.as_deref() == Some(held.as_str()))
+        {
+            return Err(DeletionError::CheckedOut(entry.path.clone()));
+        }
+    }
+    let tip = match remote {
+        Some(remote) => format!("refs/remotes/{remote}/{name}"),
+        None => format!("refs/heads/{name}"),
+    };
+    let commit = git
+        .commit(checkout, &tip)
+        .ok_or_else(|| DeletionError::Uncounted(format!("{} is gone", previous.listed())))?;
+    let commits = held_alone(git, checkout, remote.as_deref(), name, &commit)
+        .map_err(DeletionError::Uncounted)?;
+    Ok(BranchDeletion {
+        commit,
+        count: commits.len(),
+        commits,
+        ..previous.clone()
+    })
+}
+
 /// Why a confirmed delete did not delete.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeleteError {
