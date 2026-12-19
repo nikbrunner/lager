@@ -93,8 +93,8 @@ gh pr merge <number> --squash
 
 The merge runs CI on `main`, and when it passes, `release.yml` starts. release-please tags
 `v<version>` and creates the GitHub Release with the PR description as its notes. The workflow then
-checks the tag against the crate version, builds the archives for Linux and macOS on x86_64 and
-ARM64, and attaches them with `SHA256SUMS` and build provenance, keeping the notes.
+checks the tag against the crate version, builds the archives for Linux on x86_64 and macOS on Apple
+silicon, and attaches them with `SHA256SUMS` and build provenance, keeping the notes.
 
 ## Verify
 

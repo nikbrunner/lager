@@ -12,7 +12,7 @@ A version line means lager is installed. When `lager skill` still fails, the ins
 
 ## Install
 
-Pick the first route that fits the user's machine. Lager runs on Linux and macOS, on x86_64 and ARM64, and needs Git.
+Pick the first route that fits the user's machine. Lager runs on Linux and macOS and needs Git. Mise and the release archive cover Linux on x86_64 and Macs with Apple silicon; Cargo builds it on other machines.
 
 | Route | Command |
 | --- | --- |

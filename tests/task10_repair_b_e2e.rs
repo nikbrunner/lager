@@ -65,22 +65,17 @@ fn flag_driven_register_preserves_the_exact_hook_command() -> TestResult {
 }
 
 #[test]
-fn release_workflow_pins_cross_and_verifies_source_and_architectures() -> TestResult {
+fn release_workflow_verifies_source_and_starts_each_binary() -> TestResult {
     let workflow = fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/.github/workflows/release.yml"
     ))?;
-    assert!(workflow.contains("--rev 88f49ff79e777bef6d3564531636ee4d3cc2f8d2 --locked"));
-    assert!(!workflow.contains("--tag v0.2.5"));
     for proof in [
         "git describe --tags --exact-match HEAD",
         "cargo metadata --locked --no-deps",
         "cargo run --locked --quiet -- --version",
         "gh release upload \"$tag\" dist/* --clobber --repo \"$GITHUB_REPOSITORY\"",
-        "aarch64-apple-darwin) printf",
-        "x86_64-apple-darwin) printf",
-        "aarch64-unknown-linux-musl) printf",
-        "x86_64-unknown-linux-musl) printf",
+        "test \"$(\"$binary\" --version)\" = \"lager ${TAG#v}\"",
     ] {
         assert!(workflow.contains(proof), "missing release proof: {proof}");
     }
