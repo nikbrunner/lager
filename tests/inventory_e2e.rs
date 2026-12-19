@@ -3671,12 +3671,12 @@ fn inventory_help_follows_its_board_with_one_hint_row_over_an_empty_hint_bar() {
             "PageUp/PageDown        scroll",
             "Enter                  choose",
             "Space                  tick",
+            "y                      Delete question: delete anyway",
             "Esc/q                  close",
             "? / Ctrl+q             help / quit",
             "",
             "Batch progress",
             "Esc           cancel",
-            "Enter/Esc/q   close when done",
         ],
         "{screen}"
     );
@@ -5037,7 +5037,7 @@ fn inventory_palette_reaches_every_entry_on_the_row() {
                     "[x] Checkout",
                     "[ ] Registration · explicit",
                     "no upstream",
-                    "[ ] Accept losing",
+                    "absent: Accept losing",
                     // At 80 columns the exit routes stay in the popup.
                     "Space tick · Enter delete · Esc cancel",
                 ],
@@ -8278,19 +8278,26 @@ fn inventory_removal_confirmation_lists_clean_loss_and_blocked_targets_and_cance
                     "  - untracked files",
                     "BLOCKED local (hidden)",
                     "~/repos/scratch/local · no identity · no supported origin observed",
-                    "[ ] Accept losing the listed losses of draft",
+                    "absent: Accept losing",
                     "No active operation",
                     "Space tick · Enter delete · Esc cancel",
                 ],
                 b"\x1b".to_vec(),
             ),
             (kept("Delete cancelled · nothing changed"), b"d".to_vec()),
+            (vec!["Delete · 4 marked", "[x] Checkout"], b"\r".to_vec()),
             (
-                vec!["[ ] Accept losing the listed losses of draft"],
-                b"jj ".to_vec(),
+                vec![
+                    "loses local work",
+                    "LOSS ACKNOWLEDGMENT REQUIRED draft",
+                    "pair: y Delete",
+                    "j/k select · Enter choose · Esc back",
+                    "absent: [x] Checkout",
+                ],
+                b"\x1b".to_vec(),
             ),
             (
-                vec!["[x] Accept losing the listed losses of draft"],
+                vec!["[x] Checkout", "Space tick · Enter delete · Esc cancel"],
                 b"\x1b".to_vec(),
             ),
             (kept("Delete cancelled · nothing changed"), b"q".to_vec()),
@@ -8326,15 +8333,25 @@ fn inventory_removal_names_state_it_cannot_prove_safe_as_a_loss() {
             (
                 vec![
                     "Delete · planted",
-                    "pair: LOSSES ~/repos/org/planted",
+                    "LOSSES",
+                    "~/repos/org/planted",
                     "commits not on any remote: branch feature",
                     "unknown entries in .git: toolstate",
-                    "[ ] Accept losing",
+                    "absent: Accept losing",
                 ],
                 b"\r".to_vec(),
             ),
             (
-                vec!["! Delete: tick Accept losing … first", "Delete · planted"],
+                vec![
+                    "Delete · planted",
+                    "loses local work",
+                    "commits not on any remote: branch feature",
+                    "pair: y Delete",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["[x] Checkout", "absent: loses local work"],
                 b"\x1b".to_vec(),
             ),
             (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
@@ -8347,7 +8364,7 @@ fn inventory_removal_names_state_it_cannot_prove_safe_as_a_loss() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_d_refuses_a_checkout_with_losses_until_accept_losing_is_ticked() {
+fn inventory_d_asks_about_a_checkout_with_losses_and_deletes_only_on_y() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -8368,25 +8385,40 @@ fn inventory_d_refuses_a_checkout_with_losses_until_accept_losing_is_ticked() {
                     "[x] Checkout",
                     "absent: Registration",
                     "absent: GitHub",
-                    "pair: LOSSES ~/repos/org/draft",
+                    "LOSSES",
+                    "~/repos/org/draft",
                     "  - unstaged changes",
                     "  - untracked files",
-                    "[ ] Accept losing unstaged changes, untracked files",
+                    "absent: Accept losing",
                 ],
                 b"\r".to_vec(),
+            ),
+            // Enter asks; a second Enter and a stray key delete nothing.
+            (
+                vec![
+                    "Delete · draft",
+                    "loses local work",
+                    "  - unstaged changes",
+                    "  - untracked files",
+                    "pair: y Delete",
+                    "j/k select · Enter choose · Esc back",
+                    "absent: [x] Checkout",
+                ],
+                b"\rx".to_vec(),
+            ),
+            (
+                vec!["loses local work", "absent: Batch /"],
+                b"\x1b".to_vec(),
             ),
             (
                 vec![
-                    "! Delete: tick Accept losing … first",
-                    "Delete · draft",
-                    "[ ] Accept losing",
+                    "[x] Checkout",
+                    "absent: loses local work",
+                    "absent: Batch /",
                 ],
-                b"j ".to_vec(),
-            ),
-            (
-                vec!["[x] Accept losing unstaged changes, untracked files"],
                 b"\r".to_vec(),
             ),
+            (vec!["loses local work"], b"y".to_vec()),
             (
                 vec!["Batch / Remove only", "pair: SUCCEEDED draft"],
                 b"\x1b".to_vec(),
@@ -8420,7 +8452,8 @@ fn inventory_d_names_ignored_files_and_deletes_without_accepting_them() {
                 vec![
                     "Delete · draft",
                     "[x] Checkout",
-                    "pair: LOSSES ~/repos/org/draft",
+                    "LOSSES",
+                    "~/repos/org/draft",
                     "  - ignored files",
                     "absent: Accept losing",
                 ],
@@ -8563,20 +8596,29 @@ fn inventory_removal_confirmation_at_80_by_24_shows_every_loss_before_it_arms() 
             (
                 vec![
                     "Delete · planted",
-                    "pair: LOSSES ~/repos/org/planted",
+                    "LOSSES",
+                    "~/repos/org/planted",
                     "  - untracked files",
                     "more lines · PageDown",
                     "Space tick · Enter delete · Esc cancel",
                     "absent: unknown entries in .git: toolstate",
                 ],
-                b"j ".to_vec(),
+                b"\r".to_vec(),
             ),
-            // Space does nothing while losses are still below the fold.
             (
                 vec![
-                    "[ ] Accept losing",
-                    "Scroll through every loss before accepting · PageDown",
-                    "more lines · PageDown · Space works once every loss is shown",
+                    "loses local work",
+                    "pair: y Delete",
+                    "more lines · PageDown · y works once every loss is shown",
+                    "j/k select · Enter choose · Esc back",
+                ],
+                b"y".to_vec(),
+            ),
+            // y does nothing while losses are still below the fold.
+            (
+                vec![
+                    "Scroll through every loss before deleting · PageDown",
+                    "more lines · PageDown · y works once every loss is shown",
                 ],
                 b"\x1b[6~\x1b[6~\x1b[6~\x1b[6~".to_vec(),
             ),
@@ -8585,9 +8627,12 @@ fn inventory_removal_confirmation_at_80_by_24_shows_every_loss_before_it_arms() 
                     "  - unknown entries in .git: toolstate",
                     "absent: more lines · PageDown",
                 ],
-                b" ".to_vec(),
+                b"\x1b".to_vec(),
             ),
-            (vec!["[x] Accept losing"], b"\x1b".to_vec()),
+            (
+                vec!["[x] Checkout", "absent: loses local work"],
+                b"\x1b".to_vec(),
+            ),
             (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
         ],
         24,
@@ -8605,7 +8650,7 @@ fn inventory_removal_confirmation_at_80_by_24_shows_every_loss_before_it_arms() 
         lines.iter().any(|line| line
             .split('│')
             .nth(1)
-            .is_some_and(|body| body.trim() == "Space tick · Enter delete · Esc cancel")),
+            .is_some_and(|body| body.trim() == "j/k select · Enter choose · Esc back")),
         "{screen}"
     );
     assert_eq!(lines[23], "", "{screen}");
@@ -8739,10 +8784,11 @@ fn inventory_worktree_confirmation_at_80_by_24_fits_file_losses_and_a_hint() {
                     "2 untracked files",
                     "stopped git am (in the worktree: git am --continue or git am",
                     "    --abort)",
-                    "[ ] Accept losing",
+                    "absent: Accept losing",
                 ],
-                b"j \r".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["loses local work", "pair: y Delete"], b"y".to_vec()),
             // The removal inspects again with the popup's hint prefix and must match.
             (
                 vec!["Removed worktree", "Worktrees / core", "absent: Delete ·"],
@@ -8789,8 +8835,8 @@ fn inventory_paths_with_spaces_wrap_by_cell_and_keep_every_character() {
                     "Delete · hot",
                     "pair: Worktree core.worktrees/hot",
                     // A wrap at spaces would carry `Words/org/…` to the next line whole.
-                    "│  LOSSES ~/Shared Repository Folder With A Rather Long Name Off Many Words  │",
-                    "│  /org/core.worktrees/hot ",
+                    "│    ~/Shared Repository Folder With A Rather Long Name Off Many Words/org/",
+                    "│    core.worktrees/hot ",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -8836,7 +8882,7 @@ fn inventory_worktree_popup_never_calls_a_worktree_with_named_state_clean() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_remove_only_continues_past_blocked_targets_and_keeps_registration() {
+fn inventory_remove_only_asks_once_then_continues_past_blocked_targets_and_keeps_registration() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -8844,10 +8890,7 @@ fn inventory_remove_only_continues_past_blocked_targets_and_keeps_registration()
     let original = "root = \"repos\"\n[[repositories]]\nurl = \"github.com/org/alpha\"\n";
     fs::write(&config, original).unwrap();
     removal_fixture(&root, &temp.path().join("dependent"));
-    let kept = [
-        checkout_tree(&root.join("org/core")),
-        checkout_tree(&root.join("org/draft")),
-    ];
+    let core = checkout_tree(&root.join("org/core"));
 
     run_inventory_pty_with_exit(
         support::lager(&home, &config).arg("tui"),
@@ -8863,9 +8906,13 @@ fn inventory_remove_only_continues_past_blocked_targets_and_keeps_registration()
                     "ELIGIBLE alpha",
                     "BLOCKED core",
                     "LOSS ACKNOWLEDGMENT REQUIRED draft",
-                    "[ ] Accept losing the listed losses of draft",
+                    "absent: Accept losing",
                 ],
                 b"\r".to_vec(),
+            ),
+            (
+                vec!["loses local work", "LOSS ACKNOWLEDGMENT REQUIRED draft"],
+                b"y".to_vec(),
             ),
             (
                 vec![
@@ -8875,15 +8922,13 @@ fn inventory_remove_only_continues_past_blocked_targets_and_keeps_registration()
                     "pair: alpha removed",
                     "pair: BLOCKED core",
                     "dependent worktree metadata",
-                    "pair: BLOCKED draft",
-                    "losses not acknowledged: unstaged changes",
-                    "Batch done · 1 succeeded · 2 blocked",
-                    "· 2 problems",
+                    "pair: SUCCEEDED draft",
+                    "Batch done · 2 succeeded · 1 blocked",
                 ],
                 b"\x1b".to_vec(),
             ),
             (
-                vec!["NORMAL · 3 rows", "absent: Batch /", "absent: Scanning"],
+                vec!["NORMAL", "absent: Batch /", "absent: Scanning"],
                 b"q".to_vec(),
             ),
         ],
@@ -8894,13 +8939,8 @@ fn inventory_remove_only_continues_past_blocked_targets_and_keeps_registration()
     );
     assert_eq!(fs::read_to_string(&config).unwrap(), original);
     assert!(!root.join("org/alpha").exists());
-    assert_eq!(
-        [
-            checkout_tree(&root.join("org/core")),
-            checkout_tree(&root.join("org/draft"))
-        ],
-        kept
-    );
+    assert!(!root.join("org/draft").exists());
+    assert_eq!(checkout_tree(&root.join("org/core")), core);
 }
 
 #[cfg(unix)]
@@ -8936,13 +8976,17 @@ fn inventory_acknowledged_losses_are_removed_while_a_blocker_and_a_new_loss_stay
                     "~/repos/org/shifty",
                     "  - untracked files",
                     "github.com/org/shifty",
-                    "[ ] Accept losing the listed losses of 2 checkouts",
+                    "absent: Accept losing",
                 ],
-                b"jj ".to_vec(),
+                b"\r".to_vec(),
             ),
             (
-                vec!["[x] Accept losing the listed losses of 2 checkouts"],
-                b"\r".to_vec(),
+                vec![
+                    "loses local work",
+                    "LOSS ACKNOWLEDGMENT REQUIRED draft",
+                    "LOSS ACKNOWLEDGMENT REQUIRED shifty",
+                ],
+                b"y".to_vec(),
             ),
             (
                 vec![
@@ -9401,24 +9445,34 @@ fn inventory_keys_typed_before_a_confirmation_is_drawn_never_answer_it() {
     run_inventory_pty_actions(
         support::lager(&home, &config).arg("tui"),
         &[
-            // Untick, move to Accept losing, tick it, delete: all typed with the `d`.
+            // Untick, open the question and answer it: all typed with the `d`.
             (
                 vec!["NORMAL · 1 row", "absent: Scanning"],
-                b"kkd j \r".to_vec(),
+                b"kkd \ry".to_vec(),
             ),
-            // Nothing changed: Checkout stays ticked and Accept losing stays unticked.
+            // Nothing changed: Checkout stays ticked and nothing is asked.
             (
                 vec![
                     "Delete · alpha",
                     "[x] Checkout",
-                    "pair: LOSSES ~/repos/org/alpha",
-                    "[ ] Accept losing untracked files",
+                    "LOSSES",
+                    "~/repos/org/alpha",
+                    "absent: loses local work",
                     "absent: Batch /",
                 ],
-                b"\r".to_vec(),
+                b"\ry".to_vec(),
+            ),
+            // The y typed right behind Enter, before the question is drawn, answers nothing.
+            (
+                vec!["loses local work", "pair: y Delete", "absent: Batch /"],
+                b"\x1b".to_vec(),
             ),
             (
-                vec!["! Delete: tick Accept losing … first", "absent: Batch /"],
+                vec![
+                    "[x] Checkout",
+                    "absent: loses local work",
+                    "absent: Batch /",
+                ],
                 b"\x1b".to_vec(),
             ),
             (
@@ -12416,15 +12470,18 @@ fn dirty_worktree(core: &std::path::Path) -> std::path::PathBuf {
 }
 
 #[cfg(unix)]
-const LOSS_CONFIRMATION: [&str; 10] = [
+const LOSS_CONFIRMATION: [&str; 13] = [
     "DELETE · 1 row",
     "absent: Close session",
     "Delete · draft",
     "worktree of core",
     "[x] Worktree",
     "pair: Worktree core.worktrees/draft",
-    "pair: LOSSES ~/repos/org/core.worktrees/draft",
-    "[ ] Accept losing 1 modified file, 1 untracked file",
+    "LOSSES",
+    "~/repos/org/core.worktrees/draft",
+    "1 modified file",
+    "1 untracked file",
+    "absent: Accept losing",
     "Space tick · Enter delete · Esc cancel",
     "absent: Worktrees / core",
 ];
@@ -12444,10 +12501,15 @@ fn inventory_worktree_popup_removes_a_worktree_with_losses_only_after_yes() {
                 vec!["pair: ~/repos/org/core.worktrees/draft draft"],
                 b"jd".to_vec(),
             ),
-            // Enter without the Accept losing tick keeps the worktree.
+            // Enter asks and keeps the worktree.
             (LOSS_CONFIRMATION.to_vec(), b"\r".to_vec()),
             (
-                vec!["! Delete: tick Accept losing … first", "Delete · draft"],
+                vec!["Delete · draft", "loses local work", "pair: y Delete"],
+                b"\x1b".to_vec(),
+            ),
+            // Esc goes back to the ticks.
+            (
+                vec!["Delete · draft", "[x] Worktree", "absent: loses local work"],
                 b"\x1b".to_vec(),
             ),
             // Esc returns to the tab.
@@ -12460,7 +12522,11 @@ fn inventory_worktree_popup_removes_a_worktree_with_losses_only_after_yes() {
                 ],
                 b"d".to_vec(),
             ),
-            (LOSS_CONFIRMATION.to_vec(), b"j \r".to_vec()),
+            (LOSS_CONFIRMATION.to_vec(), b"\r".to_vec()),
+            (
+                vec!["Delete · draft", "loses local work", "pair: y Delete"],
+                b"y".to_vec(),
+            ),
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/draft · branch draft kept",
@@ -12478,7 +12544,7 @@ fn inventory_worktree_popup_removes_a_worktree_with_losses_only_after_yes() {
         32,
         132,
         |action| {
-            if (3..=5).contains(&action) {
+            if (3..=7).contains(&action) {
                 assert_eq!(
                     fs::read_to_string(draft.join("notes")).unwrap(),
                     "untracked\n"
@@ -12647,15 +12713,19 @@ fn inventory_worktree_popup_keys_typed_before_the_confirmation_is_drawn_never_an
         support::lager(&home, &config).arg("tui"),
         &[
             (POPUP_READY.to_vec(), b"wj".to_vec()),
-            // Open, move to Accept losing, tick it, delete: all in one burst.
+            // Open, ask and answer: all in one burst.
             (
                 vec!["pair: ~/repos/org/core.worktrees/draft draft"],
-                b"dj \r".to_vec(),
+                b"d\ry".to_vec(),
             ),
-            // Accept losing stays unticked, so Enter keeps the worktree.
-            (LOSS_CONFIRMATION.to_vec(), b"\r".to_vec()),
+            // Nothing was asked, so Enter asks, and the y behind it answers nothing.
+            (LOSS_CONFIRMATION.to_vec(), b"\ry".to_vec()),
             (
-                vec!["! Delete: tick Accept losing … first", "Delete · draft"],
+                vec!["Delete · draft", "loses local work", "pair: y Delete"],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["Delete · draft", "[x] Worktree", "absent: loses local work"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -13042,8 +13112,7 @@ fn inventory_worktree_popup_never_removes_while_losses_and_choices_are_off_scree
         support::lager(&home, &config).arg("tui"),
         &[
             (vec!["NORMAL · 1 row", "absent: Scanning"], b"wjd".to_vec()),
-            // 80×10: no loss is drawn, so paging counts none as seen, and neither Space on
-            // Accept losing nor Enter does anything.
+            // 80×10: no loss is drawn, so paging counts none as seen, and Enter asks nothing.
             (
                 vec![
                     "DELETE · 1 row",
@@ -13051,7 +13120,7 @@ fn inventory_worktree_popup_never_removes_while_losses_and_choices_are_off_scree
                     TOO_SMALL,
                     "absent: LOSSES",
                 ],
-                b"j\x1b[6~\x1b[6~ \r".to_vec(),
+                b"j\x1b[6~\x1b[6~\r".to_vec(),
             ),
             (
                 vec![
@@ -13060,16 +13129,30 @@ fn inventory_worktree_popup_never_removes_while_losses_and_choices_are_off_scree
                 ],
                 b"k".to_vec(),
             ),
-            // At 80×24 the same popup shows every loss, and Accept losing is still unticked.
+            // At 80×24 the same popup shows every loss and asks about them.
             (
                 vec![
-                    "pair: LOSSES ~/repos/org/core.worktrees/draft",
+                    "LOSSES",
+                    "~/repos/org/core.worktrees/draft",
                     "1 modified file",
                     "1 untracked file",
-                    "[ ] Accept losing",
                     "Space tick · Enter delete · Esc cancel",
                     "absent: more line",
                 ],
+                b"\r".to_vec(),
+            ),
+            // The terminal shrinks while the question is open: y answers nothing.
+            (vec!["loses local work", "pair: y Delete"], b"k".to_vec()),
+            (vec![TOO_SMALL, "absent: LOSSES"], b"y".to_vec()),
+            (
+                vec![
+                    "Delete unavailable: enlarge the terminal to show the whole popup",
+                    "Delete · draft",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec![TOO_SMALL, "Delete · draft", "absent: loses local work"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -13085,6 +13168,9 @@ fn inventory_worktree_popup_never_removes_while_losses_and_choices_are_off_scree
             assert!(draft.join("notes").exists(), "removed at action {action}");
             if action == 2 {
                 resize_pty(terminal, 24, 80);
+            }
+            if action == 4 {
+                resize_pty(terminal, 10, 80);
             }
         },
     );
@@ -13213,7 +13299,8 @@ fn inventory_worktree_popup_reports_what_a_failed_removal_left() {
         support::lager(&home, &config).arg("tui"),
         &[
             (POPUP_READY.to_vec(), b"wjd".to_vec()),
-            (LOSS_CONFIRMATION.to_vec(), b"j \r".to_vec()),
+            (LOSS_CONFIRMATION.to_vec(), b"\r".to_vec()),
+            (vec!["loses local work", "pair: y Delete"], b"y".to_vec()),
             (
                 vec!["lager: Enter returns to the inventory. Ctrl-C exits 130."],
                 b"\r".to_vec(),
@@ -16879,8 +16966,9 @@ fn inventory_delete_stays_disabled_until_the_typed_name_matches() {
                     "[x] Checkout",
                     "[x] Registration · explicit",
                     "[x] GitHub",
-                    "deleted permanently, with issues, pull requests and releases",
-                    "absent: LOSSES",
+                    "LOSSES",
+                    "org/jqk on GitHub, permanently",
+                    "  - issues, pull requests and releases",
                     "Type org/jqk to confirm",
                     "absent: Accept losing",
                     "Space tick · Enter delete · Esc cancel",
@@ -17191,7 +17279,9 @@ fn inventory_d_on_a_remote_candidate_ticks_github_and_deletes_it_after_the_typed
                     "org/lab · public",
                     "absent: Checkout",
                     "absent: Registration",
-                    "deleted permanently, with issues, pull requests and releases",
+                    "LOSSES",
+                    "org/lab on GitHub, permanently",
+                    "  - issues, pull requests and releases",
                     "Type org/lab to confirm",
                     "Space tick · Enter delete · Esc cancel",
                 ],
@@ -17237,7 +17327,7 @@ fn inventory_d_on_a_remote_candidate_ticks_github_and_deletes_it_after_the_typed
 
 #[cfg(unix)]
 #[test]
-fn inventory_d_ticking_github_ticks_registration_and_refuses_while_the_checkout_would_lose_work() {
+fn inventory_d_ticking_github_ticks_registration_and_asks_while_the_checkout_would_lose_work() {
     let fixture = GhFixture::new(
         "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
          [[repositories]]\nurl = \"github.com/org/demo\"\n",
@@ -17259,7 +17349,7 @@ fn inventory_d_ticking_github_ticks_registration_and_refuses_while_the_checkout_
                     "[ ] GitHub",
                     "LOSSES",
                     "untracked files",
-                    "[ ] Accept losing untracked files",
+                    "absent: org/demo on GitHub",
                 ],
                 b"jj ".to_vec(),
             ),
@@ -17270,6 +17360,9 @@ fn inventory_d_ticking_github_ticks_registration_and_refuses_while_the_checkout_
                     "[x] GitHub",
                     "Type org/demo to confirm",
                     "LOSSES",
+                    "org/demo on GitHub, permanently",
+                    "  - issues, pull requests and releases",
+                    "  - untracked files",
                     "absent: Accept losing",
                 ],
                 b"\x1b[A ".to_vec(),
@@ -17281,10 +17374,25 @@ fn inventory_d_ticking_github_ticks_registration_and_refuses_while_the_checkout_
                 ],
                 b"org/demo\r".to_vec(),
             ),
+            // The question lists GitHub first, then the checkout, and Esc goes back with the
+            // ticks and the typed name.
             (
                 vec![
-                    "! Delete: local work would be lost · lager remove --remote --force",
+                    "loses local work",
+                    "org/demo on GitHub, permanently",
+                    "  - untracked files",
+                    "pair: y Delete",
+                    "j/k select · Enter choose · Esc back",
+                    "absent: Type org/demo",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec![
                     "[x] GitHub",
+                    "Type org/demo to confirm",
+                    "org/demo█",
+                    "absent: loses local work",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -17310,7 +17418,7 @@ fn inventory_d_ticking_github_ticks_registration_and_refuses_while_the_checkout_
 
 #[cfg(unix)]
 #[test]
-fn inventory_d_github_ticked_after_accept_losing_still_refuses_and_deletes_nothing() {
+fn inventory_d_github_with_local_losses_asks_and_deletes_the_listed_losses_on_y() {
     let fixture = GhFixture::new(
         "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
          [[repositories]]\nurl = \"github.com/org/demo\"\n",
@@ -17318,7 +17426,8 @@ fn inventory_d_github_ticked_after_accept_losing_still_refuses_and_deletes_nothi
     fs::write(fixture.state.join("scopes"), "repo, delete_repo").unwrap();
     let checkout = fixture.checkout("demo");
     fs::write(checkout.join("notes"), "untracked\n").unwrap();
-    run_inventory_pty_actions(
+    let mut before_answer = Vec::new();
+    run_inventory_pty_actions_with_hook(
         &mut fixture.command(),
         &[
             (
@@ -17326,28 +17435,103 @@ fn inventory_d_github_ticked_after_accept_losing_still_refuses_and_deletes_nothi
                 b"d".to_vec(),
             ),
             (
-                vec!["[ ] GitHub", "[ ] Accept losing untracked files"],
-                b"jjj ".to_vec(),
+                vec!["[ ] GitHub", "LOSSES", "untracked files"],
+                b"jj ".to_vec(),
             ),
-            (vec!["[x] Accept losing untracked files"], b"k ".to_vec()),
-            // The GitHub delete never forces, so Accept losing leaves the popup.
             (
                 vec![
                     "[x] GitHub",
-                    "LOSSES",
-                    "absent: Accept losing",
                     "Type org/demo to confirm",
+                    "absent: Accept losing",
                 ],
-                b"org/demo\r".to_vec(),
+                b"org/demo\r\r".to_vec(),
+            ),
+            // The second Enter was typed before the question was drawn and answers nothing.
+            (
+                vec![
+                    "loses local work",
+                    "org/demo on GitHub, permanently",
+                    "  - untracked files",
+                    "pair: y Delete",
+                ],
+                b"y".to_vec(),
             ),
             (
-                vec!["! Delete: local work would be lost · lager remove --remote --force"],
-                b"\x1b".to_vec(),
+                vec![
+                    "org/demo: deleted remote, removed, unregistered",
+                    "RESULTS ·",
+                    "✓ delete on GitHub",
+                    "✓ remove ~/",
+                ],
+                b"\r".to_vec(),
             ),
-            (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
+            (vec!["NORMAL", "absent: Delete ·"], b"q".to_vec()),
         ],
         32,
         132,
+        |action| {
+            if action == 3 {
+                before_answer = fixture.actions();
+            }
+        },
+    );
+    assert!(
+        !before_answer
+            .iter()
+            .any(|call| call.contains("repo delete")),
+        "{before_answer:?}"
+    );
+    assert!(
+        fixture
+            .calls()
+            .contains(&"github.com repo delete org/demo --yes".to_owned())
+    );
+    assert!(!checkout.exists());
+    assert!(!fixture.config_text().contains("org/demo"));
+}
+
+/// The GitHub delete accepts the losses the question listed and nothing else: work that
+/// appears while the question is open stops it before GitHub is touched.
+#[cfg(unix)]
+#[test]
+fn inventory_d_github_refuses_a_loss_that_appears_while_the_question_is_open() {
+    let fixture = GhFixture::new(
+        "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
+         [[repositories]]\nurl = \"github.com/org/demo\"\n",
+    );
+    fs::write(fixture.state.join("scopes"), "repo, delete_repo").unwrap();
+    let checkout = fixture.checkout("demo");
+    fs::write(checkout.join("notes"), "untracked\n").unwrap();
+    run_inventory_pty_with_exit(
+        &mut fixture.command(),
+        &[
+            (
+                vec!["NORMAL · 1 row", "absent: Scanning", "selected: demo"],
+                b"d".to_vec(),
+            ),
+            (vec!["[ ] GitHub", "LOSSES"], b"jj ".to_vec()),
+            (
+                vec!["[x] GitHub", "Type org/demo to confirm"],
+                b"org/demo\r".to_vec(),
+            ),
+            (vec!["loses local work", "pair: y Delete"], b"y".to_vec()),
+            (
+                vec![
+                    "local state changed; GitHub was not touched",
+                    "absent: ✓ delete on GitHub",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Delete ·"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        1,
+        |action| {
+            if action == 3 {
+                fs::write(checkout.join("README"), "modified late\n").unwrap();
+            }
+        },
     );
     assert!(checkout.join("notes").exists());
     assert!(fixture.config_text().contains("github.com/org/demo"));
@@ -17361,11 +17545,11 @@ fn inventory_d_github_ticked_after_accept_losing_still_refuses_and_deletes_nothi
     );
 }
 
-/// Ticking Registration freezes the removal again, so the Accept tick covers only losses the
-/// user saw: work that arrived after the tick unticks it.
+/// Ticking Registration freezes the removal again, so the question lists the work that arrived
+/// since the popup opened.
 #[cfg(unix)]
 #[test]
-fn inventory_d_registration_tick_after_accept_losing_unticks_it_and_deletes_nothing() {
+fn inventory_d_registration_tick_lists_work_that_arrived_and_the_question_asks_about_it() {
     let temp = temp_dir();
     let home = temp.path().join("home");
     let root = home.join("repos");
@@ -17388,21 +17572,29 @@ fn inventory_d_registration_tick_after_accept_losing_unticks_it_and_deletes_noth
                     "Delete · draft",
                     "[x] Checkout",
                     "[ ] Registration · explicit",
-                    "[ ] Accept losing unstaged changes",
+                    "unstaged changes",
+                    "absent: untracked files",
                 ],
-                b"jj ".to_vec(),
+                b"j ".to_vec(),
             ),
-            // Work arrives in the checkout after the tick.
-            (vec!["[x] Accept losing unstaged changes"], b"k ".to_vec()),
             (
                 vec![
                     "[x] Registration · explicit",
-                    "[ ] Accept losing unstaged changes, untracked files",
+                    "unstaged changes",
+                    "untracked files",
                 ],
                 b"\r".to_vec(),
             ),
             (
-                vec!["! Delete: tick Accept losing … first", "Delete · draft"],
+                vec![
+                    "loses local work",
+                    "  - unstaged changes",
+                    "  - untracked files",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["[x] Registration · explicit", "absent: loses local work"],
                 b"\x1b".to_vec(),
             ),
             (vec!["Delete cancelled · nothing changed"], b"q".to_vec()),
@@ -17410,7 +17602,8 @@ fn inventory_d_registration_tick_after_accept_losing_unticks_it_and_deletes_noth
         32,
         132,
         |index| {
-            if index == 2 {
+            // Work arrives in the checkout before Registration is ticked.
+            if index == 1 {
                 fs::write(draft.join("notes"), "late\n").unwrap();
             }
         },
@@ -19156,7 +19349,7 @@ fn inventory_branch_delete_removes_a_merged_branch() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_branch_delete_needs_accept_losing_for_commits_no_other_branch_holds() {
+fn inventory_branch_delete_asks_before_deleting_commits_no_other_branch_holds() {
     let temp = temp_dir();
     let (home, config, core) = worktree_fixture(temp.path(), "");
     run_git(&core, &["branch", "spike"]);
@@ -19176,8 +19369,8 @@ fn inventory_branch_delete_needs_accept_losing_for_commits_no_other_branch_holds
                     "2 commits that no other branch holds",
                     "spike: first sketch",
                     "spike: second sketch",
-                    "[ ] Accept losing 2 commits",
-                    "Space tick · Enter delete · Esc cancel",
+                    "absent: Accept losing",
+                    "Enter delete · Esc cancel",
                 ],
                 b"\x1b".to_vec(),
             ),
@@ -19185,15 +19378,31 @@ fn inventory_branch_delete_needs_accept_losing_for_commits_no_other_branch_holds
                 vec!["Delete cancelled · nothing changed", "[Local]", "spike"],
                 b"d".to_vec(),
             ),
-            (vec!["[ ] Accept losing 2 commits"], b"\r".to_vec()),
+            (vec!["Delete branch · core", "NOT MERGED"], b"\r".to_vec()),
+            // A second Enter chooses nothing: the question has no selected line.
             (
                 vec![
-                    "! Delete: tick Accept losing 2 commits first",
-                    "[ ] Accept losing 2 commits",
+                    "loses local work",
+                    "spike: second sketch",
+                    "pair: y Delete",
+                    "j/k select · Enter choose · Esc back",
                 ],
-                b" ".to_vec(),
+                b"\r".to_vec(),
             ),
-            (vec!["[x] Accept losing 2 commits"], b"\r".to_vec()),
+            (
+                vec!["loses local work", "absent: Deleted branch"],
+                b"\x1b".to_vec(),
+            ),
+            // Esc goes back to the popup, where Enter asks again.
+            (
+                vec![
+                    "Delete branch · core",
+                    "NOT MERGED",
+                    "absent: loses local work",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["loses local work", "pair: y Delete"], b"y".to_vec()),
             (
                 vec!["Deleted branch spike", "✓ delete spike  deleted"],
                 b"\r".to_vec(),
@@ -19223,9 +19432,9 @@ fn inventory_branch_delete_keeps_a_branch_that_changed_after_the_popup_opened() 
         &[
             (POPUP_READY.to_vec(), b"b".to_vec()),
             (vec!["[Local]", "spike"], b"/spike\rd".to_vec()),
-            (vec!["[ ] Accept losing 1 commit"], b" ".to_vec()),
-            // A commit lands on the branch while the popup is open.
-            (vec!["[x] Accept losing 1 commit"], b"\r".to_vec()),
+            (vec!["Delete branch · core", "NOT MERGED"], b"\r".to_vec()),
+            // A commit lands on the branch while the question is open.
+            (vec!["loses local work", "pair: y Delete"], b"y".to_vec()),
             (
                 vec![
                     "! Delete: spike changed since the popup opened · nothing deleted",
@@ -19240,9 +19449,9 @@ fn inventory_branch_delete_keeps_a_branch_that_changed_after_the_popup_opened() 
                 vec!["[Local]", "spike", "absent: Delete branch"],
                 b"d".to_vec(),
             ),
-            (vec!["[ ] Accept losing 2 commits"], b" ".to_vec()),
+            (vec!["Delete branch · core", "NOT MERGED"], b"\r".to_vec()),
             // The branch is rewritten to as many commits as the popup counted.
-            (vec!["[x] Accept losing 2 commits"], b"\r".to_vec()),
+            (vec!["loses local work", "pair: y Delete"], b"y".to_vec()),
             (
                 vec![
                     "! Delete: spike changed since the popup opened · nothing deleted",
@@ -19277,7 +19486,7 @@ fn inventory_branch_delete_keeps_a_branch_that_changed_after_the_popup_opened() 
 #[cfg(unix)]
 // Slow because 205 separate `git commit` processes build the branch; one `git fast-import` would build it in a single process.
 #[test]
-fn inventory_branch_delete_lists_the_newest_200_commits_and_accepts_them_all() {
+fn inventory_branch_delete_lists_the_newest_200_commits_and_deletes_them_all_on_y() {
     let temp = temp_dir();
     let (home, config, core) = worktree_fixture(temp.path(), "");
     run_git(&core, &["branch", "spike"]);
@@ -19294,24 +19503,24 @@ fn inventory_branch_delete_lists_the_newest_200_commits_and_accepts_them_all() {
                 vec![
                     "205 commits that no other branch holds",
                     "spike step 205",
-                    "[ ] Accept losing 205 commits",
+                    "absent: Accept losing",
                     "absent: … and 5 more",
                 ],
-                b" ".to_vec(),
+                b"\r".to_vec(),
             ),
             (
-                vec![
-                    "Scroll through every loss before accepting · PageDown",
-                    "[ ] Accept losing 205 commits",
-                ],
+                vec!["loses local work", "spike step 205", "pair: y Delete"],
+                b"y".to_vec(),
+            ),
+            (
+                vec!["Scroll through every loss before deleting · PageDown"],
                 b"\x1b[6~".repeat(15),
             ),
             // The oldest five are counted, not listed.
             (
                 vec!["spike step 6", "… and 5 more", "absent: spike step 5 "],
-                b" ".to_vec(),
+                b"y".to_vec(),
             ),
-            (vec!["[x] Accept losing 205 commits"], b"\r".to_vec()),
             (
                 vec!["Deleted branch spike", "✓ delete spike  deleted"],
                 b"\r".to_vec(),
@@ -19330,7 +19539,7 @@ fn inventory_branch_delete_lists_the_newest_200_commits_and_accepts_them_all() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_branch_delete_accepts_losing_commits_only_once_every_one_was_shown() {
+fn inventory_branch_delete_answers_y_only_once_every_commit_was_shown() {
     let temp = temp_dir();
     let (home, config, core) = worktree_fixture(temp.path(), "");
     run_git(&core, &["branch", "spike"]);
@@ -19349,19 +19558,22 @@ fn inventory_branch_delete_accepts_losing_commits_only_once_every_one_was_shown(
                     "spike step 30",
                     "absent: spike step 1 ",
                     "more lines",
-                    "[ ] Accept losing 30 commits",
+                    "absent: Accept losing",
                 ],
-                b" ".to_vec(),
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["loses local work", "pair: y Delete", "more lines"],
+                b"y".to_vec(),
             ),
             (
                 vec![
-                    "Scroll through every loss before accepting · PageDown",
-                    "[ ] Accept losing 30 commits",
+                    "Scroll through every loss before deleting · PageDown",
+                    "loses local work",
                 ],
                 b"\x1b[6~\x1b[6~\x1b[6~".to_vec(),
             ),
-            (vec!["spike step 1", "absent: more lines"], b" ".to_vec()),
-            (vec!["[x] Accept losing 30 commits"], b"\r".to_vec()),
+            (vec!["spike step 1", "absent: more lines"], b"y".to_vec()),
             (
                 vec!["Deleted branch spike", "✓ delete spike  deleted"],
                 b"\r".to_vec(),
@@ -19374,6 +19586,144 @@ fn inventory_branch_delete_accepts_losing_commits_only_once_every_one_was_shown(
         ],
         24,
         80,
+    );
+    assert_eq!(git_stdout(&core, &["branch", "--list", "spike"]), "");
+}
+
+/// The commits that were on screen at one width do not count at another: after a resize, `y`
+/// waits until every commit has been shown at the new layout.
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_counts_a_loss_as_shown_only_at_the_layout_it_was_shown_in() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "spike"]);
+    for index in 1..=30 {
+        commit_on_branch(
+            &core,
+            "spike",
+            &format!("spike step {index}: the quick brown fox jumps over the lazy dog"),
+        );
+    }
+
+    run_inventory_pty_with_exit_observing(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "spike"], b"/spike\rd".to_vec()),
+            (
+                vec!["30 commits that no other branch holds", "more lines"],
+                b"\r".to_vec(),
+            ),
+            // Four pages were shown at 80 columns, where the subjects wrap, and the oldest
+            // commits were not among them.
+            (
+                vec!["loses local work", "more lines", "pair: y Delete"],
+                b"\x1b[6~\x1b[6~\x1b[6~\x1b[6~".to_vec(),
+            ),
+            (vec!["loses local work", "… 5 more lines"], b"y".to_vec()),
+            (
+                vec![
+                    "Scroll through every loss before deleting · PageDown",
+                    "loses local work",
+                ],
+                b"\x1b[6~\x1b[6~\x1b[6~".to_vec(),
+            ),
+            (vec!["absent: more lines", "spike step 1:"], b"y".to_vec()),
+            (
+                vec!["Deleted branch spike", "✓ delete spike  deleted"],
+                b"\r".to_vec(),
+            ),
+            (vec!["[Local]", "absent: Delete branch"], b"\x1b".to_vec()),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        24,
+        80,
+        0,
+        |action, terminal, _| {
+            if action == 4 {
+                resize_pty(terminal, 24, 132);
+                // The resize reaches the popup before the key does.
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            if action == 6 {
+                assert_eq!(git_stdout(&core, &["branch", "--list", "spike"]), "spike");
+            }
+        },
+    );
+    assert_eq!(git_stdout(&core, &["branch", "--list", "spike"]), "");
+}
+
+/// The first key after a resize only resets what was counted as shown: a page key typed then
+/// does not also count the top page of the new layout, which was never drawn scrolled.
+#[cfg(unix)]
+#[test]
+fn inventory_branch_delete_shows_the_new_layout_before_a_page_key_after_a_resize_counts() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    run_git(&core, &["branch", "spike"]);
+    for index in 1..=60 {
+        commit_on_branch(
+            &core,
+            "spike",
+            &format!("spike step {index}: the quick brown fox jumps over the lazy dog"),
+        );
+    }
+
+    run_inventory_pty_with_exit_observing(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"b".to_vec()),
+            (vec!["[Local]", "spike"], b"/spike\rd".to_vec()),
+            (
+                vec!["60 commits that no other branch holds", "more lines"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["loses local work", "more lines", "pair: y Delete"],
+                b"\x1b[6~\x1b[6~\x1b[6~".to_vec(),
+            ),
+            (vec!["loses local work", "… 76 more lines"], Vec::new()),
+            // The resize leaves the end of the list on screen. The page key typed first only
+            // starts counting again from the top, which is drawn next.
+            (
+                vec![
+                    "loses local work",
+                    "spike step 1: the quick brown fox jumps over the lazy dog",
+                ],
+                b"\x1b[6~".to_vec(),
+            ),
+            (vec!["spike step 60:", "more lines"], b"\x1b[6~".to_vec()),
+            (vec!["absent: spike step 60:", "more lines"], b"y".to_vec()),
+            (
+                vec![
+                    "Scroll through every loss before deleting · PageDown",
+                    "loses local work",
+                ],
+                b"\x1b[6~\x1b[6~".to_vec(),
+            ),
+            (vec!["absent: more lines"], b"y".to_vec()),
+            (
+                vec!["Deleted branch spike", "✓ delete spike  deleted"],
+                b"\r".to_vec(),
+            ),
+            (vec!["[Local]", "absent: Delete branch"], b"\x1b".to_vec()),
+            (
+                vec!["NORMAL · 1 row", "absent: Worktrees /", "selected: core"],
+                b"q".to_vec(),
+            ),
+        ],
+        24,
+        80,
+        0,
+        |action, terminal, _| {
+            if action == 4 {
+                resize_pty(terminal, 40, 132);
+            }
+        },
     );
     assert_eq!(git_stdout(&core, &["branch", "--list", "spike"]), "");
 }
@@ -19632,7 +19982,7 @@ fn inventory_ctrl_c_during_a_branch_push_exits_130_once_it_finishes() {
 
 #[cfg(unix)]
 #[test]
-fn inventory_branch_delete_on_remote_needs_accept_losing_for_commits_only_it_holds() {
+fn inventory_branch_delete_on_remote_asks_before_deleting_commits_only_it_holds() {
     let temp = temp_dir();
     let (home, config, core, bare) = upstream_fixture(temp.path());
     run_git(&core, &["branch", "lonely"]);
@@ -19655,16 +20005,19 @@ fn inventory_branch_delete_on_remote_needs_accept_losing_for_commits_only_it_hol
                     "NOT MERGED",
                     "1 commit held by no other ref",
                     "lonely: only on the remote",
-                    "[ ] Accept losing 1 commit",
-                    "Space tick · Enter delete · Esc cancel",
+                    "absent: Accept losing",
+                    "Enter delete · Esc cancel",
                 ],
                 b"\r".to_vec(),
             ),
             (
-                vec!["! Delete: tick Accept losing 1 commit first"],
-                b" ".to_vec(),
+                vec![
+                    "loses local work",
+                    "lonely: only on the remote",
+                    "pair: y Delete",
+                ],
+                b"y".to_vec(),
             ),
-            (vec!["[x] Accept losing 1 commit"], b"\r".to_vec()),
             (
                 vec![
                     "Deleted remote branch upstream/feat/lonely",
@@ -21314,18 +21667,19 @@ fn inventory_d_on_a_worktree_row_removes_it_and_closes_its_session_only_when_tic
                     "Delete · hot",
                     "[x] Worktree",
                     "[ ] Close session",
-                    "pair: LOSSES ~/repos/org/core.worktrees/hot",
-                    "[ ] Accept losing 1 untracked file",
+                    "LOSSES",
+                    "~/repos/org/core.worktrees/hot",
+                    "absent: Accept losing",
                 ],
+                b"j ".to_vec(),
+            ),
+            (
+                vec!["[x] Close session", "1 untracked file"],
                 b"\r".to_vec(),
             ),
             (
-                vec!["! Delete: tick Accept losing … first", "Delete · hot"],
-                b"j j ".to_vec(),
-            ),
-            (
-                vec!["[x] Close session", "[x] Accept losing 1 untracked file"],
-                b"\r".to_vec(),
+                vec!["Delete · hot", "loses local work", "pair: y Delete"],
+                b"y".to_vec(),
             ),
             (
                 vec![
@@ -22347,7 +22701,8 @@ fn inventory_removal_of_a_cached_checkout_dirtied_between_runs_lists_the_observe
             (
                 vec![
                     "Delete · alpha",
-                    "pair: LOSSES ~/repos/org/alpha",
+                    "LOSSES",
+                    "~/repos/org/alpha",
                     "  - untracked files",
                 ],
                 b"\x1b".to_vec(),

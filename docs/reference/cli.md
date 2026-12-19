@@ -519,9 +519,8 @@ commits, the popup lists them under `NOT MERGED` (`N commits that no other
 branch holds`); on Remote it lists the commits of the remote-tracking branch
 that no local branch and no other remote-tracking branch holds (`N commits held
 by no other ref`), the remote's `HEAD` aside. The list shows the newest 200
-commits and `… and N more`. With such commits the popup adds `Accept losing N
-commits`, which follows the losses rule of the Delete popup; Enter is refused
-with `! Delete: tick Accept losing N commits first` until it is ticked. A local
+commits and `… and N more`. With such commits Enter opens the question of the
+Delete popup, which lists them again and deletes on `y`. A local
 branch is deleted with `git branch -D`, since the popup counted what it loses.
 Enter runs the delete in the Job popup, titled `Delete branch · BRANCH` as the
 tab lists the branch, with one step: `delete BRANCH` on Local, `delete
@@ -667,35 +666,46 @@ and Registration alone runs Unregister. These delete exact checkouts through the
 same guards as `remove`. Opening the popup runs the guards once on every
 target's exact found path, never on the configured destination of a checkout
 found elsewhere, and fixes the targets, their identities and what the guards
-answered; ticking Registration fixes them again for Remove + unregister and
-clears Accept losing, which then covers only the losses fixed anew. For one
-row the popup lists its losses under `LOSSES` and its path, or `BLOCKED` with the
-guard that forbids it, which force cannot waive. With marks it lists each target
+answered; ticking Registration fixes them again for Remove + unregister, which
+lists the losses fixed anew. For one row the popup lists its losses under
+`LOSSES`, one place per group: the path, then each loss as `- LOSS`. With
+GitHub ticked the first group is `OWNER/NAME on GitHub, permanently` with `-
+issues, pull requests and releases`, then the checkout with its local losses.
+A blocked row shows `BLOCKED` with the guard that forbids it, which no key
+waives. With marks the popup lists each target
 as `ELIGIBLE` (`clean`, or its ignored files, which need no yes),
 `LOSS ACKNOWLEDGMENT REQUIRED` with its named local-state losses, or `BLOCKED`. A checkout found at the configured destination
 of another identity's registration is removed at that found path, and the popup
 names that registration, which stays. The popup, like the batch previews of the
 other actions and the Add preview, is answered only by keys typed once it is on
 screen: input typed before it is drawn is discarded. In a terminal too small to
-show the ticks, a row of the losses and the Accept losing line, the footer reads
-`Too small to choose here`, and Enter and Space on Accept losing answer `Delete
-unavailable: enlarge the terminal to show the whole popup`. When the losses do not fit,
+show the ticks and a row of the losses, or the question below, the footer reads
+`Too small to choose here`, and Enter answers `Delete unavailable: enlarge the
+terminal to show the whole popup`. When the losses do not fit,
 their last row reads `… N more lines` and names the key that pages on; a page is
-the visible list. With losses that need a yes, which ignored files alone are not, the popup adds `Accept losing …`, which names them;
-it covers exactly the listed losses at the listed paths. Until the list has been
-paged to its end, Space on it does nothing and the status line reads `Scroll
-through every loss before accepting`. One row with losses is refused with `!
-Delete: tick Accept losing … first` until it is ticked. With marks Enter runs
-the eligible targets one after another; blocked targets and losses not accepted
-are reported as `BLOCKED` and the others go on.
+the visible list.
+
+Losses that need a yes are every loss except ignored files alone. With them,
+Enter opens the question, a screen of its own with the title `loses local work`:
+the losses again under `LOSSES`, then `y  Delete anyway`, and the footer `j/k
+select · Enter choose · Esc back`. The question works for a checkout, for marked
+rows, for GitHub with a checkout, for a worktree and for a branch with commits
+nothing else holds. `y`, or Enter on that line, deletes exactly the losses
+listed. Until the list has been paged to its end, `y` does nothing and the
+status line reads `Scroll through every loss before deleting`. No line is
+selected when the question opens, so a second Enter deletes nothing, and keys
+typed before the question is drawn are discarded. Esc goes back to the ticks,
+with the ticks and the typed name as they were. With marks, `y` runs the eligible
+targets one after another, and Enter does when no loss needs a yes; blocked
+targets are reported as `BLOCKED` and the others go on.
 GitHub runs the same delete as `remove --remote`: ticking it ticks Checkout and
-Registration too, which stay ticked while GitHub is, and the popup adds `deleted
-permanently, with issues, pull requests and releases` and a field to type the
-repository's name, `owner/name`. Enter is refused with `! Delete: the typed name
-does not match yet` until the name matches, and with `! Delete: local work would
-be lost · lager remove --remote --force` while the checkout at the configured
-destination has losses other than ignored files; the popup never forces, so Accept losing leaves it while
-GitHub is ticked. A row whose checkout sits away from its configured destination
+Registration too, which stay ticked while GitHub is, and the popup adds a field to
+type the repository's name, `owner/name`. Enter is refused with `! Delete: the
+typed name does not match yet` until the name matches. When the checkout at the
+configured destination has losses other than ignored files, Enter then opens the
+question, and `y` deletes on GitHub only if the checkout still has exactly the
+losses the question listed; any difference stops the delete with `local state
+changed; GitHub was not touched`. A row whose checkout sits away from its configured destination
 shows GitHub dim with `checkout is not at its configured destination`, since the
 GitHub delete removes only the checkout at the destination; Space on it repeats
 the reason, and Delete everywhere… opens the popup with the row's own first tick
@@ -703,7 +713,7 @@ and the reason on the status line. Once the name matches, Enter runs the delete
 in the Job popup, which shows its steps and has no cancel.
 Worktree runs the guards of [`worktree remove`](#worktree-remove) and removes
 the worktree as that command does, its branch kept; a worktree with losses other
-than ignored files needs Accept losing ticked, and a blocker reports `Delete unavailable: REASON`. `Close
+than ignored files asks in the question first, and a blocker reports `Delete unavailable: REASON`. `Close
 session` closes the worktree's session after the removal, as `--close-session`
 does.
 On a repository row `Close session` goes with Checkout: it closes the
@@ -720,7 +730,7 @@ and the device and inode of its directory and Git directory, read before and
 after the Git guards and equal both times, must be the same,
 so another checkout put at the path since, or reached through an ancestor that
 became a symlink, is never deleted.
-Any difference, including a loss that appeared after Accept losing was ticked, blocks
+Any difference, including a loss that appeared while the question was open, blocks
 that target as stale (`stale: registration changed`, `stale: origin changed`,
 `stale: checkout is gone or unreadable`, `stale: selected clone path changed`,
 `stale: checkout was replaced`, `stale: local state changed` or `stale:` with

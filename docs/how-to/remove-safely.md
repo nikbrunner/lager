@@ -37,9 +37,11 @@ Declining a warning or confirmation leaves the checkout and declaration unchange
 
 In `lager tui`, `d` opens the Delete popup. It lists every place the repository exists, and you tick with Space what goes: the Checkout, the Registration, the repository on GitHub, or a worktree. The row decides the first tick, so a cloned row starts with Checkout ticked and its registration kept. With marks the popup acts on every marked row and offers Checkout and Registration. Checkout runs the guards above on each exact found path.
 
-The popup lists the losses and blockers before anything is deleted: named local-state losses, and blocked targets with the guard that forbids them; with marks it lists every target, clean ones included. Esc changes nothing. Targets with losses are removed only after you tick Accept losing, except ones whose only loss is ignored files, which are listed and need no tick. Accept losing covers the listed losses at the listed paths and nothing else, and which you can tick only once every loss has been on screen. It never unblocks a guard.
+The popup lists the losses and blockers before anything is deleted: named local-state losses, and blocked targets with the guard that forbids them; with marks it lists every target, clean ones included. Esc changes nothing.
 
-Ticking GitHub ticks Checkout and Registration too. The popup then asks you to type the repository's name and refuses while the checkout would lose work; `lager remove --remote --force` is the way to accept those losses. A checkout found away from its configured destination keeps GitHub disabled, since the GitHub delete removes only the checkout at the destination.
+Enter deletes at once when nothing is lost, or when the only loss is ignored files, which the popup lists and needs no yes for. With any other loss it opens a question that lists them again: `y` deletes and Esc goes back with your ticks and the typed name. `y` covers the listed losses at the listed paths and nothing else, and works only once every loss has been on screen. It never unblocks a guard.
+
+Ticking GitHub ticks Checkout and Registration too. The popup then asks you to type the repository's name and lists the GitHub repository first, with its issues, pull requests and releases, then the checkout with its local losses. The question covers those losses; if the checkout differs when you answer, GitHub is not touched. A checkout found away from its configured destination keeps GitHub disabled, since the GitHub delete removes only the checkout at the destination.
 
 Keys typed before the popup is on screen are discarded, so it cannot be answered unseen.
 

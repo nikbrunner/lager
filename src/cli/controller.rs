@@ -1272,7 +1272,11 @@ fn delete(
         path,
         &reference,
         args.yes,
-        args.force,
+        if args.force {
+            remote::Accept::Everything
+        } else {
+            remote::Accept::Nothing
+        },
         &home_dir(),
     );
     let removed = matches!(&result, Ok(deleted) if deleted.removed);

@@ -15,11 +15,10 @@ use super::keys::{Action, Mode};
 use super::text::TextInput;
 use super::worktrees::Native;
 use super::{
-    InventoryReport, InventorySession, Selection, View, WIDE_POPUP, abbreviate, acknowledgment,
-    bar, cell_chunks, choice_line, column_chunks, dim, exact_field_lines, field_lines,
-    first_key_hint, focus, github, home_relative, model, path_first_lines, popup_body_width,
-    popup_regions, preview_lines, removal_notes, short_names, start_batch, tint, unlisted_target,
-    warn,
+    InventoryReport, InventorySession, Selection, View, WIDE_POPUP, bar, cell_chunks, choice_line,
+    column_chunks, dim, exact_field_lines, field_lines, first_key_hint, focus, github,
+    home_relative, model, path_first_lines, popup_body_width, popup_regions, preview_lines,
+    removal_notes, rows_hint, short_names, start_batch, tint, unlisted_target, warn,
 };
 use crate::application::batch::{self, Batch, BatchAction, BatchTarget, Eligibility};
 use crate::application::branches::BranchDeletion;
@@ -78,7 +77,7 @@ pub(super) struct Delete {
     title: String,
     case: String,
     ticks: Vec<Tick>,
-    /// Counts the ticks, then the Accept losing line.
+    /// Counts the ticks.
     cursor: usize,
     marked: bool,
     keys: Vec<model::RowKey>,
@@ -94,11 +93,22 @@ pub(super) struct Delete {
     session: Option<String>,
     /// The session record of the checkout, which Close session closes once it is removed.
     checkout_session: Option<PathBuf>,
-    accepted: bool,
+    /// The question about the losses that need a yes is open instead of the ticks.
+    asking: bool,
+    /// The question's selected line.
+    choice: usize,
     scroll: u16,
-    /// The furthest the losses were scrolled; accepting them needs all of them seen.
+    /// The furthest the losses were scrolled; deleting them needs all of them seen.
     seen: u16,
+    /// The width, page and scroll limit `scroll` and `seen` count rows in.
+    layout: (u16, u16, u16),
     branch: Option<BranchDeletion>,
+}
+
+/// A line of the question.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Delete,
 }
 
 impl Delete {
@@ -114,35 +124,19 @@ impl Delete {
     }
 
     pub(super) fn view(&self) -> View {
-        if self.naming() {
+        if self.naming() && !self.asking {
             View::DeleteName
         } else {
             View::Delete
         }
     }
 
-    /// The losses the Accept losing tick covers for what is ticked.
-    fn losses(&self) -> Vec<String> {
-        if let Some(target) = &self.branch {
-            return target.commits.iter().map(escape).collect();
-        }
-        if self.ticked(Place::Worktree) {
-            return self
-                .worktree
-                .as_ref()
-                .filter(|inspection| inspection.lossy())
-                .map(removal_losses)
-                .unwrap_or_default();
-        }
-        if !self.ticked(Place::Checkout) {
-            return Vec::new();
-        }
-        self.batch
-            .iter()
-            .flat_map(|batch| &batch.targets)
-            .filter(|target| target.blocked.is_none())
-            .flat_map(|target| target.removal.losses.iter().map(escape))
-            .collect()
+    /// The checkout the GitHub delete removes, as inspected for the popup.
+    fn github_checkout(&self) -> Option<&(PathBuf, Result<Vec<String>, String>)> {
+        self.github
+            .as_ref()
+            .filter(|_| self.naming())
+            .and_then(|(_, checkout)| checkout.as_ref())
     }
 
     /// What is ticked deletes work that needs a yes; ignored files alone do not.
@@ -156,6 +150,13 @@ impl Delete {
                 .as_ref()
                 .is_some_and(RemovalInspection::needs_consent);
         }
+        if self.naming() {
+            return self.github_checkout().is_some_and(|(_, checkout)| {
+                checkout
+                    .as_ref()
+                    .map_or(true, |losses| git_dir::needs_consent(losses))
+            });
+        }
         self.ticked(Place::Checkout)
             && self
                 .batch
@@ -165,34 +166,13 @@ impl Delete {
                 .any(|target| git_dir::needs_consent(&target.removal.losses))
     }
 
-    /// The GitHub delete never forces, so with GitHub ticked there is nothing to accept.
-    fn accept_label(&self) -> Option<String> {
-        if !self.needs_consent() || self.naming() {
-            return None;
-        }
-        let losses = self.losses();
-        if let Some(target) = &self.branch {
-            let count = target.count;
-            return Some(format!(
-                "Accept losing {count} commit{}",
-                if count == 1 { "" } else { "s" }
-            ));
-        }
-        let names = self.batch.as_ref().and_then(acknowledgment);
-        Some(match names.as_deref() {
-            Some([name]) if self.marked => format!("Accept losing the listed losses of {name}"),
-            Some(names) if self.marked => {
-                format!(
-                    "Accept losing the listed losses of {} checkouts",
-                    names.len()
-                )
-            }
-            _ => format!("Accept losing {}", losses.join(", ")),
-        })
+    /// The lines of the question.
+    fn choices(&self) -> Vec<Choice> {
+        vec![Choice::Delete]
     }
 
     fn last(&self) -> usize {
-        (self.ticks.len() + usize::from(self.accept_label().is_some())).saturating_sub(1)
+        self.ticks.len().saturating_sub(1)
     }
 }
 
@@ -480,9 +460,11 @@ pub(super) fn open(
         worktree_path: String::new(),
         session: None,
         checkout_session: live.map(|(checkout, _)| checkout),
-        accepted: false,
+        asking: false,
+        choice: 0,
         scroll: 0,
         seen: 0,
+        layout: (0, 0, 0),
         branch: None,
     });
 }
@@ -518,9 +500,11 @@ pub(super) fn open_branch(
         worktree_path: String::new(),
         session: None,
         checkout_session: None,
-        accepted: false,
+        asking: false,
+        choice: 0,
         scroll: 0,
         seen: 0,
+        layout: (0, 0, 0),
         branch: Some(target),
     });
 }
@@ -590,9 +574,11 @@ pub(super) fn open_worktree(
         worktree_path,
         session: live,
         checkout_session: None,
-        accepted: false,
+        asking: false,
+        choice: 0,
         scroll: 0,
         seen: 0,
+        layout: (0, 0, 0),
         branch: None,
     });
 }
@@ -609,7 +595,7 @@ pub(super) fn key(
 ) -> Option<Native> {
     let open = selection.delete.as_mut()?;
     // In the name field letters are text; Space, the arrows and paging keep their popup jobs.
-    let action = if open.naming() && key.modifiers.is_empty() {
+    let action = if open.naming() && !open.asking && key.modifiers.is_empty() {
         match key.code {
             KeyCode::Char(' ') => Some(Action::Toggle),
             KeyCode::Up | KeyCode::BackTab => Some(Action::Up),
@@ -622,10 +608,31 @@ pub(super) fn key(
         action
     };
     let (page, limit, readable) = measure(open, &session.home, area);
+    // Rows seen at another layout say nothing about what the losses show now.
+    let layout = (popup_body_width(area, WIDE_POPUP), page, limit);
+    if std::mem::replace(&mut open.layout, layout) != layout {
+        let scrolled = open.scroll > 0;
+        open.scroll = 0;
+        open.seen = 0;
+        // The page key that finds the new layout only brings its top back; it counts nothing the
+        // popup had not drawn yet.
+        if scrolled && action == Some(Action::PageDown) {
+            return None;
+        }
+    }
     match action {
+        Some(Action::Cancel) if open.asking => {
+            open.asking = false;
+            open.scroll = 0;
+            open.seen = 0;
+        }
         Some(Action::Cancel) => {
             selection.delete = None;
             session.message = Some("Delete cancelled · nothing changed".to_owned());
+        }
+        Some(Action::Up) if open.asking => open.choice = open.choice.saturating_sub(1),
+        Some(Action::Down) if open.asking => {
+            open.choice = (open.choice + 1).min(open.choices().len() - 1);
         }
         Some(Action::Up) => open.cursor = open.cursor.saturating_sub(1),
         Some(Action::Down) => open.cursor = (open.cursor + 1).min(open.last()),
@@ -634,15 +641,63 @@ pub(super) fn key(
             open.scroll = open.scroll.saturating_add(page).min(limit);
             open.seen = open.seen.max(open.scroll);
         }
-        Some(Action::Toggle) => {
-            toggle(session, selection, report, visible_rows, limit, readable);
+        Some(Action::Toggle) if open.asking => {}
+        Some(Action::Toggle) => toggle(session, selection, report, visible_rows),
+        Some(Action::Accept) if open.asking => {
+            if open.choices().get(open.choice) == Some(&Choice::Delete) {
+                return confirm(session, selection, report, visible_rows, limit, readable);
+            }
         }
         Some(Action::Accept) if !readable => session.message = Some(TOO_SMALL.to_owned()),
-        Some(Action::Accept) => return accept(session, selection, report, visible_rows),
+        Some(Action::Accept) => return accept(session, selection, report, visible_rows, false),
+        None if open.asking => {
+            if key.modifiers.is_empty() && key.code == KeyCode::Char('y') {
+                return confirm(session, selection, report, visible_rows, limit, readable);
+            }
+        }
         None if open.naming() => open.name.edit(key),
         _ => {}
     }
     None
+}
+
+/// Deletes once the question is answered with yes: every loss has been on screen and the popup
+/// is large enough to show it.
+fn confirm(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    report: &InventoryReport,
+    visible_rows: &[&model::InventoryRow],
+    limit: u16,
+    readable: bool,
+) -> Option<Native> {
+    let open = selection.delete.as_ref()?;
+    if !readable {
+        session.message = Some(TOO_SMALL.to_owned());
+    } else if open.seen < limit {
+        session.message = Some(format!(
+            "Scroll through every loss before deleting · {}",
+            session
+                .bindings
+                .keys(Mode::Popup, Action::PageDown)
+                .join("/")
+        ));
+    } else {
+        return accept(session, selection, report, visible_rows, true);
+    }
+    None
+}
+
+/// Opens the question about the losses.
+fn ask(selection: &mut Selection) {
+    if let Some(open) = selection.delete.as_mut() {
+        open.asking = true;
+        open.scroll = 0;
+        open.seen = 0;
+        open.choice = open.choices().len();
+        // Keys typed before the question is drawn never answer it.
+        selection.preview_fresh = true;
+    }
 }
 
 fn toggle(
@@ -650,30 +705,11 @@ fn toggle(
     selection: &mut Selection,
     report: &InventoryReport,
     visible_rows: &[&model::InventoryRow],
-    limit: u16,
-    readable: bool,
 ) {
     let Some(open) = selection.delete.as_mut() else {
         return;
     };
     let Some(place) = open.ticks.get(open.cursor).map(|tick| tick.place) else {
-        // Accepting a loss the user has not seen does nothing.
-        if open.accept_label().is_none() {
-            return;
-        }
-        if !readable {
-            session.message = Some(TOO_SMALL.to_owned());
-        } else if open.seen < limit {
-            session.message = Some(format!(
-                "Scroll through every loss before accepting · {}",
-                session
-                    .bindings
-                    .keys(Mode::Popup, Action::PageDown)
-                    .join("/")
-            ));
-        } else {
-            open.accepted = !open.accepted;
-        }
         return;
     };
     if let Some(reason) = &open.ticks[open.cursor].disabled {
@@ -699,8 +735,8 @@ fn toggle(
             tick.ticked = ticked;
         }
     }
-    // Registration decides whether the frozen removal unregisters too. A tick covers only the
-    // losses the user saw, so a new freeze clears it.
+    // Registration decides whether the frozen removal unregisters too. A new freeze lists its
+    // losses anew.
     let action = if open.ticked(Place::Registration) {
         BatchAction::RemoveUnregister
     } else {
@@ -713,33 +749,32 @@ fn toggle(
     {
         let batch = freeze(session, report, visible_rows, &open.keys, action);
         open.batch = Some(batch);
-        open.accepted = false;
         open.seen = 0;
         open.scroll = 0;
     }
     open.cursor = open.cursor.min(open.last());
 }
 
-/// Runs what is ticked, or says in the status line why not.
+/// Runs what is ticked, asks first when it deletes work that needs a yes and `consented` is not
+/// set, or says in the status line why not.
 fn accept(
     session: &mut InventorySession,
     selection: &mut Selection,
     report: &InventoryReport,
     visible_rows: &[&model::InventoryRow],
+    consented: bool,
 ) -> Option<Native> {
     let open = selection.delete.as_ref()?;
     let refuse = |reason: &str| Some(format!("! Delete: {reason}"));
     if open.branch.is_some() {
-        let refused = match open.accept_label() {
-            Some(label) if !open.accepted => refuse(&format!("tick {label} first")),
-            _ => session.batch_blocked().map(str::to_owned),
-        };
-        if refused.is_some() {
-            session.message = refused;
-            return None;
+        if let Some(reason) = session.batch_blocked() {
+            session.message = Some(reason.to_owned());
+        } else if open.needs_consent() && !consented {
+            ask(selection);
+        } else {
+            let open = selection.delete.take()?;
+            super::worktrees::delete_branch(session, selection, open.branch?);
         }
-        let open = selection.delete.take()?;
-        super::worktrees::delete_branch(session, selection, open.branch?);
         return None;
     }
     let single = open
@@ -768,14 +803,9 @@ fn accept(
                     "the checkout could not be checked · {}",
                     escape(error)
                 )),
-                Some((_, Ok(losses))) if git_dir::needs_consent(losses) => {
-                    refuse("local work would be lost · lager remove --remote --force")
-                }
                 _ => None,
             }
         }
-    } else if !open.marked && !open.accepted && open.needs_consent() {
-        refuse("tick Accept losing … first")
     } else if open.ticked(Place::Checkout)
         && open.ticked(Place::Registration)
         && scanning(session, report)
@@ -791,13 +821,21 @@ fn accept(
         session.message = refused;
         return None;
     }
+    if open.needs_consent() && !consented {
+        ask(selection);
+        return None;
+    }
     let open = selection.delete.take()?;
     let close = open
         .checkout_session
         .clone()
         .filter(|_| open.ticked(Place::CloseSession));
-    if let Some((reference, _)) = open.github.clone().filter(|_| open.naming()) {
-        github::delete(session, selection, reference, close);
+    if let Some((reference, checkout)) = open.github.clone().filter(|_| open.naming()) {
+        let listed = match checkout {
+            Some((_, Ok(losses))) => losses,
+            _ => Vec::new(),
+        };
+        github::delete(session, selection, reference, close, listed);
         return None;
     }
     if let Some(inspection) = open
@@ -813,7 +851,7 @@ fn accept(
     }
     let batch = if open.ticked(Place::Checkout) {
         open.batch.map(|batch| Batch {
-            acknowledged: open.accepted,
+            acknowledged: consented,
             ..batch
         })
     } else {
@@ -851,7 +889,8 @@ fn accept(
     None
 }
 
-/// The ticks and the name field, the losses that scroll, and the Accept losing line.
+/// The ticks and the name field, the losses that scroll, and the lines of the question. While
+/// the question is open the ticks and the name field give way to it.
 fn sections(
     open: &Delete,
     home: &Path,
@@ -863,6 +902,7 @@ fn sections(
         .ticks
         .iter()
         .enumerate()
+        .filter(|_| !open.asking)
         .map(|(index, tick)| {
             choice_line(
                 &format!("[{}] {}", mark(tick.ticked), tick.label),
@@ -873,13 +913,11 @@ fn sections(
             )
         })
         .collect::<Vec<_>>();
-    if let Some((reference, _)) = open.github.as_ref().filter(|_| open.naming()) {
-        top.extend(field_lines(
-            "GITHUB",
-            "deleted permanently, with issues, pull requests and releases",
-            warn(),
-            width,
-        ));
+    if let Some((reference, _)) = open
+        .github
+        .as_ref()
+        .filter(|_| open.naming() && !open.asking)
+    {
         top.push(Line::raw(format!(
             "Type {} to confirm",
             escape(&reference.path)
@@ -919,89 +957,120 @@ fn sections(
             .collect()
     } else if open.ticked(Place::Worktree) {
         match &open.worktree {
-            Some(inspection) if inspection.lossy() => {
-                losses_lines(&open.worktree_path, &removal_losses(inspection), width)
-            }
+            Some(inspection) if inspection.lossy() => losses_lines(
+                vec![(
+                    place_lines(&open.worktree_path, width),
+                    removal_losses(inspection),
+                )],
+                width,
+            ),
             _ => Vec::new(),
         }
-    } else if !open.ticked(Place::Checkout) {
-        Vec::new()
     } else if open.marked {
-        open.batch
-            .as_ref()
-            .map(|batch| preview_lines(batch, home, width))
-            .unwrap_or_default()
-    } else {
-        match open.batch.as_ref().and_then(|batch| batch.targets.first()) {
-            Some(target) => {
-                let path = target
-                    .path
-                    .as_ref()
-                    .map_or_else(|| "no path".to_owned(), |path| home_relative(path, home));
-                let mut lines = match &target.blocked {
-                    Some(reason) => {
-                        let mut lines = vec![Line::styled("BLOCKED", tint(Color::Red))];
-                        lines.extend(path_first_lines(&[path, escape(reason)], width));
-                        lines
-                    }
-                    None if !target.removal.losses.is_empty() => {
-                        let losses = target.removal.losses.iter().map(escape).collect::<Vec<_>>();
-                        losses_lines(&path, &losses, width)
-                    }
-                    None => Vec::new(),
-                };
-                lines.extend(removal_notes(target, home, width));
-                lines
-            }
-            None => Vec::new(),
+        match &open.batch {
+            Some(batch) if open.ticked(Place::Checkout) => preview_lines(batch, home, width),
+            _ => Vec::new(),
         }
+    } else {
+        let target = open
+            .batch
+            .as_ref()
+            .and_then(|batch| batch.targets.first())
+            .filter(|_| open.ticked(Place::Checkout));
+        let mut groups = Vec::new();
+        if let Some((reference, _)) = open.github.as_ref().filter(|_| open.naming()) {
+            groups.push((
+                vec![Line::from(vec![
+                    Span::raw(format!("  {} on GitHub, ", escape(&reference.path))),
+                    Span::styled("permanently", tint(Color::Red)),
+                ])],
+                vec!["issues, pull requests and releases".to_owned()],
+            ));
+        }
+        let mut lines = Vec::new();
+        let path = |path: Option<&PathBuf>| {
+            path.map_or_else(|| "no path".to_owned(), |path| home_relative(path, home))
+        };
+        match (open.github_checkout(), target) {
+            (Some((found, Ok(losses))), _) if !losses.is_empty() => {
+                groups.push((
+                    place_lines(&path(Some(found)), width),
+                    losses.iter().map(escape).collect(),
+                ));
+            }
+            (Some((found, Err(error))), _) => groups.push((
+                place_lines(&path(Some(found)), width),
+                vec![format!("could not be checked: {}", escape(error))],
+            )),
+            (Some(_), _) => {}
+            (None, Some(target)) if !open.naming() => match &target.blocked {
+                Some(reason) => {
+                    lines.push(Line::styled("BLOCKED", tint(Color::Red)));
+                    lines.extend(path_first_lines(
+                        &[path(target.path.as_ref()), escape(reason)],
+                        width,
+                    ));
+                }
+                None if !target.removal.losses.is_empty() => groups.push((
+                    place_lines(&path(target.path.as_ref()), width),
+                    target.removal.losses.iter().map(escape).collect(),
+                )),
+                None => {}
+            },
+            (None, _) => {}
+        }
+        if !groups.is_empty() {
+            lines.splice(0..0, losses_lines(groups, width));
+        }
+        if let Some(target) = target {
+            lines.extend(removal_notes(target, home, width));
+        }
+        lines
     };
-    let bottom = open
-        .accept_label()
-        .map(|label| {
-            choice_line(
-                &abbreviate(
-                    &format!("[{}] {label}", mark(open.accepted)),
-                    columns,
-                    false,
-                ),
-                "",
-                true,
-                open.cursor == open.ticks.len(),
-                columns,
-            )
-        })
-        .into_iter()
-        .collect();
+    let bottom = if open.asking {
+        open.choices()
+            .into_iter()
+            .enumerate()
+            .map(|(index, choice)| {
+                let label = match choice {
+                    Choice::Delete => "y  Delete anyway",
+                };
+                choice_line(label, "", true, index == open.choice, columns)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     (top, list, bottom)
 }
 
-/// `LOSSES` and the path, wrapped by cell, then one loss per line; a loss that wraps continues
-/// under its text.
-fn losses_lines(path: &str, losses: &[String], width: u16) -> Vec<Line<'static>> {
-    let heading = format!("LOSSES {path}");
-    let mut lines = cell_chunks(&heading, usize::from(width))
+/// The place that loses something, indented under `LOSSES`; a path that wraps continues under
+/// its start.
+fn place_lines(path: &str, width: u16) -> Vec<Line<'static>> {
+    cell_chunks(path, usize::from(width).saturating_sub(2))
         .into_iter()
-        .enumerate()
-        .map(|(index, chunk)| match chunk.strip_prefix("LOSSES") {
-            Some(rest) if index == 0 => Line::from(vec![
-                Span::styled("LOSSES", warn()),
-                Span::raw(rest.to_owned()),
-            ]),
-            _ => Line::raw(chunk),
-        })
-        .collect::<Vec<_>>();
-    for loss in losses {
-        let chunks = column_chunks(loss, usize::from(width).saturating_sub(4));
-        lines.extend(chunks.into_iter().enumerate().map(|(index, chunk)| {
-            let bullet = if index == 0 { "  - " } else { "    " };
-            Line::styled(format!("{bullet}{chunk}"), warn())
-        }));
+        .map(|chunk| Line::raw(format!("  {chunk}")))
+        .collect()
+}
+
+/// `LOSSES`, then each place with what it loses, one loss per line; a loss that wraps continues
+/// under its text.
+fn losses_lines(places: Vec<(Vec<Line<'static>>, Vec<String>)>, width: u16) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::styled("LOSSES", warn())];
+    for (place, losses) in places {
+        lines.extend(place);
+        for loss in losses {
+            let chunks = column_chunks(&loss, usize::from(width).saturating_sub(6));
+            lines.extend(chunks.into_iter().enumerate().map(|(index, chunk)| {
+                let bullet = if index == 0 { "    - " } else { "      " };
+                Line::styled(format!("{bullet}{chunk}"), warn())
+            }));
+        }
     }
     lines
 }
 
-/// The popup's regions; the losses between the ticks and the Accept losing line scroll, and the
+/// The popup's regions; the losses between the ticks and the question's lines scroll, and the
 /// row below them tells how much is left when they do not fit.
 fn regions(
     area: Rect,
@@ -1031,7 +1100,7 @@ fn regions(
 }
 
 /// The rows of losses in view, how far they scroll, and whether the ticks, at least one row of
-/// the losses and the Accept losing line are in view.
+/// the losses and the question's lines are in view.
 fn measure(open: &Delete, home: &Path, area: Rect) -> (u16, u16, bool) {
     let (top, list, bottom) = sections(open, home, popup_body_width(area, WIDE_POPUP));
     let ([_, _, content, _], top_area, list_area, _, bottom_area) =
@@ -1063,13 +1132,15 @@ pub(super) fn draw(
     let bindings = &session.bindings;
     let width = popup_body_width(area, WIDE_POPUP);
     let (top, list, bottom) = sections(open, &session.home, width);
-    let accepting = !bottom.is_empty();
     let ([popup, title, _, footer], top_area, list_area, more, bottom_area) =
         regions(area, &top, &list, bottom.len());
+    let (_, limit, readable) = measure(open, &session.home, area);
+    // A resize can leave the scroll behind the end of the list until the next key resets it.
+    let scroll = open.scroll.min(limit);
     let below = Paragraph::new(list.clone())
         .wrap(Wrap { trim: false })
         .line_count(list_area.width)
-        .saturating_sub(usize::from(open.scroll) + usize::from(list_area.height));
+        .saturating_sub(usize::from(scroll) + usize::from(list_area.height));
     frame.render_widget(Clear, popup);
     frame.render_widget(Block::bordered().border_style(focus()), popup);
     let heading = if open.branch.is_some() {
@@ -1080,7 +1151,11 @@ pub(super) fn draw(
     frame.render_widget(
         bar(
             &format!("{heading} · {}", open.title),
-            &open.case,
+            if open.asking {
+                "loses local work"
+            } else {
+                &open.case
+            },
             title.width,
         ),
         title,
@@ -1089,19 +1164,19 @@ pub(super) fn draw(
     frame.render_widget(
         Paragraph::new(list)
             .wrap(Wrap { trim: false })
-            .scroll((open.scroll, 0)),
+            .scroll((scroll, 0)),
         list_area,
     );
     if let Some(more) = more.filter(|_| below > 0) {
-        let tick = bindings.keys(Mode::Popup, Action::Toggle);
         frame.render_widget(
             Paragraph::new(format!(
                 "… {below} more line{} · {}{}",
                 if below == 1 { "" } else { "s" },
                 bindings.keys(Mode::Popup, Action::PageDown).join("/"),
-                match tick.first() {
-                    Some(key) if accepting => format!(" · {key} works once every loss is shown"),
-                    _ => String::new(),
+                if open.asking {
+                    " · y works once every loss is shown"
+                } else {
+                    ""
                 }
             ))
             .style(warn()),
@@ -1110,8 +1185,13 @@ pub(super) fn draw(
     }
     frame.render_widget(Paragraph::new(bottom), bottom_area);
     let mode = open.view().mode();
-    let cancel = first_key_hint(bindings, mode, Action::Cancel, "cancel");
-    if !measure(open, &session.home, area).2 {
+    let cancel = first_key_hint(
+        bindings,
+        mode,
+        Action::Cancel,
+        if open.asking { "back" } else { "cancel" },
+    );
+    if !readable {
         frame.render_widget(
             Paragraph::new(format!(
                 "Too small to choose here · enlarge the terminal · {cancel}"
@@ -1121,24 +1201,33 @@ pub(super) fn draw(
         );
         return;
     }
-    let tick = if open.naming() {
-        "Space tick".to_owned()
-    } else if open.ticks.is_empty() && !accepting {
-        String::new()
+    let hints = if open.asking {
+        [
+            format!("{} select", rows_hint(bindings, mode)),
+            first_key_hint(bindings, mode, Action::Accept, "choose"),
+            cancel,
+        ]
     } else {
-        first_key_hint(bindings, Mode::Popup, Action::Toggle, "tick")
+        let tick = if open.naming() {
+            "Space tick".to_owned()
+        } else if open.ticks.is_empty() {
+            String::new()
+        } else {
+            first_key_hint(bindings, Mode::Popup, Action::Toggle, "tick")
+        };
+        [
+            tick,
+            first_key_hint(bindings, mode, Action::Accept, "delete"),
+            cancel,
+        ]
     };
     frame.render_widget(
         Paragraph::new(
-            [
-                tick,
-                first_key_hint(bindings, mode, Action::Accept, "delete"),
-                cancel,
-            ]
-            .into_iter()
-            .filter(|hint| !hint.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · "),
+            hints
+                .into_iter()
+                .filter(|hint| !hint.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
         )
         .style(dim()),
         footer,

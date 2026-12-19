@@ -181,7 +181,8 @@ enum Op {
     Archive(bool),
     Visibility(Visibility),
     Rename(String),
-    Delete,
+    /// The local losses the popup listed; the delete accepts exactly these.
+    Delete(Vec<String>),
     Create {
         visibility: Visibility,
         options: CreateOptions,
@@ -1090,15 +1091,17 @@ pub(super) fn checkout(
     }
 }
 
-/// Deletes `reference` on GitHub, then its checkout and declaration, never forced. With
-/// `close`, the session recorded there closes once the checkout is removed.
+/// Deletes `reference` on GitHub, then its checkout and declaration, accepting exactly the
+/// `losses` the popup listed. With `close`, the session recorded there closes once the checkout
+/// is removed.
 pub(super) fn delete(
     session: &mut InventorySession,
     selection: &mut Selection,
     reference: RepositoryRef,
     close: Option<PathBuf>,
+    losses: Vec<String>,
 ) {
-    if start(session, selection, reference, Op::Delete, None)
+    if start(session, selection, reference, Op::Delete(losses), None)
         && let Some(Job {
             kind: Kind::GitHub(action),
             ..
@@ -1120,7 +1123,7 @@ fn names(op: &Op) -> (&'static str, &'static str, &'static str) {
             "changed the visibility",
         ),
         Op::Rename(_) => ("Rename", "rename", "renamed"),
-        Op::Delete => ("Delete", "delete", "deleted"),
+        Op::Delete(_) => ("Delete", "delete", "deleted"),
         Op::Create { .. } => ("Create", "create", "created"),
         Op::Publish { .. } => ("Publish", "publish", "published"),
     }
@@ -1190,7 +1193,7 @@ fn steps(
             ));
             steps
         }
-        Op::Delete => {
+        Op::Delete(_) => {
             let mut steps = vec![step(
                 RemoteStep::GitHub,
                 "delete on GitHub",
@@ -1432,7 +1435,7 @@ fn verb(op: &Op) -> &'static str {
         Op::Visibility(Visibility::Public) => "Making public",
         Op::Visibility(_) => "Making private",
         Op::Rename(_) => "Renaming",
-        Op::Delete => "Deleting",
+        Op::Delete(_) => "Deleting",
         Op::Create { .. } => "Creating",
         Op::Publish { .. } => "Publishing",
     }
@@ -1502,8 +1505,8 @@ fn start(
                 &home,
             )
             .map(Done::Renamed),
-            // Never forced: local losses refuse before GitHub is touched.
-            Op::Delete => remote::delete(
+            // Only the losses the popup listed: any other refuses before GitHub is touched.
+            Op::Delete(listed) => remote::delete(
                 &config,
                 &providers,
                 &store,
@@ -1513,7 +1516,7 @@ fn start(
                 &config_path,
                 &reference,
                 true,
-                false,
+                remote::Accept::Listed(&listed),
                 &home,
             )
             .map(Done::Deleted),

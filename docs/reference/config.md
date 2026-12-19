@@ -273,15 +273,18 @@ and `d` closes it. Show session, the line marked `↵`, has no letter: accept ru
 it while it is selected, which it is when the popup opens on an open session.
 The Rename field takes the input settings.
 
-The fixed letters of these four popups take no popup binding: a key map that
+The question of the Delete popup has the fixed letter `y`, which deletes. The
+fixed letters of these popups take no popup binding: a key map that
 binds one of them in `[inventory.keys.popup]` fails to load, such as
 `[inventory.keys.popup] binds y to accept and to a fixed popup letter`.
 
 Popup drives the Delete popup as well: navigation moves between its lines,
 paging scrolls the losses, `toggle` ticks or clears the line under the cursor,
-accept deletes what is ticked and cancel closes it. While GitHub is ticked the
-popup takes the typed name with the input settings, and Space, the arrow keys,
-Tab, Shift+Tab, PageUp and PageDown keep their popup jobs.
+accept deletes what is ticked and cancel closes it. When the ticked places lose
+work that needs a yes, accept opens the question instead: navigation selects its
+line, accept chooses it, and cancel goes back to the ticks. While GitHub is
+ticked the popup takes the typed name with the input settings, and Space, the
+arrow keys, Tab, Shift+Tab, PageUp and PageDown keep their popup jobs.
 
 Worktrees drives the Worktrees popup on all three tabs: navigation and paging
 move the selection, `previous_tab` (default `[`) and `next_tab` (default `]`)

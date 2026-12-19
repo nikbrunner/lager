@@ -1046,9 +1046,20 @@ pub struct Deleted {
     pub unregistered: bool,
 }
 
+/// The local losses a GitHub delete accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Accept<'a> {
+    /// No `--force`: losses that need a yes refuse.
+    Nothing,
+    /// `--force`.
+    Everything,
+    /// Exactly these losses, as the user saw them; any difference refuses.
+    Listed(&'a [String]),
+}
+
 /// Deletes `reference` on its provider, then its checkout and its declaration. The guards of
-/// `remove` run before the provider is touched, and local losses refuse unless `force`. Without
-/// `yes` the user types `owner/name` to confirm.
+/// `remove` run before the provider is touched, and local losses refuse unless `accept` covers
+/// them. Without `yes` the user types `owner/name` to confirm.
 #[allow(clippy::too_many_arguments)]
 pub fn delete<S: ConfigStore, G: GitRemoval, F: RemovalFilesystem>(
     config: &Config,
@@ -1060,7 +1071,7 @@ pub fn delete<S: ConfigStore, G: GitRemoval, F: RemovalFilesystem>(
     config_path: &Path,
     reference: &RepositoryRef,
     yes: bool,
-    force: bool,
+    accept: Accept<'_>,
     home: &Path,
 ) -> Result<Deleted, ActionError> {
     ready(config, remote, reference, RemoteAction::Delete)?;
@@ -1085,14 +1096,22 @@ pub fn delete<S: ConfigStore, G: GitRemoval, F: RemovalFilesystem>(
         .map_err(|error| error.to_string())?;
     let checkout = if exists {
         let confirmed = inspect().map_err(untouched)?;
-        if git_dir::needs_consent(&confirmed.losses) && !force {
-            return Err(format!(
-                "local work would be lost ({}); GitHub was not touched; rerun with --force to accept these losses",
-                confirmed.losses.join("; ")
-            )
-            .into());
+        match accept {
+            Accept::Nothing if git_dir::needs_consent(&confirmed.losses) => {
+                return Err(format!(
+                    "local work would be lost ({}); GitHub was not touched; rerun with --force to accept these losses",
+                    confirmed.losses.join("; ")
+                )
+                .into());
+            }
+            Accept::Listed(listed) if listed != confirmed.losses => {
+                return Err(untouched("local state changed".to_owned()));
+            }
+            _ => {}
         }
         Some(confirmed)
+    } else if matches!(accept, Accept::Listed(listed) if !listed.is_empty()) {
+        return Err(untouched("local state changed".to_owned()));
     } else {
         None
     };
@@ -1117,7 +1136,11 @@ pub fn delete<S: ConfigStore, G: GitRemoval, F: RemovalFilesystem>(
             .iter()
             .map(|loss| git_dir::without_hint(loss))
             .collect::<Vec<_>>();
-        let forced = if force { "deleting with --force; " } else { "" };
+        let forced = if accept == Accept::Everything {
+            "deleting with --force; "
+        } else {
+            ""
+        };
         interaction.notice(&format!(
             "{}: {forced}this is lost: {}",
             reference.path,
@@ -2661,6 +2684,67 @@ mod tests {
     }
 
     #[test]
+    fn delete_accepts_exactly_the_listed_losses_before_github_is_touched() {
+        let config: Config = toml_edit::de::from_str(
+            "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n",
+        )
+        .unwrap();
+        let reference = RepositoryRef::parse("org/demo").unwrap();
+        let run = |actual: &[&str], listed: &[&str]| {
+            let remote = DeletingRemote::default();
+            let checkout = Checkout::default();
+            *checkout.losses.lock().unwrap() =
+                actual.iter().map(|loss| (*loss).to_owned()).collect();
+            let listed: Vec<String> = listed.iter().map(|loss| (*loss).to_owned()).collect();
+            let result = delete(
+                &config,
+                &remote,
+                &checkout,
+                &checkout,
+                &checkout,
+                &mut Typing::new("org/demo"),
+                Path::new("/config.toml"),
+                &reference,
+                true,
+                Accept::Listed(&listed),
+                Path::new("/home"),
+            );
+            let deleted = *remote.0.lock().unwrap();
+            (result.map(|deleted| deleted.removed), deleted)
+        };
+
+        assert_eq!(run(&[], &[]), (Ok(true), 1));
+        assert_eq!(
+            run(&["untracked files"], &["untracked files"]),
+            (Ok(true), 1)
+        );
+        for (actual, listed) in [
+            (&["untracked files"][..], &[][..]),
+            (&[][..], &["untracked files"][..]),
+            (&["ignored files"][..], &[][..]),
+            (
+                &["untracked files", "stashes"][..],
+                &["untracked files"][..],
+            ),
+            (
+                &["untracked files"][..],
+                &["untracked files", "stashes"][..],
+            ),
+        ] {
+            assert_eq!(
+                run(actual, listed),
+                (
+                    Err(ActionError::Failed(
+                        "local state changed; GitHub was not touched".to_owned()
+                    )),
+                    0
+                ),
+                "{actual:?} against {listed:?}"
+            );
+        }
+    }
+
+    #[test]
     fn delete_refuses_when_the_checkout_changes_during_the_prompt() {
         let config: Config = toml_edit::de::from_str(
             "root = \"repos\"\n[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n",
@@ -2683,7 +2767,7 @@ mod tests {
                 Path::new("/config.toml"),
                 &reference,
                 false,
-                false,
+                Accept::Nothing,
                 Path::new("/home"),
             );
             let deleted = *remote.0.lock().unwrap();

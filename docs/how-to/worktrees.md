@@ -104,11 +104,11 @@ Lager closes the session only once Git has removed the worktree, and prints `Clo
 
 In `lager tui`, select a repository and press `w` for its worktrees and branches, or `b` to start on its local branches. On a worktree row both keys open the popup of its repository. The popup has three tabs, which `[` and `]` switch:
 
-- Worktrees lists the same working trees as `worktree list`. `c` asks for a name and creates a new branch of that name; a name whose branch exists is refused. `d` inspects the selected worktree and shows blockers, or opens the Delete popup, where you tick Accept losing for its losses.
+- Worktrees lists the same working trees as `worktree list`. `c` asks for a name and creates a new branch of that name; a name whose branch exists is refused. `d` inspects the selected worktree and shows blockers, or opens the Delete popup, which asks about its losses with `y` before it removes anything.
 - Local and Remote list the branches with the newest commit first. `w` creates a worktree from the selected branch, unless another worktree has it checked out.
 - Space checks the selected branch out in the checkout you opened the popup from; on Remote it creates a local branch that tracks the remote one. It refuses while the checkout has modified or untracked files, so commit or stash first, and while another worktree has the branch checked out. On a detached HEAD whose commit no branch, tag or remote ref holds, it refuses with `create a branch first`, so the commit stays reachable.
 - `c` on Local asks for a name and creates a branch at the checked-out commit; the checkout stays on its branch.
-- `d` on a branch asks first. A local branch with commits no other branch and no remote holds lists them, and you tick Accept losing N commits to delete it anyway. On Remote, `d` deletes the branch at the remote with `git push --delete`, after the same tick when the remote branch holds commits nothing else holds; when someone pushed to it since your last fetch, nothing is deleted. A branch checked out in a worktree is refused.
+- `d` on a branch asks first. A local branch with commits no other branch and no remote holds lists them, and Enter asks once more: `y` deletes it anyway. On Remote, `d` deletes the branch at the remote with `git push --delete`, after the same question when the remote branch holds commits nothing else holds; when someone pushed to it since your last fetch, nothing is deleted. A branch checked out in a worktree is refused.
 - On every tab `/` filters the list, `y` copies the selected path or branch, and Ctrl+r fetches every remote.
 
 Creating a worktree shows the planned path and branch before anything is created.

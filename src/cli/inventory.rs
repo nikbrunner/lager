@@ -4123,6 +4123,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
                 ),
                 popup(single_in(Mode::Popup, Accept), "choose", &[Accept]),
                 popup(single_in(Mode::Popup, Toggle), "tick", &[Toggle]),
+                popup("y".to_owned(), DELETE_ANYWAY, &[]),
                 popup(single_in(Mode::Popup, Cancel), "close", &[Cancel]),
                 popup(help_quit_in(Mode::Popup), "help / quit", &[Help, Quit]),
             ]);
@@ -4269,6 +4270,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
             entry(pair(PageUp, PageDown), "scroll", &[PageUp, PageDown]),
             entry(single(Accept), "choose", &[Accept]),
             entry(single(Toggle), "tick", &[Toggle]),
+            entry("y".to_owned(), DELETE_ANYWAY, &[]),
             entry(single(Cancel), "close", &[Cancel]),
             entry(help_quit(), "help / quit", &[Help, Quit]),
         ],
@@ -4420,6 +4422,7 @@ fn help_widget(bindings: &Bindings, mode: Mode, sessions: bool, width: u16) -> P
 }
 
 /// What the session key does in a worktree's plan.
+const DELETE_ANYWAY: &str = "Delete question: delete anyway";
 const SESSION_TICK: &str = "plan: open the session after";
 
 /// Normal-mode actions without a default key; each runs as its palette or Remote popup line.
@@ -5833,17 +5836,6 @@ fn unlisted_target(key: model::RowKey, hidden: bool, home: &Path) -> BatchTarget
         elsewhere: None,
         removal: Default::default(),
     }
-}
-
-/// The names of the targets whose listed losses the Delete popup asks to accept.
-fn acknowledgment(batch: &Batch) -> Option<Vec<&str>> {
-    let names = batch
-        .targets
-        .iter()
-        .filter(|target| target.blocked.is_none() && git_dir::needs_consent(&target.removal.losses))
-        .map(|target| target.name.as_str())
-        .collect::<Vec<_>>();
-    (batch.action.removes() && !names.is_empty()).then_some(names)
 }
 
 /// The Add form: the typed reference, why the last one was rejected, and its preview with the
