@@ -43,6 +43,8 @@ fn git(directory: &Path, args: &[&str]) {
     let output = support::external(directory, "git")
         .arg("-C")
         .arg(directory)
+        // Fixture commits otherwise spawn a detached `git maintenance run` that outlives this call.
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args([
             "-c",
             "user.name=lager",
