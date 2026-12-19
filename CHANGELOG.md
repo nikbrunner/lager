@@ -3,6 +3,103 @@
 ## [0.5.0](https://github.com/nikbrunner/lager/compare/v0.1.1...v0.5.0) (2026-12-19)
 
 
+### Highlights
+
+#### All your repositories on one screen
+
+`lager tui` opens the inventory: every repository under your root, registered or not, with its branch and its uncommitted changes. You search it as in fzf, filter it, and act on the selected row or on several marked ones. Clone, register, create and delete all work from here, and `Ctrl+p` finds any action by name.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nikbrunner/lager/v0.5.0/docs/assets/changelog/0.5.0-inventory-dark.webp">
+  <img alt="Searching the inventory, inspecting a repository and filtering for uncommitted changes" src="https://raw.githubusercontent.com/nikbrunner/lager/v0.5.0/docs/assets/changelog/0.5.0-inventory-light.webp">
+</picture>
+
+It opens from what the last run saw while it scans again. With `--remote`, it also lists what your providers have and you have not cloned yet. You can bind every action to your own keys in the [configuration](https://github.com/nikbrunner/lager/blob/v0.5.0/docs/reference/config.md).
+
+Before a delete loses local work, lager lists what would be lost and asks. From that question you can open [lazygit](https://github.com/jesseduffield/lazygit) and save the work first.
+
+#### Worktrees
+
+Work in several branches of a repository at once. Lager puts each worktree next to the checkout, and names it after the branch when you give no name:
+
+```sh
+lager worktree add org/project hotfix
+lager worktree add org/project --branch origin/feat/search-filters --fetch
+lager worktree remove ~/repos/org/project.worktrees/hotfix
+```
+
+In the inventory, `w` lists a repository's worktrees and branches and creates new ones from them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nikbrunner/lager/v0.5.0/docs/assets/changelog/0.5.0-worktrees-dark.webp">
+  <img alt="Creating a worktree from a remote branch in the inventory" src="https://raw.githubusercontent.com/nikbrunner/lager/v0.5.0/docs/assets/changelog/0.5.0-worktrees-light.webp">
+</picture>
+
+#### Terminal sessions in Rex
+
+Press Enter on a repository or a worktree, and lager opens it in [Rex](https://www.superlogical.com/) with your tabs and panes. The next time, it takes you back to the same session. The [sessions guide](https://github.com/nikbrunner/lager/blob/v0.5.0/docs/how-to/sessions.md) shows the `[session]` section this needs.
+
+```sh
+lager session open org/project
+lager worktree add org/project hotfix --open-session
+```
+
+#### Create and manage GitHub repositories
+
+`lager create` makes a repository on GitHub and checks it out. With `--from` it publishes a local one, and with `--local` it only runs `git init` in the right place. You can also rename, archive, delete, or change the visibility of a repository:
+
+```sh
+lager create org/new --readme --gitignore Rust --license mit --register
+lager rename github.com/org/project project-cli
+lager visibility github.com/org/project public
+lager remove github.com/org/project --remote
+```
+
+Lager changes nothing on GitHub until you allow each kind of change in the configuration:
+
+```toml
+[providers."github.com"]
+preset = "github"
+remote_actions = ["create", "rename", "archive", "visibility", "delete"]
+```
+
+#### A guide for coding agents
+
+`lager skill` prints a usage guide that matches the installed version, and `lager skill install` adds the skill that points your agent to it.
+
+#### Important fixes
+
+- `add` and `ensure` clone IDs such as `bitbucket.example.com/team/project` with the provider's `ssh_user` and `ssh_port`. A Bitbucket Data Center on port 7999 no longer fails on port 22.
+- `lager remove` without a repository opens its picker without inspecting every checkout first, which hung on large roots.
+- `lager remove` no longer needs `--force` for a checkout whose only loss is ignored files, such as build output. It prints `this is lost: ignored files`. An ignored `.env` goes with them, so copy it first if you still need it.
+- Commands that would open a picker exit with `2` when there is no terminal, so a script no longer hangs.
+
+#### Upgrading from 0.1
+
+`lager list` prints a table with a header, where 0.1 printed tab-separated lines. It also shows repositories that are not registered; add `--registered` to leave them out. Scripts should read `--json`.
+
+```diff
+-github.com/org/project	cloned	/home/me/repos/org/project
++repository  owner  local                branch  status  registration
++project     org    ~/repos/org/project  main    clean   explicit
+```
+
+`lager list --json` has schema version 2, described in the [status JSON reference](https://github.com/nikbrunner/lager/blob/v0.5.0/docs/reference/status-json.md).
+
+```diff
+-{"schema_version":1,"repositories":[{"state":"cloned","destination":"…"}],"provider_errors":[]}
++{"schema_version":2,"complete":true,"rows":[{"checkout":"cloned","found_path":"…"}],"problems":[]}
+```
+
+In the Rust library, `Command::List` and `ListArgs` are now `Command::Status` and `StatusArgs`.
+
+```diff
+-Command::List(ListArgs { .. })
++Command::Status(StatusArgs { .. })
+```
+
+The other breaking changes below only affect builds from `main` after 0.1.1.
+
 ### ⚠ BREAKING CHANGES
 
 * lager add drops --create, --public, --description and --from. Use lager create instead.
