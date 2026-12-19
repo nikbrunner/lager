@@ -20847,7 +20847,7 @@ fn inventory_enter_on_a_worktree_row_opens_its_own_session_and_marks_that_row() 
                 b"f".to_vec(),
             ),
             (vec!["pair: open 1", "pair: none 2"], b"\x1b".to_vec()),
-            (vec!["absent: none 2"], b"\x13".to_vec()),
+            (vec!["NORMAL · 1 row · 2 worktrees"], b"\x13".to_vec()),
             // core has no session of its own: it stays above its worktree.
             (
                 vec![
