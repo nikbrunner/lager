@@ -472,7 +472,7 @@ fn proof(
     let state = local_state(work_tree, &["--ignore-submodules=dirty"])?;
     let mut warnings = Vec::new();
     for (lost, warning) in [
-        (state.losses.ignored, "ignored files"),
+        (state.losses.ignored, git_dir::IGNORED_FILES),
         (state.staged, "staged changes"),
         (state.unstaged, "unstaged changes"),
         (state.losses.untracked > 0, "untracked files"),

@@ -855,9 +855,15 @@ impl RemovalInspection {
         !self.losses.is_empty() || !self.git_state.is_empty()
     }
 
+    /// True when the removal deletes work that needs a yes: modified or untracked files, or
+    /// named Git state. Ignored files alone need none.
+    pub fn needs_consent(&self) -> bool {
+        self.losses.modified > 0 || self.losses.untracked > 0 || !self.git_state.is_empty()
+    }
+
     /// True when the only obstacle is local state that `--force` accepts.
     pub fn force_helps(&self) -> bool {
-        self.blockers.is_empty() && self.lossy()
+        self.blockers.is_empty() && self.needs_consent()
     }
 }
 
@@ -1152,7 +1158,7 @@ pub enum RemoveError {
 
 /// Removes the confirmed worktree through `git worktree remove` and keeps its branch.
 /// Every guard runs again first, and the result has to equal `confirmed`. Git gets
-/// `--force` only when `accept_losses` is set and the inspection lists losses.
+/// `--force` only when `accept_losses` is set and the inspection lists losses that need a yes.
 pub fn remove<G: WorktreeGit, F: WorktreeFilesystem>(
     git: &G,
     filesystem: &F,
@@ -1173,12 +1179,12 @@ pub fn remove<G: WorktreeGit, F: WorktreeFilesystem>(
     if !current.blockers.is_empty() {
         return Err(RemoveError::Blocked(current.blockers));
     }
-    let lossy = current.lossy();
-    if lossy && !accept_losses {
+    let consent = current.needs_consent();
+    if consent && !accept_losses {
         return Err(RemoveError::Losses);
     }
     let primary = current.primary.as_deref().ok_or(RemoveError::Stale)?;
-    git.remove(primary, &current.path, lossy)
+    git.remove(primary, &current.path, consent)
         .map_err(RemoveError::Failed)
 }
 

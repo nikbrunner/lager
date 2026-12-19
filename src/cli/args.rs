@@ -158,7 +158,7 @@ pub enum WorktreeCommand {
     Add(WorktreeAddArgs),
     #[command(
         about = "Remove one linked worktree through git worktree remove; its branch stays",
-        after_help = "--force accepts the listed losses only (modified, untracked and ignored files and named Git state); ownership, lock, primary-checkout, detached-commit and submodule checks remain active."
+        after_help = "--force accepts the listed losses only (modified and untracked files and named Git state); ignored files alone need no --force; ownership, lock, primary-checkout, detached-commit and submodule checks remain active."
     )]
     Remove(WorktreeRemoveArgs),
 }
@@ -442,7 +442,7 @@ pub struct CreateArgs {
 
 #[derive(Debug, ClapArgs)]
 #[command(
-    after_help = "Examples:\n  lager remove github.com/org/project --unregister --yes --force\n  lager remove github.com/org/project --remote --yes\n  lager remove github.com/org/project --keep-registered --yes --close-session\n\n--force bypasses local-state warnings only; root, symlink, and origin checks remain active."
+    after_help = "Examples:\n  lager remove github.com/org/project --unregister --yes --force\n  lager remove github.com/org/project --remote --yes\n  lager remove github.com/org/project --keep-registered --yes --close-session\n\n--force bypasses local-state warnings only, and ignored files alone need none; root, symlink, and origin checks remain active."
 )]
 pub struct RemoveArgs {
     #[arg(

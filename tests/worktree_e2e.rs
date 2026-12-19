@@ -2035,11 +2035,48 @@ fn remove_discloses_untracked_files_and_needs_force() {
     );
 }
 
+/// A worktree whose only local state is ignored files: named in the summary, removed without
+/// `--force`.
+fn remove_deletes_ignored_files_alone(prepare: impl Fn(&Path)) {
+    let fixture = Fixture::new();
+    fs::write(fixture.primary.join(".gitignore"), "*.log\n").unwrap();
+    git(&fixture.primary, &["add", ".gitignore"]);
+    git(&fixture.primary, &["commit", "-qm", "ignore"]);
+    let hotfix = fixture.linked("hotfix", &["-b", "hotfix"]);
+    prepare(&hotfix);
+    let before = fixture.state().1;
+
+    let removed = fixture.worktree(&["remove", text(&hotfix), "--yes"]);
+    assert_exit(&removed, 0);
+    assert_eq!(
+        stdout(&removed),
+        format!(
+            "{}Removed worktree {} · branch hotfix kept\n",
+            summary(&hotfix, "hotfix · kept", "ignored files"),
+            hotfix.display()
+        )
+    );
+    assert_eq!(stderr(&removed), "");
+    assert!(!hotfix.exists());
+    fixture.assert_only_primary();
+    assert_eq!(fixture.branches(), before);
+}
+
 #[test]
-fn remove_discloses_ignored_files_and_needs_force() {
+fn remove_deletes_ignored_files_alone_without_force() {
+    remove_deletes_ignored_files_alone(|worktree| {
+        fs::write(worktree.join("build.log"), "log\n").unwrap()
+    });
+}
+
+#[test]
+fn remove_with_ignored_and_untracked_files_still_needs_force() {
     remove_discloses(
-        |worktree| fs::write(worktree.join("build.log"), "log\n").unwrap(),
-        "ignored files",
+        |worktree| {
+            fs::write(worktree.join("build.log"), "log\n").unwrap();
+            fs::write(worktree.join("new"), "new\n").unwrap();
+        },
+        "1 untracked file, ignored files",
     );
 }
 
@@ -2098,13 +2135,10 @@ fn remove_blocks_an_ignored_directory_that_is_a_repository_even_with_force() {
 
 #[test]
 fn remove_counts_a_repository_deep_inside_an_ignored_directory_as_ignored_files() {
-    remove_discloses(
-        |worktree| {
-            init(&worktree.join("cache.log/deps/inner"));
-            assert!(worktree.join("cache.log/deps/inner/.git").is_dir());
-        },
-        "ignored files",
-    );
+    remove_deletes_ignored_files_alone(|worktree| {
+        init(&worktree.join("cache.log/deps/inner"));
+        assert!(worktree.join("cache.log/deps/inner/.git").is_dir());
+    });
 }
 
 #[test]

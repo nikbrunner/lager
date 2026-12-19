@@ -132,6 +132,8 @@ Without `--local`, `create` asks in a terminal whether to register, default yes,
 
 `remove` deletes a checkout without `--force` only when it can show that nothing is lost. Each part it cannot show is a warning with a name. In a terminal Lager lists the warnings one per line and asks whether to force the removal; outside a terminal it exits `1` with `lager: REPOSITORY: unsafe local state: WARNING; WARNING; rerun with --force to accept these losses`. With `--force` it prints `lager: REPOSITORY: removing with --force; this is lost: WARNING; WARNING` on stderr before it deletes, without the commands in brackets.
 
+Ignored files alone are no warning that needs a yes, since Git is told to leave them out. `remove` deletes such a checkout without `--force`, prints `lager: REPOSITORY: this is lost: ignored files` on stderr and, in a terminal, still asks `Remove PATH permanently?`. Ignored files beside any other warning are listed with it, and the other warning needs `--force`. A submodule's ignored files (`submodule PATH: ignored files`) need `--force`. `remove --remote` and the Delete popup follow the same rule.
+
 | Warning | What Lager found |
 | --- | --- |
 | `staged changes`, `unstaged changes`, `untracked files`, `ignored files` | `git status` lists them. A submodule checked out at another commit than the recorded one counts whatever `submodule.NAME.ignore` or `diff.ignoreSubmodules` say. |
@@ -669,8 +671,8 @@ answered; ticking Registration fixes them again for Remove + unregister and
 clears Accept losing, which then covers only the losses fixed anew. For one
 row the popup lists its losses under `LOSSES` and its path, or `BLOCKED` with the
 guard that forbids it, which force cannot waive. With marks it lists each target
-as `ELIGIBLE` (`clean`), `LOSS ACKNOWLEDGMENT REQUIRED` with its named
-local-state losses, or `BLOCKED`. A checkout found at the configured destination
+as `ELIGIBLE` (`clean`, or its ignored files, which need no yes),
+`LOSS ACKNOWLEDGMENT REQUIRED` with its named local-state losses, or `BLOCKED`. A checkout found at the configured destination
 of another identity's registration is removed at that found path, and the popup
 names that registration, which stays. The popup, like the batch previews of the
 other actions and the Add preview, is answered only by keys typed once it is on
@@ -679,7 +681,7 @@ show the ticks, a row of the losses and the Accept losing line, the footer reads
 `Too small to choose here`, and Enter and Space on Accept losing answer `Delete
 unavailable: enlarge the terminal to show the whole popup`. When the losses do not fit,
 their last row reads `… N more lines` and names the key that pages on; a page is
-the visible list. With losses the popup adds `Accept losing …`, which names them;
+the visible list. With losses that need a yes, which ignored files alone are not, the popup adds `Accept losing …`, which names them;
 it covers exactly the listed losses at the listed paths. Until the list has been
 paged to its end, Space on it does nothing and the status line reads `Scroll
 through every loss before accepting`. One row with losses is refused with `!
@@ -692,7 +694,7 @@ permanently, with issues, pull requests and releases` and a field to type the
 repository's name, `owner/name`. Enter is refused with `! Delete: the typed name
 does not match yet` until the name matches, and with `! Delete: local work would
 be lost · lager remove --remote --force` while the checkout at the configured
-destination has losses; the popup never forces, so Accept losing leaves it while
+destination has losses other than ignored files; the popup never forces, so Accept losing leaves it while
 GitHub is ticked. A row whose checkout sits away from its configured destination
 shows GitHub dim with `checkout is not at its configured destination`, since the
 GitHub delete removes only the checkout at the destination; Space on it repeats
@@ -700,8 +702,8 @@ the reason, and Delete everywhere… opens the popup with the row's own first ti
 and the reason on the status line. Once the name matches, Enter runs the delete
 in the Job popup, which shows its steps and has no cancel.
 Worktree runs the guards of [`worktree remove`](#worktree-remove) and removes
-the worktree as that command does, its branch kept; a worktree with losses needs
-Accept losing ticked, and a blocker reports `Delete unavailable: REASON`. `Close
+the worktree as that command does, its branch kept; a worktree with losses other
+than ignored files needs Accept losing ticked, and a blocker reports `Delete unavailable: REASON`. `Close
 session` closes the worktree's session after the removal, as `--close-session`
 does.
 On a repository row `Close session` goes with Checkout: it closes the
@@ -1131,7 +1133,7 @@ Remove worktree
 
 The confirmation defaults to no. Declining prints `Skipped PATH` and exits `0`; Ctrl-C exits `130`. `--yes` skips the question. Commits on the branch that no remote holds are counted in the summary and never block the removal.
 
-`losses` lists modified files, untracked files and ignored files on one line, then each named state of the worktree on a line of its own. A tracked file marked skip-worktree or assume-unchanged counts as modified whether or not it was edited, because Git's status hides it. A repository deeper inside an ignored directory is part of the ignored files. The Git directory of a linked worktree is read like the one of a checkout in [What `remove` proves](#what-remove-proves): a stopped rebase, `git am`, merge, cherry-pick, revert or bisect is named with the commands that finish or drop it, as `git -C PATH ... --continue or --abort` (the popup, which shows the path, reads `in the worktree: git ...`), and an entry Git does not keep there in normal use is named as `unknown entries in GITDIR: NAME`, with the absolute path of `.git/worktrees/NAME`. Each ref only this worktree sees (`refs/worktree/*`, `refs/bisect/*`, `refs/rewritten/*`) is named as `per-worktree ref REF`, since it goes with the worktree. With any of them the command exits `1` unless `--force` is given, with `error: local changes would be lost; rerun with --force to accept these losses` when the losses are files only and `error: the listed state would be lost; ...` otherwise, and the question reads "Accept these losses and remove this worktree?". Git receives `--force` only in that case.
+`losses` lists modified files, untracked files and ignored files on one line, then each named state of the worktree on a line of its own. A tracked file marked skip-worktree or assume-unchanged counts as modified whether or not it was edited, because Git's status hides it. A repository deeper inside an ignored directory is part of the ignored files. The Git directory of a linked worktree is read like the one of a checkout in [What `remove` proves](#what-remove-proves): a stopped rebase, `git am`, merge, cherry-pick, revert or bisect is named with the commands that finish or drop it, as `git -C PATH ... --continue or --abort` (the popup, which shows the path, reads `in the worktree: git ...`), and an entry Git does not keep there in normal use is named as `unknown entries in GITDIR: NAME`, with the absolute path of `.git/worktrees/NAME`. Each ref only this worktree sees (`refs/worktree/*`, `refs/bisect/*`, `refs/rewritten/*`) is named as `per-worktree ref REF`, since it goes with the worktree. With any of them except ignored files alone, the command exits `1` unless `--force` is given, with `error: local changes would be lost; rerun with --force to accept these losses` when the losses are files only and `error: the listed state would be lost; ...` otherwise, and the question reads "Accept these losses and remove this worktree?". Git receives `--force` only in that case.
 
 The Git directory of a linked worktree holds without a warning `HEAD`, `index`, `logs`, `refs`, `reftable`, `info`, `config.worktree`, `commondir`, `gitdir`, `locked`, `FETCH_HEAD`, `ORIG_HEAD`, `COMMIT_EDITMSG`, `REBASE_HEAD`, `AUTO_MERGE`, `gc.log`, `fsmonitor--daemon`, any `.ipc` socket, `CLAUDE_BASE`, `opencode` and `modules`, and an entry that is an empty file or directory is not named either.
 
@@ -1257,9 +1259,9 @@ Outside a terminal, Lager never prompts:
 - `init` requires `--root`, one root-creation choice, and one GitHub choice.
 - `add` requires exactly one of `--register` or `--no-register`, unless `--post-clone` supplies registration.
 - `create` requires exactly one of `--register` or `--no-register`, unless `--post-clone` supplies registration or `--local` is given.
-- `remove` requires exactly one of `--unregister` or `--keep-registered`, plus `--yes`, and `--force` as well when the checkout has warnings.
+- `remove` requires exactly one of `--unregister` or `--keep-registered`, plus `--yes`, and `--force` as well when the checkout has warnings other than ignored files.
 - `tui` requires TTY stdin and stdout; use `status --json` for automation.
-- `worktree remove` requires `--yes`, and `--force` as well when the worktree has local losses.
+- `worktree remove` requires `--yes`, and `--force` as well when the worktree has local losses other than ignored files.
 
 `--post-clone` conflicts with `--no-register`. `status --include-archived` and `tui --include-archived` require `--remote`. Explicit repository arguments bypass the picker.
 

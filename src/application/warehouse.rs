@@ -409,7 +409,7 @@ where
         Ok(warnings) => warnings,
         Err(error) => return removal_failed(input, &error),
     };
-    if !warnings.is_empty() && !force {
+    if git_dir::needs_consent(&warnings) && !force {
         if !interactive {
             return removal_failed(
                 input,
@@ -448,14 +448,15 @@ where
     if !force && final_warnings != warnings {
         return removal_failed(input, "local state changed before deletion");
     }
-    if force && !final_warnings.is_empty() {
+    if !final_warnings.is_empty() && (force || !git_dir::needs_consent(&final_warnings)) {
         // The hints name commands that stop applying once the checkout is gone.
         let lost = final_warnings
             .iter()
             .map(|warning| git_dir::without_hint(warning))
             .collect::<Vec<_>>();
+        let forced = if force { "removing with --force; " } else { "" };
         interaction.notice(&format!(
-            "{input}: removing with --force; this is lost: {}",
+            "{input}: {forced}this is lost: {}",
             lost.join("; ")
         ));
     }

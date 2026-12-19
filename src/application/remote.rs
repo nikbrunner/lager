@@ -1085,7 +1085,7 @@ pub fn delete<S: ConfigStore, G: GitRemoval, F: RemovalFilesystem>(
         .map_err(|error| error.to_string())?;
     let checkout = if exists {
         let confirmed = inspect().map_err(untouched)?;
-        if !confirmed.losses.is_empty() && !force {
+        if git_dir::needs_consent(&confirmed.losses) && !force {
             return Err(format!(
                 "local work would be lost ({}); GitHub was not touched; rerun with --force to accept these losses",
                 confirmed.losses.join("; ")
@@ -1117,8 +1117,9 @@ pub fn delete<S: ConfigStore, G: GitRemoval, F: RemovalFilesystem>(
             .iter()
             .map(|loss| git_dir::without_hint(loss))
             .collect::<Vec<_>>();
+        let forced = if force { "deleting with --force; " } else { "" };
         interaction.notice(&format!(
-            "{}: deleting with --force; this is lost: {}",
+            "{}: {forced}this is lost: {}",
             reference.path,
             lost.join("; ")
         ));

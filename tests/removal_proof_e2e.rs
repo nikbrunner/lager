@@ -636,6 +636,57 @@ fn refusal_and_forced_removal_name_every_warning() {
 }
 
 #[test]
+fn ignored_files_alone_are_named_and_removed_without_force() {
+    let fixture = Fixture::new();
+    fs::write(fixture.checkout.join(".git/info/exclude"), "*.log\n").unwrap();
+    fs::write(fixture.checkout.join("build.log"), "log\n").unwrap();
+
+    let removed = fixture.remove(&[]);
+    assert!(removed.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&removed.stderr).trim(),
+        format!("lager: {}: this is lost: ignored files", fixture.url)
+    );
+    assert!(!fixture.checkout.exists());
+}
+
+#[test]
+fn ignored_files_beside_other_losses_still_need_force() {
+    let fixture = Fixture::new();
+    fs::write(fixture.checkout.join(".git/info/exclude"), "*.log\n").unwrap();
+    fs::write(fixture.checkout.join("build.log"), "log\n").unwrap();
+    fs::write(fixture.checkout.join("scratch"), "untracked\n").unwrap();
+
+    let refused = fixture.remove(&[]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("unsafe local state: ignored files; untracked files; rerun with --force")
+    );
+    assert!(fixture.checkout.exists());
+}
+
+#[test]
+fn ignored_files_of_a_submodule_still_need_force() {
+    let fixture = Fixture::new();
+    let sub = fixture.submodule();
+    let exclude = git_text(&sub, &["rev-parse", "--git-path", "info/exclude"]);
+    let exclude = sub.join(exclude.trim());
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "*.log\n").unwrap();
+    fs::write(sub.join("build.log"), "log\n").unwrap();
+
+    let refused = fixture.remove(&[]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("submodule sub: ignored files"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(fixture.checkout.exists());
+}
+
+#[test]
 fn an_ordinary_linked_worktree_is_removed_without_force() {
     let fixture = Fixture::new();
     let worktree = fixture.worktree();

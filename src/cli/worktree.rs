@@ -875,7 +875,7 @@ fn remove(settings: &Settings, args: WorktreeRemoveArgs, interaction: &mut dyn I
         return 1;
     }
     if !args.yes {
-        let question = if !inspection.lossy() {
+        let question = if !inspection.needs_consent() {
             "Remove this worktree?"
         } else {
             "Accept these losses and remove this worktree?"

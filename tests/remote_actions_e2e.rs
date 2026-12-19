@@ -1254,6 +1254,45 @@ fn delete_refuses_local_work_before_touching_github_unless_forced() {
 }
 
 #[test]
+fn delete_names_ignored_files_and_needs_no_force_for_them() {
+    let fixture = delete_fixture();
+    let checkout = declared_checkout(&fixture);
+    std::fs::write(checkout.join(".git/info/exclude"), "*.log\n").unwrap();
+    std::fs::write(checkout.join("build.log"), "log\n").unwrap();
+    let output = fixture.run(&["remove", "org/demo", "--remote", "--yes"]);
+    assert_outcome(
+        &output,
+        0,
+        "org/demo: deleted remote, removed, unregistered\n",
+    );
+    assert!(
+        text(&output.stderr).contains("org/demo: this is lost: ignored files"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(deleted(&fixture));
+    assert!(!checkout.exists());
+}
+
+#[test]
+fn delete_with_ignored_and_untracked_files_still_needs_force() {
+    let fixture = delete_fixture();
+    let checkout = declared_checkout(&fixture);
+    std::fs::write(checkout.join(".git/info/exclude"), "*.log\n").unwrap();
+    std::fs::write(checkout.join("build.log"), "log\n").unwrap();
+    std::fs::write(checkout.join("notes.txt"), "unsaved\n").unwrap();
+    let output = fixture.run(&["remove", "org/demo", "--remote", "--yes"]);
+    assert_outcome(&output, 1, "");
+    assert!(
+        text(&output.stderr).contains("local work would be lost (ignored files; untracked files)"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(!deleted(&fixture));
+    assert!(checkout.exists());
+}
+
+#[test]
 fn delete_with_close_session_closes_the_checkouts_session_after_the_delete() {
     let (fixture, rex_state) = delete_fixture_with_session();
     let checkout = declared_checkout(&fixture);

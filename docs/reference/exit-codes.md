@@ -33,7 +33,7 @@ checkouts and registrations. SIGTERM or SIGHUP during that time takes effect whe
 the child returns; the inventory then exits `143` or `129`.
 
 For `worktree`, `1` covers a repository that cannot be found, a refused
-destination or branch, a branch that is checked out in another worktree, a blocked removal, local losses without `--force`, a
+destination or branch, a branch that is checked out in another worktree, a blocked removal, local losses other than ignored files without `--force`, a
 worktree that changed after its summary was shown, a failed Git command, any
 entry in the `errors` of `worktree list --json` or `worktree branches --json`, a session flag without a
 `[session]` section, and a session that fails after its worktree was created or

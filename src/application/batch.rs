@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::application::git_dir;
 use crate::application::inventory::{
     CheckoutState, InventoryFilesystem, InventoryRow, ObservationField, RemoteStatus, RowKey,
     WORKTREE_REMOVAL, WORKTREE_ROW, configured_destination, wildcard_relative,
@@ -653,7 +654,8 @@ impl Batch {
     /// A removal target the confirmation would run: not blocked, and its losses, if any,
     /// acknowledged.
     pub fn removable(&self, target: &BatchTarget) -> bool {
-        target.blocked.is_none() && (target.removal.losses.is_empty() || self.acknowledged)
+        target.blocked.is_none()
+            && (!git_dir::needs_consent(&target.removal.losses) || self.acknowledged)
     }
 
     fn since(&self) -> &'static str {

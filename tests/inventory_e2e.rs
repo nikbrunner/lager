@@ -8401,6 +8401,45 @@ fn inventory_d_refuses_a_checkout_with_losses_until_accept_losing_is_ticked() {
 
 #[cfg(unix)]
 #[test]
+fn inventory_d_names_ignored_files_and_deletes_without_accepting_them() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    fs::write(&config, "root = \"repos\"\n").unwrap();
+    let draft = root.join("org/draft");
+    tracked_repo(&draft, "git@github.com:org/draft.git");
+    fs::write(draft.join(".git/info/exclude"), "*.log\n").unwrap();
+    fs::write(draft.join("build.log"), "log\n").unwrap();
+
+    run_inventory_pty_actions(
+        support::lager(&home, &config).arg("tui"),
+        &[
+            (vec!["NORMAL · 1 row", "absent: Scanning"], b"d".to_vec()),
+            (
+                vec![
+                    "Delete · draft",
+                    "[x] Checkout",
+                    "pair: LOSSES ~/repos/org/draft",
+                    "  - ignored files",
+                    "absent: Accept losing",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Batch / Remove only", "pair: SUCCEEDED draft"],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL", "absent: Batch /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+    );
+    assert!(!draft.exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn inventory_d_with_marks_deletes_every_marked_checkout_and_shows_no_github_line() {
     let fixture = GhFixture::new(
         "[providers.\"github.com\"]\npreset = \"github\"\nremote_actions = [\"delete\"]\n\n\
@@ -8617,6 +8656,44 @@ fn remove_in_a_terminal_lists_one_warning_per_line() {
         80,
     );
     assert_eq!(checkout_tree(&root), tree);
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_in_a_terminal_asks_no_force_for_ignored_files_and_names_them_after_the_yes() {
+    let temp = temp_dir();
+    let home = temp.path().join("home");
+    let root = home.join("repos");
+    let config = temp.path().join("config.toml");
+    fs::write(
+        &config,
+        "root = \"repos\"\n\n[[repositories]]\nurl = \"git@github.com:org/planted.git\"\n",
+    )
+    .unwrap();
+    let planted = root.join("org/planted");
+    tracked_repo(&planted, "git@github.com:org/planted.git");
+    fs::write(planted.join(".git/info/exclude"), "*.log\n").unwrap();
+    fs::write(planted.join("build.log"), "log\n").unwrap();
+
+    let transcript = run_inventory_pty_actions(
+        support::lager(&home, &config).args([
+            "remove",
+            "github.com/org/planted",
+            "--keep-registered",
+        ]),
+        &[(
+            vec!["permanently?", "absent: Force removal?", "absent: Unsafe"],
+            b"y\r".to_vec(),
+        )],
+        24,
+        80,
+    );
+    assert!(!transcript.contains("Force removal?"), "{transcript}");
+    assert!(
+        transcript.contains("this is lost: ignored files"),
+        "{transcript}"
+    );
+    assert!(!planted.exists());
 }
 
 #[cfg(unix)]

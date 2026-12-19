@@ -23,6 +23,7 @@ use super::{
 };
 use crate::application::batch::{self, Batch, BatchAction, BatchTarget, Eligibility};
 use crate::application::branches::BranchDeletion;
+use crate::application::git_dir;
 use crate::application::ports::Visibility;
 use crate::application::remote;
 use crate::application::warehouse;
@@ -144,12 +145,32 @@ impl Delete {
             .collect()
     }
 
+    /// What is ticked deletes work that needs a yes; ignored files alone do not.
+    fn needs_consent(&self) -> bool {
+        if let Some(target) = &self.branch {
+            return !target.commits.is_empty();
+        }
+        if self.ticked(Place::Worktree) {
+            return self
+                .worktree
+                .as_ref()
+                .is_some_and(RemovalInspection::needs_consent);
+        }
+        self.ticked(Place::Checkout)
+            && self
+                .batch
+                .iter()
+                .flat_map(|batch| &batch.targets)
+                .filter(|target| target.blocked.is_none())
+                .any(|target| git_dir::needs_consent(&target.removal.losses))
+    }
+
     /// The GitHub delete never forces, so with GitHub ticked there is nothing to accept.
     fn accept_label(&self) -> Option<String> {
-        let losses = self.losses();
-        if losses.is_empty() || self.naming() {
+        if !self.needs_consent() || self.naming() {
             return None;
         }
+        let losses = self.losses();
         if let Some(target) = &self.branch {
             let count = target.count;
             return Some(format!(
@@ -747,13 +768,13 @@ fn accept(
                     "the checkout could not be checked · {}",
                     escape(error)
                 )),
-                Some((_, Ok(losses))) if !losses.is_empty() => {
+                Some((_, Ok(losses))) if git_dir::needs_consent(losses) => {
                     refuse("local work would be lost · lager remove --remote --force")
                 }
                 _ => None,
             }
         }
-    } else if !open.marked && !open.accepted && !open.losses().is_empty() {
+    } else if !open.marked && !open.accepted && open.needs_consent() {
         refuse("tick Accept losing … first")
     } else if open.ticked(Place::Checkout)
         && open.ticked(Place::Registration)

@@ -33,6 +33,14 @@ const REPOSITORY: &[&str] = &[
 ];
 const LINKED: &[&str] = &["commondir", "gitdir", "locked"];
 
+/// The loss a checkout with ignored files names.
+pub const IGNORED_FILES: &str = "ignored files";
+
+/// The losses of a removal that need a yes. Ignored files alone need none.
+pub fn needs_consent(losses: &[String]) -> bool {
+    losses.iter().any(|loss| loss != IGNORED_FILES)
+}
+
 /// The hint of a named state is the last ` (git …)`; this drops it.
 pub fn without_hint(warning: &str) -> &str {
     warning
@@ -138,7 +146,7 @@ pub fn losses(
 
 #[cfg(test)]
 mod tests {
-    use super::{losses, without_hint};
+    use super::{losses, needs_consent, without_hint};
 
     fn names(entries: &[&str]) -> Vec<String> {
         entries.iter().map(|entry| (*entry).to_owned()).collect()
@@ -146,6 +154,15 @@ mod tests {
 
     fn full(_: &str) -> Option<bool> {
         Some(true)
+    }
+
+    #[test]
+    fn ignored_files_alone_need_no_consent() {
+        assert!(!needs_consent(&[]));
+        assert!(!needs_consent(&names(&["ignored files"])));
+        assert!(needs_consent(&names(&["ignored files", "untracked files"])));
+        assert!(needs_consent(&names(&["submodule sub: ignored files"])));
+        assert!(needs_consent(&names(&["ignored files (git x)"])));
     }
 
     #[test]

@@ -26,6 +26,7 @@ use crate::application::batch::{
     self, AddChoice, AddPreview, Batch, BatchAction, BatchTarget, Eligibility, Outcome,
 };
 use crate::application::branches;
+use crate::application::git_dir;
 use crate::application::inventory::{
     self as model, CopyField, InventoryFilesystem, InventoryReport, LocalScan, Marks,
     SessionProblems,
@@ -5839,7 +5840,7 @@ fn acknowledgment(batch: &Batch) -> Option<Vec<&str>> {
     let names = batch
         .targets
         .iter()
-        .filter(|target| target.blocked.is_none() && !target.removal.losses.is_empty())
+        .filter(|target| target.blocked.is_none() && git_dir::needs_consent(&target.removal.losses))
         .map(|target| target.name.as_str())
         .collect::<Vec<_>>();
     (batch.action.removes() && !names.is_empty()).then_some(names)
@@ -6550,7 +6551,7 @@ fn preview_lines(batch: &Batch, home: &Path, width: u16) -> Vec<Line<'static>> {
         let (label, style, reason) = match (&target.blocked, &target.noop) {
             (Some(reason), _) => ("BLOCKED", tint(Color::Red), Some(reason)),
             (None, Some(reason)) => ("NO-OP", dim(), Some(reason)),
-            (None, None) if !target.removal.losses.is_empty() => {
+            (None, None) if git_dir::needs_consent(&target.removal.losses) => {
                 ("LOSS ACKNOWLEDGMENT REQUIRED", warn(), None)
             }
             (None, None) => ("ELIGIBLE", focus(), None),

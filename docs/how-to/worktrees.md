@@ -88,9 +88,9 @@ The command lists the local branches with the newest commit first, and where eac
 lager worktree remove ~/repos/org/project.worktrees/hotfix
 ```
 
-Lager shows the path, the branch it keeps and the local files that would be lost, then asks; the answer defaults to no. The branch always stays, so a removed worktree can be added again with `--branch`. With modified, untracked or ignored files the command refuses unless you add `--force`, which accepts exactly those losses. A locked worktree, a detached HEAD that no branch or tag holds, or a populated submodule blocks the removal even with `--force`; the error names the Git command that resolves it.
+Lager shows the path, the branch it keeps and the local files that would be lost, then asks; the answer defaults to no. The branch always stays, so a removed worktree can be added again with `--branch`. With modified or untracked files, or named Git state, the command refuses unless you add `--force`, which accepts exactly those losses. Ignored files alone are named in the summary and need no `--force`. A locked worktree, a detached HEAD that no branch or tag holds, or a populated submodule blocks the removal even with `--force`; the error names the Git command that resolves it.
 
-In scripts, pass `--yes`, and `--force` as well when losses are expected.
+In scripts, pass `--yes`, and `--force` as well when modified or untracked files are expected to be lost.
 
 To end the worktree's session with it, add `--close-session`:
 
