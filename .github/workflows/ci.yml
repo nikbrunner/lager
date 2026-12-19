@@ -24,4 +24,12 @@ jobs:
           tool: cargo-nextest
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      # The Linux release binaries use musl, where the libc crate differs. ring compiles C for it.
+      - name: Clippy for the Linux release target
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo clippy --locked --all-features --target x86_64-unknown-linux-musl -- -D warnings
       - run: cargo nextest run --locked --all-targets

@@ -6805,7 +6805,7 @@ fn fetched_at(at: SystemTime) -> String {
 fn local_time(at: SystemTime) -> Option<libc::tm> {
     let time = at
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs()) as libc::time_t;
+        .map_or(0, |elapsed| elapsed.as_secs()) as _;
     // SAFETY: `localtime_r` writes only to the zeroed struct it is given.
     let mut local: libc::tm = unsafe { std::mem::zeroed() };
     (!unsafe { libc::localtime_r(&time, &mut local) }.is_null()).then_some(local)

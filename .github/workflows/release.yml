@@ -89,7 +89,7 @@ jobs:
       - name: Build
         env:
           TARGET: ${{ matrix.target }}
-          # .cargo/config.toml denies warnings, and CI never compiles for musl, which has its own.
+          # CI denies warnings. A release build only reports them, so one from a newer compiler cannot stop it.
           RUSTFLAGS: --cap-lints=warn
         run: |
           if [ "${RUNNER_OS}" = Linux ]; then
