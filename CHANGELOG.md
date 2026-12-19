@@ -3,6 +3,28 @@
 ## [0.5.1](https://github.com/nikbrunner/lager/compare/v0.5.0...v0.5.1) (2026-12-19)
 
 
+### Highlights
+
+This release reworks the documentation, changes which downloads lager ships and fixes one bug in `lager create`.
+
+#### Documentation
+
+- The [README](https://github.com/nikbrunner/lager/blob/v0.5.1/README.md) explains lager through its two parts, the list of your repositories and the folder they live in. The [tutorial](https://github.com/nikbrunner/lager/blob/v0.5.1/docs/tutorials/first-repository.md) is reworked for newcomers too.
+- The [TUI reference](https://github.com/nikbrunner/lager/blob/v0.5.1/docs/reference/tui.md) lists every key of `lager tui` on a page of its own.
+- Two new guides show how to [set up a new machine](https://github.com/nikbrunner/lager/blob/v0.5.1/docs/how-to/new-machine.md) and how to [manage repositories on GitHub](https://github.com/nikbrunner/lager/blob/v0.5.1/docs/how-to/github-repositories.md).
+
+#### Downloads
+
+Releases have two archives: Linux on x86_64, and macOS on Apple silicon. On an Intel Mac or ARM Linux, build lager with Cargo:
+
+```sh
+cargo install --git https://github.com/nikbrunner/lager --locked
+```
+
+#### Important fixes
+
+- `lager create a/b/c --local` refuses the name and creates nothing. In 0.5.0 it created `b/c`.
+
 ### Bug Fixes
 
 * refuse a name with three segments in create --local ([0ccd117](https://github.com/nikbrunner/lager/commit/0ccd117779e40a32ea0a9fcf1404fad470406184))
