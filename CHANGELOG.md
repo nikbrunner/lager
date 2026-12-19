@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.1](https://github.com/nikbrunner/lager/compare/v0.5.0...v0.5.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* refuse a name with three segments in create --local ([0ccd117](https://github.com/nikbrunner/lager/commit/0ccd117779e40a32ea0a9fcf1404fad470406184))
+
+
+### Miscellaneous Chores
+
+* release 0.5.1 ([8ab8a9a](https://github.com/nikbrunner/lager/commit/8ab8a9ad4b62a24472f96e8270658e87bed4c62c))
+
 ## [0.5.0](https://github.com/nikbrunner/lager/compare/v0.1.1...v0.5.0) (2026-12-19)
 
 
