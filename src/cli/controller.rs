@@ -652,6 +652,13 @@ fn create_local(path: &Path, args: &CreateArgs) -> i32 {
         Ok(config) => config,
         Err(error) => return fail(error.to_string()),
     };
+    if !config.knows_host(&reference.host) {
+        return fail(format!(
+            "{}: create needs one repository as owner/name; `{}` is no configured host",
+            displayed_reference(&args.repository),
+            reference.host
+        ));
+    }
     let home = home_dir();
     let root = match config.resolve_root(&home) {
         Ok(root) => root,

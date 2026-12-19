@@ -108,6 +108,11 @@ impl Config {
         Ok(reference)
     }
 
+    /// Whether `host` is built in or has a provider entry.
+    pub(crate) fn knows_host(&self, host: &str) -> bool {
+        is_builtin_host(host) || self.providers.contains_key(host)
+    }
+
     /// Validates all recognized semantic values before an application operation may run.
     pub fn validate(&self) -> Result<(), ConfigError> {
         // Validate the whole reference set before any diagnostic can quote a declaration.
@@ -149,10 +154,7 @@ impl Config {
                     declaration.url
                 ));
             }
-            if is_canonical_id(&declaration.url)
-                && !is_builtin_host(&reference.host)
-                && !self.providers.contains_key(&reference.host)
-            {
+            if is_canonical_id(&declaration.url) && !self.knows_host(&reference.host) {
                 return semantic(format!(
                     "canonical repository ID `{}` requires a configured provider",
                     declaration.url

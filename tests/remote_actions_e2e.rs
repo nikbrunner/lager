@@ -862,6 +862,28 @@ fn create_local_still_checks_the_reference_and_the_destination() {
     assert!(fixture.calls().is_empty());
 }
 
+#[test]
+fn create_local_refuses_a_first_segment_that_is_no_known_host() {
+    let fixture = Fixture::new("");
+    let gitconfig = fixture.home.join("gitconfig");
+    let nested = run_create(&fixture, &gitconfig, &["create", "a/b/c", "--local"]);
+    assert_outcome(&nested, 1, "");
+    assert!(
+        text(&nested.stderr).contains("create needs one repository as owner/name"),
+        "{}",
+        text(&nested.stderr)
+    );
+    assert!(!fixture.home.join("repos").exists());
+
+    let hosted = run_create(
+        &fixture,
+        &gitconfig,
+        &["create", "github.com/org/demo", "--local"],
+    );
+    assert_eq!(hosted.status.code(), Some(0), "{}", text(&hosted.stderr));
+    assert!(fixture.home.join("repos/org/demo/.git").is_dir());
+}
+
 fn git(fixture: &Fixture, directory: &Path, args: &[&str]) -> String {
     let output = support::external(fixture.home.parent().unwrap(), "git")
         .arg("-C")
