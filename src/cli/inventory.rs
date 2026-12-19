@@ -723,18 +723,32 @@ impl InventorySession {
     /// `done` with how closing the session of the removed `checkout` went, as the worktree
     /// removal says it.
     fn close_removed(&mut self, done: String, checkout: &Path) -> String {
+        self.close_checkout(checkout).line(done)
+    }
+
+    /// Closes the session of the removed `checkout`.
+    fn close_checkout(&mut self, checkout: &Path) -> Closing {
         match sessions::close(&Rex, &SessionFile, checkout) {
-            Ok(Some(recorded)) => format!("{done} · Closed session {}", escape(&recorded.label)),
-            Ok(None) => done,
+            Ok(Some(recorded)) => Closing::Closed(escape(&recorded.label)),
+            Ok(None) => Closing::NoSession,
             Err(error) => match self.host_error(error) {
-                Ok(reason) => format!("{done} · Close session unavailable: {reason}"),
+                Ok(reason) => Closing::Unavailable(reason),
                 Err(reason) => {
-                    let failed = format!("Close session failed: {reason}");
-                    self.problems.record("session", failed.clone());
-                    format!("! {done} · {failed}")
+                    self.problems
+                        .record("session", format!("Close session failed: {reason}"));
+                    Closing::Failed(reason)
                 }
             },
         }
+    }
+
+    /// Drops the linked worktree the scan lists at `scanned`, so its row is gone before the
+    /// rescan that follows a removal ends.
+    fn forget_worktree(&mut self, scanned: &Path) {
+        for checkout in &mut self.scan.checkouts {
+            checkout.worktrees.retain(|linked| linked.path != scanned);
+        }
+        self.cached_report = None;
     }
 
     fn event_is_current(&self, context: &ScanContext) -> bool {
@@ -1396,6 +1410,27 @@ enum Notice {
 
 fn warning_notice(warnings: Vec<String>) -> Option<Notice> {
     (!warnings.is_empty()).then(|| Notice::Warning(format!("warning: {}", warnings.join(" · "))))
+}
+
+/// How closing the session of a removed checkout went.
+enum Closing {
+    /// The label of the session that closed.
+    Closed(String),
+    NoSession,
+    Unavailable(String),
+    Failed(String),
+}
+
+impl Closing {
+    /// `done` with how the close went, as the status line says it.
+    fn line(&self, done: String) -> String {
+        match self {
+            Self::Closed(label) => format!("{done} · Closed session {label}"),
+            Self::NoSession => done,
+            Self::Unavailable(reason) => format!("{done} · Close session unavailable: {reason}"),
+            Self::Failed(reason) => format!("! {done} · Close session failed: {reason}"),
+        }
+    }
 }
 
 fn stale_scan(previous: &LocalScan) -> LocalScan {

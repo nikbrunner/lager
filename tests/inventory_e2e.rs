@@ -8792,7 +8792,11 @@ fn inventory_worktree_confirmation_at_80_by_24_fits_file_losses_and_a_hint() {
             (vec!["loses local work", "pair: y Delete"], b"y".to_vec()),
             // The removal inspects again with the popup's hint prefix and must match.
             (
-                vec!["Removed worktree", "Worktrees / core", "absent: Delete ·"],
+                vec!["Removed worktree", "RESULTS", "Enter close"],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Worktrees / core", "absent: Delete ·"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
@@ -12492,6 +12496,482 @@ const LOSS_CONFIRMATION: [&str; 13] = [
     "absent: Worktrees / core",
 ];
 
+/// A `git` that holds `worktree remove` until `release` exists, after writing `marker`.
+#[cfg(unix)]
+fn holding_worktree_remove(
+    tools: &std::path::Path,
+    marker: &std::path::Path,
+    release: &std::path::Path,
+) {
+    fs::create_dir_all(tools).unwrap();
+    support::write_stub(
+        &tools.join("git"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in\n*\" worktree remove \"*)\nprintf started > {}\nwhile [ ! -f {} ]; do /bin/sleep 0.02; done\n;;\nesac\nexec {} \"$@\"\n",
+            shell_word(marker),
+            shell_word(release),
+            shell_word(&support::real_tool("git")),
+        ),
+    )
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_worktree_removal_runs_in_the_job_popup_and_never_shows_the_plain_screen() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    let hot = linked_worktree(&core, "hot", &["-b", "hot"]);
+    let tools = temp.path().join("tools");
+    let (marker, release) = (temp.path().join("started"), temp.path().join("release"));
+    holding_worktree_remove(&tools, &marker, &release);
+
+    let transcript = run_inventory_pty_actions_with_hook(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"w".to_vec()),
+            (
+                vec!["pair: ~/repos/org/core.worktrees/hot hot"],
+                b"jd".to_vec(),
+            ),
+            (vec!["Delete · hot", "[x] Worktree"], b"\r".to_vec()),
+            // Git holds the removal: the popup shows the running step over the inventory.
+            (
+                vec![
+                    "JOB",
+                    "Delete worktree · hot",
+                    "0 / 1",
+                    "▸ remove ~/repos/org/core.worktrees/hot  removing",
+                    "Removing worktree ~/repos/org/core.worktrees/hot…",
+                    "absent: NORMAL",
+                    "absent: Worktrees /",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (
+                vec!["! Delete worktree finishes once Git has removed it"],
+                Vec::new(),
+            ),
+            (
+                vec![
+                    "RESULTS",
+                    "Removed worktree ~/repos/org/core.worktrees/hot · branch hot kept",
+                    "1 / 1",
+                    "✓ remove ~/repos/org/core.worktrees/hot  removed",
+                    "Enter close · Esc close",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
+                    "WORKTREES · 1 row",
+                    "Worktrees / core",
+                    "primary · clean",
+                    "absent: core.worktrees/hot",
+                    "absent: Delete worktree",
+                ],
+                b"\x1b".to_vec(),
+            ),
+            (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 3 {
+                wait_for_file(&marker);
+                assert!(hot.exists());
+            }
+            if action == 4 {
+                fs::write(&release, "go").unwrap();
+            }
+        },
+    );
+    assert!(!hot.exists());
+    // The terminal left the alternate screen once, for the exit.
+    assert_eq!(
+        transcript.matches("\x1b[?1049l").count(),
+        1,
+        "{transcript:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_on_a_worktree_row_removes_it_in_the_job_popup_and_returns_without_the_row() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), "");
+    let cold = core.with_file_name("core.worktrees/cold");
+    let tools = temp.path().join("tools");
+    let (marker, release) = (temp.path().join("started"), temp.path().join("release"));
+    holding_worktree_remove(&tools, &marker, &release);
+
+    run_inventory_pty_actions_with_hook(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"twq".to_vec()),
+            (vec!["├ cold", "absent: Toggle display"], b"j".to_vec()),
+            (vec!["selected: cold"], b"d".to_vec()),
+            (vec!["Delete · cold", "[x] Worktree"], b"\r".to_vec()),
+            (
+                vec![
+                    "JOB",
+                    "Delete worktree · cold",
+                    "▸ remove ~/repos/org/core.worktrees/cold  removing",
+                    "absent: NORMAL",
+                ],
+                Vec::new(),
+            ),
+            (
+                vec![
+                    "Removed worktree ~/repos/org/core.worktrees/cold · branch fixcold kept",
+                    "RESULTS",
+                    "1 / 1",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["NORMAL ·", "absent: RESULTS", "absent: ├ cold", "└ hot"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 4 {
+                wait_for_file(&marker);
+                assert!(cold.exists());
+                fs::write(&release, "go").unwrap();
+            }
+        },
+    );
+    assert!(!cold.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_removed_worktree_row_is_gone_while_the_rescan_is_still_held() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), "");
+    let cold = core.with_file_name("core.worktrees/cold");
+    let tools = temp.path().join("tools");
+    let (armed, marker, release) = (
+        temp.path().join("armed"),
+        temp.path().join("rescan-started"),
+        temp.path().join("release"),
+    );
+    fs::create_dir_all(&tools).unwrap();
+    // Once Git has removed the worktree, every `git status` of the rescan waits.
+    support::write_stub(
+        &tools.join("git"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in\n*\" worktree remove \"*)\n{real} \"$@\"; code=$?; printf armed > {armed}; exit $code;;\n*\" status \"*)\nif [ -f {armed} ]; then printf held > {marker}; while [ ! -f {release} ]; do /bin/sleep 0.02; done; fi;;\nesac\nexec {real} \"$@\"\n",
+            real = shell_word(&support::real_tool("git")),
+            armed = shell_word(&armed),
+            marker = shell_word(&marker),
+            release = shell_word(&release),
+        ),
+    )
+    .unwrap();
+
+    run_inventory_pty_actions_with_hook(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"twq".to_vec()),
+            (vec!["├ cold", "absent: Toggle display"], b"j".to_vec()),
+            (vec!["selected: cold"], b"d".to_vec()),
+            (vec!["Delete · cold", "[x] Worktree"], b"\r".to_vec()),
+            // The row is gone in the frame that shows the outcome, with the rescan still held.
+            (
+                vec![
+                    "Removed worktree ~/repos/org/core.worktrees/cold · branch fixcold kept",
+                    "RESULTS",
+                    "absent: ├ cold",
+                    "absent: └ cold",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                // The cursor goes to the repository, as it does when a worktree row is hidden.
+                vec!["NORMAL ·", "absent: cold", "selected: core", "└ hot"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |action| {
+            if action == 4 {
+                wait_for_file(&marker);
+            }
+            if action == 5 {
+                fs::write(&release, "go").unwrap();
+            }
+        },
+    );
+    assert!(!cold.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_discovery_answer_that_lands_during_the_close_does_not_bring_the_row_back() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), SESSION_SECTION);
+    let cold = core.with_file_name("core.worktrees/cold");
+    create_sessions(temp.path(), &home, &config, &[&cold]);
+    let (mut command, state) = session_tui(temp.path(), &home, &config);
+    let (hold, held, release) = (
+        temp.path().join("hold"),
+        temp.path().join("held"),
+        temp.path().join("release"),
+    );
+    let (hold_scan, release_scan) = (
+        temp.path().join("hold-scan"),
+        temp.path().join("release-scan"),
+    );
+    // The worktree discovery reads `cold`, then waits with its answer; the rescan after the
+    // removal waits at the primary, so nothing else refreshes the rows.
+    support::write_stub(
+        &temp.path().join("rex/bin/git"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in\n*core.worktrees/cold*\" status \"*)\nif /bin/mv {hold} {held} 2>/dev/null; then\n{real} \"$@\" > {held}.out; code=$?\nwhile [ ! -f {release} ]; do /bin/sleep 0.02; done\n/bin/cat {held}.out; exit $code\nfi;;\n*org/core\" status \"*)\nif [ -f {hold_scan} ]; then while [ ! -f {release_scan} ]; do /bin/sleep 0.02; done; fi;;\nesac\nexec {real} \"$@\"\n",
+            real = shell_word(&support::real_tool("git")),
+            hold = shell_word(&hold),
+            held = shell_word(&held),
+            release = shell_word(&release),
+            hold_scan = shell_word(&hold_scan),
+            release_scan = shell_word(&release_scan),
+        ),
+    )
+    .unwrap();
+
+    run_inventory_pty_actions_with_hook(
+        &mut command,
+        &[
+            (
+                [&POPUP_READY[..], &["pair: Enter session"]].concat(),
+                b"twq".to_vec(),
+            ),
+            (vec!["├ cold", "absent: Toggle display"], b"j".to_vec()),
+            (vec!["selected: cold"], b"\x12".to_vec()),
+            (vec!["selected: cold"], b"d".to_vec()),
+            (vec!["Delete · cold", "[ ] Close session"], b"j \r".to_vec()),
+            (vec!["JOB", "Removing worktree"], Vec::new()),
+            (
+                vec![
+                    "Removed worktree ~/repos/org/core.worktrees/cold",
+                    "RESULTS",
+                    "absent: ├ cold",
+                    "absent: └ cold",
+                ],
+                b"\r".to_vec(),
+            ),
+            (vec!["NORMAL ·"], b"q".to_vec()),
+        ],
+        32,
+        132,
+        |action| match action {
+            2 => fs::write(&hold, "").unwrap(),
+            3 => wait_for_file(&held),
+            4 => fs::write(state.join("hold-destroy"), "").unwrap(),
+            5 => {
+                // The UI waits for Rex; the discovery answers meanwhile.
+                wait_for_file(&state.join("destroy-held"));
+                fs::write(&hold_scan, "").unwrap();
+                fs::write(&release, "go").unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+                fs::write(state.join("release-destroy"), "").unwrap();
+            }
+            6 => fs::write(&release_scan, "go").unwrap(),
+            _ => {}
+        },
+    );
+    assert!(!cold.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_d_on_a_worktree_row_keeps_the_row_when_the_worktree_changed_after_the_confirmation() {
+    let temp = temp_dir();
+    let (home, config, core) = worktree_fixture(temp.path(), "");
+    let hotfix = linked_worktree(&core, "hotfix", &["-b", "hotfix"]);
+    let tools = temp.path().join("tools");
+    let (hold, release) = (temp.path().join("hold"), temp.path().join("release"));
+    fs::create_dir_all(&tools).unwrap();
+    // The rescan after the refusal waits at the primary, so only the row itself is on screen.
+    support::write_stub(
+        &tools.join("git"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in\n*org/core\" status \"*)\nif [ -f {} ]; then while [ ! -f {} ]; do /bin/sleep 0.02; done; fi;;\nesac\nexec {} \"$@\"\n",
+            shell_word(&hold),
+            shell_word(&release),
+            shell_word(&support::real_tool("git")),
+        ),
+    )
+    .unwrap();
+
+    run_inventory_pty_actions_with_hook(
+        support::lager_with_path(&home, &config, Some(&tools)).arg("tui"),
+        &[
+            (POPUP_READY.to_vec(), b"twq".to_vec()),
+            (vec!["└ hotfix"], b"j".to_vec()),
+            (vec!["selected: hotfix"], b"d".to_vec()),
+            (vec!["Delete · hotfix", "[x] Worktree"], b"\r".to_vec()),
+            (
+                vec![
+                    "the worktree changed after it was inspected; nothing removed",
+                    "RESULTS",
+                    "└ hotfix",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["NORMAL ·", "absent: RESULTS", "└ hotfix"],
+                b"q".to_vec(),
+            ),
+        ],
+        32,
+        132,
+        |action| match action {
+            3 => {
+                fs::write(hotfix.join("late"), "written after the summary\n").unwrap();
+                fs::write(&hold, "").unwrap();
+            }
+            4 => fs::write(&release, "go").unwrap(),
+            _ => {}
+        },
+    );
+    assert!(hotfix.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_a_hangup_during_a_worktree_removal_exits_129_and_never_reaches_git() {
+    use std::os::fd::AsRawFd;
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), "");
+    let cold = core.with_file_name("core.worktrees/cold");
+    let tools = temp.path().join("tools");
+    let (marker, release, signals) = (
+        temp.path().join("started"),
+        temp.path().join("release"),
+        temp.path().join("signals"),
+    );
+    fs::create_dir_all(&tools).unwrap();
+    // The held removal records every signal that reaches it; Git runs after the release.
+    support::write_stub(
+        &tools.join("git"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in\n*\" worktree remove \"*)\ntrap 'printf hup >> {}' HUP INT TERM\nprintf started > {}\nwhile [ ! -f {} ]; do /bin/sleep 0.02; done;;\nesac\nexec {} \"$@\"\n",
+            shell_word(&signals),
+            shell_word(&marker),
+            shell_word(&release),
+            shell_word(&support::real_tool("git")),
+        ),
+    )
+    .unwrap();
+    let mut command = support::lager_with_path(&home, &config, Some(&tools));
+    command.arg("tui");
+
+    let transcript = run_inventory_pty_with_exit_observing(
+        &mut command,
+        &[
+            (POPUP_READY.to_vec(), b"twq".to_vec()),
+            (vec!["├ cold", "absent: Toggle display"], b"j".to_vec()),
+            (vec!["selected: cold"], b"d".to_vec()),
+            (vec!["Delete · cold", "[x] Worktree"], b"\r".to_vec()),
+            (
+                vec!["JOB", "Removing worktree ~/repos/org/core.worktrees/cold…"],
+                Vec::new(),
+            ),
+            (
+                vec![
+                    "printed: lager: waiting for the worktree removal of ~/repos/org/core.worktrees/cold to finish…",
+                ],
+                Vec::new(),
+            ),
+        ],
+        32,
+        132,
+        129,
+        |action, terminal, _| match action {
+            4 => {
+                wait_for_file(&marker);
+                // SAFETY: the PTY descriptor is live; the foreground group is this fixture's.
+                unsafe {
+                    let foreground = libc::tcgetpgrp(terminal.as_raw_fd());
+                    assert!(foreground > 0);
+                    assert_eq!(libc::kill(-foreground, libc::SIGHUP), 0);
+                }
+            }
+            5 => {
+                // Whatever reached the held call has been recorded by now.
+                std::thread::sleep(Duration::from_millis(300));
+                assert!(!signals.exists(), "Git was sent a signal");
+                fs::write(&release, "go").unwrap();
+            }
+            _ => {}
+        },
+    );
+    assert!(
+        transcript.contains(
+            "lager: Removed worktree ~/repos/org/core.worktrees/cold · branch fixcold kept · completed changes remain"
+        ),
+        "{transcript}"
+    );
+    assert!(!cold.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_ctrl_c_during_a_worktree_removal_exits_130_once_git_finishes() {
+    let temp = temp_dir();
+    let (home, config, core) = nested_fixture(temp.path(), "");
+    let cold = core.with_file_name("core.worktrees/cold");
+    let tools = temp.path().join("tools");
+    let (marker, release) = (temp.path().join("started"), temp.path().join("release"));
+    holding_worktree_remove(&tools, &marker, &release);
+    let mut command = support::lager_with_path(&home, &config, Some(&tools));
+    command.arg("tui");
+
+    let transcript = run_inventory_pty_with_exit(
+        &mut command,
+        &[
+            (POPUP_READY.to_vec(), b"twq".to_vec()),
+            (vec!["├ cold", "absent: Toggle display"], b"j".to_vec()),
+            (vec!["selected: cold"], b"d".to_vec()),
+            (vec!["Delete · cold", "[x] Worktree"], b"\r".to_vec()),
+            (
+                vec!["JOB", "Removing worktree ~/repos/org/core.worktrees/cold…"],
+                b"\x03".to_vec(),
+            ),
+            // The screen is gone at once; Git keeps the exit waiting until the test releases it.
+            (
+                vec![
+                    "printed: lager: waiting for the worktree removal of ~/repos/org/core.worktrees/cold to finish…",
+                ],
+                Vec::new(),
+            ),
+        ],
+        32,
+        132,
+        130,
+        |action| {
+            if action == 4 {
+                wait_for_file(&marker);
+            }
+            if action == 5 {
+                fs::write(&release, "go").unwrap();
+            }
+        },
+    );
+    assert!(
+        transcript.contains(
+            "lager: Removed worktree ~/repos/org/core.worktrees/cold · branch fixcold kept · completed changes remain"
+        ),
+        "{transcript}"
+    );
+    assert!(!cold.exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn inventory_worktree_popup_removes_a_worktree_with_losses_only_after_yes() {
@@ -12536,10 +13016,14 @@ fn inventory_worktree_popup_removes_a_worktree_with_losses_only_after_yes() {
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/draft · branch draft kept",
-                    "WORKTREES · 1 row",
-                    "primary · clean",
-                    "absent: Delete ·",
+                    "RESULTS",
+                    "✓ remove ~/repos/org/core.worktrees/draft  removed",
+                    "Enter close · Esc close",
                 ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["WORKTREES · 1 row", "primary · clean", "absent: Delete ·"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -12799,10 +13283,15 @@ fn inventory_worktree_popup_aborts_when_the_worktree_changed_after_the_confirmat
             (
                 vec![
                     "the worktree changed after it was inspected; nothing removed",
-                    "Worktrees / core",
-                    "1 untracked",
-                    "absent: Delete ·",
+                    "RESULTS",
+                    "failed",
+                    "✗ remove ~/repos/org/core.worktrees/hotfix",
+                    "Enter close · Esc close",
                 ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Worktrees / core", "1 untracked", "absent: Delete ·"],
                 b"\x1b".to_vec(),
             ),
             (
@@ -12839,6 +13328,13 @@ fn inventory_worktree_popup_says_nothing_was_removed_when_a_lock_lands_after_the
             (
                 vec![
                     "the worktree changed after it was inspected; nothing removed",
+                    "RESULTS",
+                    "✗ remove ~/repos/org/core.worktrees/hotfix",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
                     "Worktrees / core",
                     "pair: hotfix locked:",
                     "absent: Delete ·",
@@ -13271,10 +13767,11 @@ fn inventory_worktree_delete_at_80x10_acts_only_once_the_popup_fits() {
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/hotfix · branch hotfix kept",
-                    "primary · clean",
+                    "RESULTS",
                 ],
-                b"\x1b".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["primary · clean"], b"\x1b".to_vec()),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
         ],
         10,
@@ -13297,7 +13794,7 @@ fn inventory_worktree_popup_reports_what_a_failed_removal_left() {
     let temp = temp_dir();
     let (home, config, core) = worktree_fixture(temp.path(), "");
     let draft = dirty_worktree(&core);
-    // Git can empty the worktree but not delete its directory.
+    // Git can empty the worktree but not delete its directory, and says why on its stderr.
     let container = draft.parent().unwrap().to_path_buf();
     fs::set_permissions(&container, fs::Permissions::from_mode(0o555)).unwrap();
 
@@ -13307,16 +13804,21 @@ fn inventory_worktree_popup_reports_what_a_failed_removal_left() {
             (POPUP_READY.to_vec(), b"wjd".to_vec()),
             (LOSS_CONFIRMATION.to_vec(), b"\r".to_vec()),
             (vec!["loses local work", "pair: y Delete"], b"y".to_vec()),
-            (
-                vec!["lager: Enter returns to the inventory. Ctrl-C exits 130."],
-                b"\r".to_vec(),
-            ),
+            // The inventory stays on screen; Git's answer and what it left show in the popup.
             (
                 vec![
                     "Worktree removal failed: git worktree remove failed:",
-                    "Worktrees / core",
-                    "primary · clean",
+                    "RESULTS",
+                    "failed",
+                    "✗ remove ~/repos/org/core.worktrees/draft  git worktree remove failed: error: failed to delete",
+                    "Permission denied",
+                    "remaining: directory ",
+                    "Enter close · Esc close",
                 ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["Worktrees / core", "primary · clean"],
                 b"\x1b".to_vec(),
             ),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
@@ -13326,12 +13828,17 @@ fn inventory_worktree_popup_reports_what_a_failed_removal_left() {
     );
     fs::set_permissions(&container, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(
-        transcript.contains("lager: failed · worktree removal failed: git worktree remove failed:"),
+        !transcript.contains("Git owns this terminal"),
         "{transcript}"
     );
+    // Git's own words reach the popup only; none lands raw on the inventory's screen.
     assert!(
-        transcript.contains("lager: remaining: directory "),
-        "{transcript}"
+        !transcript.contains("Permission denied\n"),
+        "{transcript:?}"
+    );
+    assert!(
+        !transcript.contains("Permission denied\r"),
+        "{transcript:?}"
     );
     assert!(
         !transcript.contains("remaining: worktree metadata"),
@@ -21590,11 +22097,14 @@ fn inventory_worktree_popup_closes_a_session_only_when_ticked_and_after_the_remo
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/draft · branch draft kept",
-                    "WORKTREES · 1 row",
+                    "RESULTS",
+                    "1 / 1",
                     "absent: Closed session",
+                    "absent: close session",
                 ],
-                b"d".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["WORKTREES · 1 row"], b"d".to_vec()),
             (
                 vec!["Delete · spare", "[ ] Close session"],
                 b"j \r".to_vec(),
@@ -21602,10 +22112,15 @@ fn inventory_worktree_popup_closes_a_session_only_when_ticked_and_after_the_remo
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/spare · branch spare kept · Closed session core · Spare",
-                    "WORKTREES · 1 row",
+                    "RESULTS",
+                    "2 / 2",
+                    "✓ remove ~/repos/org/core.worktrees/spare",
+                    "✓ close session core · Spare",
+                    "pair: Spare closed",
                 ],
-                b"\x1b".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["WORKTREES · 1 row"], b"\x1b".to_vec()),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
         ],
         32,
@@ -21659,9 +22174,14 @@ fn inventory_d_on_a_worktree_row_removes_it_and_closes_its_session_only_when_tic
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/cold · branch fixcold kept",
+                    "RESULTS",
                     "absent: Closed session",
-                    "absent: Delete ·",
+                    "absent: close session",
                 ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec!["NORMAL ·", "absent: RESULTS", "absent: Delete ·"],
                 b"/hot\r".to_vec(),
             ),
             (vec!["└ hot", "absent: ├ cold"], b"d".to_vec()),
@@ -21687,9 +22207,13 @@ fn inventory_d_on_a_worktree_row_removes_it_and_closes_its_session_only_when_tic
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/hot · branch hot kept · Closed session core · Hot",
+                    "RESULTS",
+                    "✓ close session core · Hot",
+                    "pair: Hot closed",
                 ],
-                b"q".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["NORMAL ·", "absent: RESULTS"], b"q".to_vec()),
         ],
         32,
         132,
@@ -22005,9 +22529,13 @@ fn inventory_worktree_popup_sees_a_session_created_after_the_inventory_started()
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/draft · branch draft kept · Closed session core · Draft",
+                    "RESULTS",
+                    "✓ close session core · Draft",
+                    "pair: Draft closed",
                 ],
-                b"\x1b".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["WORKTREES · 1 row"], b"\x1b".to_vec()),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
         ],
         32,
@@ -22107,6 +22635,15 @@ fn inventory_worktree_popup_keeps_the_session_when_the_removal_is_refused_after_
             (
                 vec![
                     "the worktree changed after it was inspected; nothing removed · the session stays open",
+                    "RESULTS",
+                    "✗ remove ~/repos/org/core.worktrees/hotfix",
+                    "· close session",
+                    "not attempted",
+                ],
+                b"\r".to_vec(),
+            ),
+            (
+                vec![
                     "pair: ● ~/repos/org/core.worktrees/hotfix",
                     "pair: hotfix locked",
                 ],
@@ -22154,10 +22691,13 @@ fn inventory_worktree_popup_keeps_the_removal_when_the_close_fails() {
             (
                 vec![
                     "! Removed worktree ~/repos/org/core.worktrees/draft · branch draft kept · Close session failed:",
-                    "WORKTREES · 1 row · 1 problem",
+                    "RESULTS",
+                    "✓ remove ~/repos/org/core.worktrees/draft  removed",
+                    "✗ close session core · Draft",
                 ],
-                b"\x1b".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["WORKTREES · 1 row · 1 problem"], b"\x1b".to_vec()),
             (
                 vec!["NORMAL · 1 row · 1 problem", "absent: Worktrees /"],
                 OPEN_PROBLEMS.to_vec(),
@@ -22204,10 +22744,16 @@ fn inventory_worktree_popup_removes_the_worktree_while_rex_is_unavailable_at_the
             (
                 vec![
                     "Removed worktree ~/repos/org/core.worktrees/draft · branch draft kept · Close session unavailable: no Rex server is running",
+                    "RESULTS",
+                    "2 / 2",
+                    "✓ close session core · Draft",
+                    "pair: Draft Close",
+                    "unavailable: no Rex server is running",
                     "absent: problem",
                 ],
-                b"\x1b".to_vec(),
+                b"\r".to_vec(),
             ),
+            (vec!["WORKTREES · 1 row"], b"\x1b".to_vec()),
             (vec!["NORMAL · 1 row", "absent: Worktrees /"], b"q".to_vec()),
         ],
         32,

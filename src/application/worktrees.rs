@@ -1166,6 +1166,28 @@ pub fn remove<G: WorktreeGit, F: WorktreeFilesystem>(
     accept_losses: bool,
     context: Option<&Path>,
 ) -> Result<(), RemoveError> {
+    remove_with(git, filesystem, confirmed, accept_losses, context, false)
+}
+
+/// `remove` with Git run without a terminal, for a caller that draws on it.
+pub fn remove_unattended<G: WorktreeGit, F: WorktreeFilesystem>(
+    git: &G,
+    filesystem: &F,
+    confirmed: &RemovalInspection,
+    accept_losses: bool,
+    context: Option<&Path>,
+) -> Result<(), RemoveError> {
+    remove_with(git, filesystem, confirmed, accept_losses, context, true)
+}
+
+fn remove_with<G: WorktreeGit, F: WorktreeFilesystem>(
+    git: &G,
+    filesystem: &F,
+    confirmed: &RemovalInspection,
+    accept_losses: bool,
+    context: Option<&Path>,
+    unattended: bool,
+) -> Result<(), RemoveError> {
     let current = inspect_removal(
         git,
         filesystem,
@@ -1184,8 +1206,12 @@ pub fn remove<G: WorktreeGit, F: WorktreeFilesystem>(
         return Err(RemoveError::Losses);
     }
     let primary = current.primary.as_deref().ok_or(RemoveError::Stale)?;
-    git.remove(primary, &current.path, consent)
-        .map_err(RemoveError::Failed)
+    if unattended {
+        git.remove_unattended(primary, &current.path, consent)
+    } else {
+        git.remove(primary, &current.path, consent)
+    }
+    .map_err(RemoveError::Failed)
 }
 
 #[cfg(test)]

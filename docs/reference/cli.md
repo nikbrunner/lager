@@ -550,6 +550,35 @@ when the branch is gone.
 The footer of each tab shows the hints that fit the popup, in order, and drops
 the rest from its end; help lists every key.
 
+#### Removing a worktree in the Job popup
+
+Enter in the Delete popup of a worktree, from the Worktrees tab or from a
+worktree row's `d`, runs the removal in the Job popup, titled `Delete worktree ·
+NAME`. The inventory stays on screen. Its first step is `remove PATH`; with
+`[x] Close session` ticked, `close session LABEL` follows. The header reads
+`JOB` and the status line `Removing worktree PATH…` while Git runs, and the
+popup takes every key: Esc answers `! Delete worktree finishes once Git has
+removed it`, and the popup stays, since the removal is not cancelled. The
+removal reads the worktree again first and removes exactly what the Delete popup
+listed, as `lager worktree remove` does. A removed worktree's step reads `✓`
+with `removed`, the status line `Removed worktree PATH · branch BRANCH kept`,
+with the session line of the table above when `Close session` was ticked.
+
+A worktree that changed after the popup inspected it stays: the step reads `✗`
+with `the worktree changed after it was inspected; nothing removed`, followed by
+` · the session stays open` when `Close session` was ticked. A Git failure shows
+`git worktree remove failed: REASON`, with Git's own complaint as the reason, at
+the step and `remaining:` lines under it, naming what is left: the directory,
+the worktree metadata, or nothing; the status line carries both, as `Worktree
+removal failed: …`. Git runs without a terminal: it reads no input, writes
+nothing on the inventory's screen, and keeps running when Ctrl-C leaves the
+screen. The outcome stays until Enter or Esc, which shows the
+Worktrees popup again, read anew, or the inventory without the row. Ctrl-C while
+the removal runs exits `130` once it finishes: lager prints `lager: waiting for
+the worktree removal of PATH to finish…`, then the outcome on stderr, followed
+by `· completed changes remain` when the worktree is gone. `lager worktree
+remove` keeps Git on the terminal.
+
 Ctrl+r fetches each remote on its own while the list stays usable; the status
 line reads `Fetching NAME: origin, upstream… N s`, and afterwards
 `Fetched origin, upstream`, or `! fetch REMOTE failed: REASON` for each remote
@@ -569,11 +598,11 @@ is created before "Create worktree" is chosen there. In a terminal too small to
 show the plan and its choices, the popup says so and "Create worktree" does
 nothing until the terminal is enlarged. Keys typed before a plan is on screen
 do not answer it. After a worktree is created the popup shows the Worktrees tab.
-While Git runs, the inventory hands it the terminal as for a clone; Ctrl-C there
-exits `130`, and after a failure Enter returns to the popup. When Git fails a
-removal partway, `remaining:` lines name what is left: the directory, the
-worktree metadata, or nothing. A row without a checkout (missing, remote only,
-wildcard pattern, unreadable) reports `Worktrees unavailable: …`, or
+While Git adds a worktree, the inventory hands it the terminal as for a clone;
+Ctrl-C there exits `130`, and after a failure Enter returns to the popup. A
+removal runs in the Job popup instead, since `git worktree remove` asks nothing
+and runs no hooks (see "Removing a worktree in the Job popup" above). A row without a checkout
+(missing, remote only, wildcard pattern, unreadable) reports `Worktrees unavailable: …`, or
 `Branches unavailable: …` when `b` asked, and opens nothing.
 `g` or Open lazygit in the palette hands the terminal to `lazygit` in the current
 row's checkout. The program is `lazygit` from `PATH`; marks are not used. When
@@ -920,7 +949,7 @@ When that open cannot run, the worktree stays created and the inventory stays op
 | Rex is missing or stopped | `Created worktree PATH on new branch BRANCH · Open session unavailable: REASON` | No |
 | A call fails on a running Rex, or the session record cannot be read or written | `! Created worktree PATH on new branch BRANCH · Open session failed: REASON` | Yes |
 
-For a worktree with a live session, the Delete popup adds the tick `[ ] Close session` with the session's label. Ticked, lager closes the session once Git has removed the worktree, while Git still holds the terminal. Back in the popup, the status line reads `Removed worktree PATH · branch BRANCH kept · Closed session LABEL`. A worktree without a live session gets no such tick.
+For a worktree with a live session, the Delete popup adds the tick `[ ] Close session` with the session's label. Ticked, lager closes the session once Git has removed the worktree, as the second step of the removal's Job popup. While the popup shows the outcome, the status line reads `Removed worktree PATH · branch BRANCH kept · Closed session LABEL`. A worktree without a live session gets no such tick.
 
 `s` in the plan switches the line to `[ ] Open session` for this one worktree, and lager leaves the session alone. While Rex is missing or stopped, the plan shows no session line.
 

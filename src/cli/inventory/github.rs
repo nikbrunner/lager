@@ -16,10 +16,12 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use super::keys::{Action, Mode};
 use super::text::TextInput;
+use super::worktrees::{self, Removal, Removing};
 use super::{
-    Available, Entry, InventorySession, POPUP, Segment, Selection, View, WIDE_POPUP, choice_line,
-    cursor, dim, exact_field_lines, faint, field_lines, first_key_hint, focus, home_relative,
-    model, popup_body_width, progress_bar, refresh, rows_hint, start_batch, tint, warn,
+    Available, Closing, Entry, InventorySession, POPUP, Segment, Selection, View, WIDE_POPUP,
+    choice_line, cursor, dim, exact_field_lines, faint, field_lines, first_key_hint, focus,
+    home_relative, model, popup_body_width, progress_bar, refresh, rows_hint, start_batch, tint,
+    warn,
 };
 use crate::application::batch::{self, AddChoice, Batch, BatchAction, Eligibility};
 use crate::application::branches::{self, BranchDeletion, DeleteError};
@@ -29,6 +31,7 @@ use crate::application::ports::{
 };
 use crate::application::remote::{self, ActionError, Done};
 use crate::application::warehouse;
+use crate::application::worktrees::RemoveError;
 use crate::domain::config::{Config, RemoteAction};
 use crate::domain::repository::RepositoryRef;
 use crate::infrastructure::config::CommandConfigStore;
@@ -142,7 +145,8 @@ struct Step {
     done: String,
 }
 
-/// What runs in the Job popup apart from a batch: a GitHub action or a branch delete.
+/// What runs in the Job popup apart from a batch: a GitHub action, a branch delete or a
+/// worktree removal.
 struct Job {
     /// What it acts on, as the waiting line on exit names it: `owner/name` or the branch.
     path: String,
@@ -159,6 +163,8 @@ enum Kind {
     GitHub(Box<GitHub>),
     /// The confirmed delete of a branch.
     Branch(JoinHandle<Result<(), DeleteError>>, BranchDeletion),
+    /// The confirmed removal of a worktree.
+    Worktree(JoinHandle<Removal>, Box<Removing>),
 }
 
 struct GitHub {
@@ -1377,7 +1383,8 @@ impl Board {
             ]));
         }
         if let Some(Ended::Failed(_, Some(finish))) = &self.ended {
-            lines.extend([Line::default(), Line::raw(finish.clone())]);
+            lines.push(Line::default());
+            lines.extend(finish.lines().map(|line| Line::raw(line.to_owned())));
         }
         lines
     }
@@ -1632,6 +1639,120 @@ pub(super) fn delete_branch(
     });
 }
 
+/// Removes the confirmed worktree off the UI loop in the Job popup, which keeps the outcome
+/// until it closes. `git worktree remove` asks for nothing and runs no hooks: Git runs it
+/// without a terminal.
+pub(super) fn remove_worktree(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    removing: Removing,
+    primary: Option<PathBuf>,
+) {
+    let shown = &removing.shown;
+    let name = removing
+        .inspection
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| removing.shown.clone());
+    let mut steps = vec![Step {
+        kind: None,
+        label: format!("remove {shown}"),
+        running: "removing",
+        done: "removed".to_owned(),
+    }];
+    if let Some((label, true)) = &removing.close {
+        steps.push(Step {
+            kind: None,
+            label: format!("close session {}", escape(label)),
+            running: "closing",
+            done: "closed".to_owned(),
+        });
+    }
+    let board = Board {
+        title: format!("Delete worktree · {}", escape(name)),
+        steps,
+        current: 0,
+        ended: None,
+    };
+    let inspection = removing.inspection.clone();
+    let handle =
+        std::thread::spawn(move || worktrees::remove_confirmed(&inspection, primary.as_deref()));
+    selection.close_popups(session);
+    selection.job = true;
+    selection.batch_fresh = true;
+    session.github.outcome = None;
+    session.github.job = Some(Job {
+        path: removing.shown.clone(),
+        status: format!("Removing worktree {shown}…"),
+        noun: "worktree removal",
+        refusal: "! Delete worktree finishes once Git has removed it".to_owned(),
+        board,
+        kind: Kind::Worktree(handle, Box::new(removing)),
+    });
+}
+
+fn joined_removal(handle: JoinHandle<Removal>) -> Removal {
+    handle.join().unwrap_or_else(|_| Removal {
+        result: Err(RemoveError::Failed(
+            crate::application::ports::WorktreeCommandError {
+                message: "the removal panicked".to_owned(),
+                cancelled: false,
+            },
+        )),
+        left: Vec::new(),
+    })
+}
+
+/// The status line of a finished removal. A removed worktree closes its session when asked;
+/// the line says how that went, and so does the second return value.
+fn worktree_report(
+    session: &mut InventorySession,
+    removing: &Removing,
+    removal: &Removal,
+) -> (String, Option<Closing>) {
+    let message = removing.report(removal);
+    if removal.result.is_ok() && removing.closes_session() {
+        // The record is keyed by the canonical path read before the removal.
+        let closing = session.close_checkout(&removing.inspection.path);
+        (closing.line(message), Some(closing))
+    } else {
+        (message, None)
+    }
+}
+
+/// Takes the removal's result into the board: every step done, or the failed one.
+fn end_removal(board: &mut Board, removal: &Removal, message: &str, closing: Option<&Closing>) {
+    board.ended = Some(match &removal.result {
+        Ok(()) => {
+            if let Some(step) = board.steps.get_mut(1) {
+                match closing {
+                    Some(Closing::NoSession) => step.done = "no session".to_owned(),
+                    Some(Closing::Unavailable(reason)) => {
+                        step.done = format!("Close session unavailable: {reason}");
+                    }
+                    _ => {}
+                }
+            }
+            match closing {
+                Some(Closing::Failed(reason)) => {
+                    board.current = 1;
+                    Ended::Failed(reason.clone(), None)
+                }
+                _ => {
+                    board.current = board.steps.len();
+                    Ended::Done
+                }
+            }
+        }
+        Err(RemoveError::Failed(failure)) => Ended::Failed(
+            escape(format!("git worktree remove failed: {}", failure.message)),
+            Some(removal.remaining().join("\n")),
+        ),
+        Err(_) => Ended::Failed(message.to_owned(), None),
+    });
+}
+
 /// What Esc answers while a branch delete runs.
 fn branch_refusal(target: &BranchDeletion) -> String {
     let done = if target.remote.is_some() {
@@ -1690,6 +1811,7 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
             action.handle.is_finished()
         }
         Kind::Branch(handle, _) => handle.is_finished(),
+        Kind::Worktree(handle, _) => handle.is_finished(),
     };
     if !finished {
         return;
@@ -1714,6 +1836,20 @@ pub(super) fn poll(session: &mut InventorySession, selection: &mut Selection) {
                 Err(DeleteError::Failed(reason)) => Ended::Failed(escape(reason), None),
             });
             session.github.outcome = Some(board);
+            return;
+        }
+        Kind::Worktree(handle, removing) => {
+            let removal = joined_removal(handle);
+            let (message, closing) = worktree_report(session, &removing, &removal);
+            session.message = Some(message.clone());
+            end_removal(&mut board, &removal, &message, closing.as_ref());
+            session.github.outcome = Some(board);
+            // The refresh first takes in what the old scan and discovery already reported, and
+            // starts the next ones; only then is the removed row dropped for good.
+            refresh(session);
+            if removal.result.is_ok() {
+                session.forget_worktree(&removing.scanned);
+            }
             return;
         }
     };
@@ -1925,6 +2061,7 @@ pub(super) fn finish(session: &mut InventorySession) {
     let finished = match &job.kind {
         Kind::GitHub(action) => action.handle.is_finished(),
         Kind::Branch(handle, _) => handle.is_finished(),
+        Kind::Worktree(handle, _) => handle.is_finished(),
     };
     // A closed terminal fails the write; the job is still waited for.
     if !finished {
@@ -1951,6 +2088,13 @@ pub(super) fn finish(session: &mut InventorySession) {
         Kind::Branch(handle, target) => {
             let result = joined_branch(handle);
             (branch_report(&target, &result), result.is_ok())
+        }
+        Kind::Worktree(handle, removing) => {
+            let removal = joined_removal(handle);
+            (
+                worktree_report(session, &removing, &removal).0,
+                removal.result.is_ok(),
+            )
         }
     };
     // The status line marks a failure with `!`; on stderr the `lager:` prefix stands alone.
@@ -2789,8 +2933,37 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{
-        ActionError, BranchDeletion, branch_refusal, capitalized, github_changed, split_finish,
+        ActionError, Board, BranchDeletion, Ended, Step, branch_refusal, capitalized,
+        github_changed, split_finish,
     };
+
+    #[test]
+    fn a_failure_note_shows_each_of_its_lines_on_a_row_of_its_own() {
+        let board = Board {
+            title: "Delete worktree · draft".to_owned(),
+            steps: vec![Step {
+                kind: None,
+                label: "remove ~/draft".to_owned(),
+                running: "removing",
+                done: "removed".to_owned(),
+            }],
+            current: 0,
+            ended: Some(Ended::Failed(
+                "git exited".to_owned(),
+                Some("remaining: directory /a\nremaining: worktree metadata /b".to_owned()),
+            )),
+        };
+        let rows: Vec<String> = board.lines(80).iter().map(ToString::to_string).collect();
+        let at = |text: &str| rows.iter().position(|row| row == text);
+        let (first, second) = (
+            at("remaining: directory /a"),
+            at("remaining: worktree metadata /b"),
+        );
+        assert!(
+            first.is_some() && second == first.map(|row| row + 1),
+            "{rows:?}"
+        );
+    }
 
     #[test]
     fn a_failure_naming_its_finish_command_means_github_changed() {

@@ -681,6 +681,16 @@ pub trait WorktreeGit {
         worktree: &Path,
         force: bool,
     ) -> Result<(), WorktreeCommandError>;
+    /// `remove` without a terminal: no input, no controlling terminal, the output captured, and
+    /// Git's own complaint as the error. A caller that draws on the terminal uses this one.
+    fn remove_unattended(
+        &self,
+        repository: &Path,
+        worktree: &Path,
+        force: bool,
+    ) -> Result<(), WorktreeCommandError> {
+        self.remove(repository, worktree, force)
+    }
 }
 
 /// Native branch commands in one working tree, the counts that guard them, and the URLs of

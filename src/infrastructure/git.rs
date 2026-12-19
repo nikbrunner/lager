@@ -1445,6 +1445,24 @@ impl WorktreeGit for NativeGit {
         }
         native(command.arg("--").arg(worktree))
     }
+
+    fn remove_unattended(
+        &self,
+        repository: &Path,
+        worktree: &Path,
+        force: bool,
+    ) -> Result<(), WorktreeCommandError> {
+        let mut command = git_at(repository);
+        command.args(["worktree", "remove"]);
+        if force {
+            command.arg("--force");
+        }
+        detach(&mut command);
+        branch_command(command.arg("--").arg(worktree)).map_err(|message| WorktreeCommandError {
+            message,
+            cancelled: false,
+        })
+    }
 }
 
 impl BranchGit for NativeGit {

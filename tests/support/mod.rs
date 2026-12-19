@@ -143,7 +143,8 @@ pub fn install_fake_gh(dir: &Path) -> (PathBuf, PathBuf) {
 /// the replies of `session rename`. A
 /// file in `$REX_STATE` switches a mode: `offline` (each refused call is also logged to
 /// `$REX_STATE/answered`), `create-fails`, `slow-create`, `hold-create` (create waits until a
-/// `release` file appears), `bad-list`, `destroy-fails`, `rename-fails`, `vanished` (destroy answers that the
+/// `release` file appears), `bad-list`, `destroy-fails`, `hold-destroy` (destroy writes
+/// `destroy-held`, then waits until a `release-destroy` file appears), `rename-fails`, `vanished` (destroy answers that the
 /// session is gone while the list still shows it), `no-app`. The file `owner` holds the client
 /// that owns every block; without it no block is found.
 #[allow(dead_code)]
@@ -206,6 +207,10 @@ case "$1 $2 $3" in
     ;;
   "api call session.destroy")
     id="${4#*\"session_id\":\"}"; id="${id%%\"*}"
+    if [ -e "$REX_STATE/hold-destroy" ]; then
+      : > "$REX_STATE/destroy-held"
+      while [ ! -e "$REX_STATE/release-destroy" ]; do /bin/sleep 0.05; done
+    fi
     if [ -e "$REX_STATE/destroy-fails" ]; then
       printf '%s\n' 'Error: stream response "control-1" failed: internal error (status=500 code=internal)' >&2
       exit 1

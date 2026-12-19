@@ -266,12 +266,99 @@ enum Stage {
     },
 }
 
-/// A confirmed native Git operation; it runs with the terminal handed to Git. Each carries
-/// the session choice of its sheet: open after an add, or the live session's label and
-/// whether it closes after a removal.
+/// A confirmed Git operation. An add runs with the terminal handed to Git; a removal runs in
+/// the Job popup. Each carries the session choice of its sheet: open after an add, or the
+/// live session's label and whether it closes after a removal.
 pub(super) enum Native {
     Add(AddPlan, bool),
     Remove(RemovalInspection, Option<(String, bool)>),
+}
+
+/// A confirmed removal as the Job popup reports it.
+pub(super) struct Removing {
+    pub(super) inspection: RemovalInspection,
+    /// The path as the popup shows it.
+    pub(super) shown: String,
+    /// The path the scan lists the worktree under.
+    pub(super) scanned: PathBuf,
+    /// The label of the worktree's live session, and whether it closes once the worktree is gone.
+    pub(super) close: Option<(String, bool)>,
+}
+
+impl Removing {
+    pub(super) fn closes_session(&self) -> bool {
+        matches!(self.close, Some((_, true)))
+    }
+
+    /// The status line for a removal that ended without removing the worktree; `None` once it
+    /// is removed.
+    pub(super) fn failure(&self, removal: &Removal) -> Option<String> {
+        let kept_open = if self.closes_session() {
+            " · the session stays open"
+        } else {
+            ""
+        };
+        match &removal.result {
+            Ok(()) => None,
+            // The service answers Stale before Losses or Blocked when the worktree differs from
+            // the inspection, which every confirmation carries.
+            Err(RemoveError::Stale | RemoveError::Losses | RemoveError::Blocked(_)) => Some(
+                format!("the worktree changed after it was inspected; nothing removed{kept_open}"),
+            ),
+            Err(RemoveError::Failed(failure)) => Some(format!(
+                "Worktree removal failed: {} · {}",
+                escape(format!("git worktree remove failed: {}", failure.message)),
+                removal.remaining().join(" · ")
+            )),
+        }
+    }
+
+    /// The status line of a finished removal.
+    pub(super) fn report(&self, removal: &Removal) -> String {
+        self.failure(removal).unwrap_or_else(|| self.removed())
+    }
+
+    /// The status line of a removed worktree, naming the branch that stays.
+    fn removed(&self) -> String {
+        let kept = match &self.inspection.branch {
+            Some(branch) => format!("branch {} kept", branch_label(Some(branch), None)),
+            None => kept_label(&self.inspection),
+        };
+        format!("Removed worktree {} · {}", self.shown, escape(kept))
+    }
+}
+
+/// What Git answered to a confirmed removal and, after a failure, what it left.
+pub(super) struct Removal {
+    pub(super) result: Result<(), RemoveError>,
+    pub(super) left: Vec<String>,
+}
+
+impl Removal {
+    /// One `remaining:` line per thing Git left, or that nothing is left.
+    pub(super) fn remaining(&self) -> Vec<String> {
+        if self.left.is_empty() {
+            vec!["remaining: nothing".to_owned()]
+        } else {
+            self.left
+                .iter()
+                .map(|left| format!("remaining: {}", escape(left)))
+                .collect()
+        }
+    }
+}
+
+/// Removes the confirmed worktree, off the UI loop: yes on a summary with losses accepts
+/// exactly the losses it listed.
+pub(super) fn remove_confirmed(inspection: &RemovalInspection, primary: Option<&Path>) -> Removal {
+    let result =
+        worktrees::remove_unattended(&GIT, &FILES, inspection, inspection.lossy(), primary);
+    // Git may have deleted files before it failed; say what is left, not what was meant.
+    let left = match &result {
+        Err(RemoveError::Failed(_)) => worktrees::removal_remains(&GIT, &FILES, inspection),
+        _ => Vec::new(),
+    };
+    Removal { result, left }
 }
 
 /// The last component of a worktree path, as the popup names the worktree.
@@ -1237,9 +1324,39 @@ pub(super) fn key(
     None
 }
 
-/// Runs a confirmed operation with the terminal handed to Git, then returns to the list. A
-/// removal from the Delete popup runs without the Worktrees popup. Returns the exit code when
-/// the operation was interrupted.
+/// Starts the confirmed removal in the Job popup. The tabs wait behind it when they are open,
+/// and `restore` shows them again once the popup closes.
+fn remove_in_job(
+    session: &mut InventorySession,
+    selection: &mut Selection,
+    inspection: RemovalInspection,
+    close: Option<(String, bool)>,
+) {
+    let home = std::fs::canonicalize(&session.home).unwrap_or(session.home.clone());
+    let primary = selection
+        .worktrees
+        .as_ref()
+        .map(|popup| popup.repository.primary.clone())
+        .or_else(|| inspection.primary.clone());
+    let shown = home_relative(&inspection.path, &home);
+    let scanned = session.scanned_path(&inspection.path);
+    selection.behind_job = selection.worktrees.take();
+    super::github::remove_worktree(
+        session,
+        selection,
+        Removing {
+            inspection,
+            shown,
+            scanned,
+            close,
+        },
+        primary,
+    );
+}
+
+/// Runs a confirmed add with the terminal handed to Git, then returns to the list; a removal
+/// starts in the Job popup and returns at once. Returns the exit code when the operation was
+/// interrupted.
 pub(super) fn run(
     terminal: &mut TerminalSession,
     session: &mut InventorySession,
@@ -1247,149 +1364,59 @@ pub(super) fn run(
     native: Native,
     interrupted: &dyn Fn() -> Option<i32>,
 ) -> Option<i32> {
-    let mut popup = selection.worktrees.as_mut();
-    if let Some(popup) = popup.as_deref_mut() {
-        popup.stage = Stage::List;
-        if matches!(native, Native::Add(..)) {
-            popup.tab = Tab::Worktrees;
-            popup.filter.clear();
-        }
-    } else if matches!(native, Native::Add(..)) {
-        return None;
-    }
-    let home = std::fs::canonicalize(&session.home).unwrap_or(session.home.clone());
-    terminal.suspend();
-    // Git ran, or a line was awaited: what was typed there is not for the inventory.
-    let mut handed_over = true;
-    let failed = match native {
-        Native::Add(plan, open) => {
-            let popup = popup.as_deref()?;
-            let destination = popup.shown(&plan.destination);
-            // Keys typed before Git starts must not answer it or its hooks.
-            discard_input();
-            eprintln!();
-            handoff_line(&format!("worktree add · {} → {destination}", popup.name));
-            handoff_line(
-                "Git owns this terminal until it returns. Ctrl-C interrupts it and exits 130.",
-            );
-            eprintln!();
-            match worktrees::add(&GIT, &FILES, &plan) {
-                Ok(()) => {
-                    let created = created_line(&destination, &plan);
-                    if !open {
-                        session.message = Some(created);
-                    } else if session.opening.is_some() {
-                        session.message = Some(format!(
-                            "{created} · Open session unavailable: a session is opening"
-                        ));
-                    } else {
-                        let label = session_label(popup, &plan.destination);
-                        let opened = label.clone();
-                        session.open_checkout(label, Some(created), move || {
-                            Ok((crate::cli::session::key(&plan.destination), opened))
-                        });
-                    }
-                    None
-                }
-                Err(failure) => {
-                    let remaining = if failure.remaining.is_empty() {
-                        vec!["remaining: nothing".to_owned()]
-                    } else {
-                        failure
-                            .remaining
-                            .iter()
-                            .map(|left| format!("remaining: {}", escape(left)))
-                            .collect()
-                    };
-                    Some((
-                        "Worktree was not created",
-                        failure.message,
-                        failure.cancelled,
-                        remaining,
-                    ))
-                }
-            }
-        }
+    let (plan, open) = match native {
+        Native::Add(plan, open) => (plan, open),
         Native::Remove(inspection, close) => {
-            let shown = home_relative(&inspection.path, &home);
-            let primary = popup
-                .as_deref()
-                .map(|popup| popup.repository.primary.clone())
-                .or_else(|| inspection.primary.clone());
-            // Yes on a summary with losses accepts exactly the losses it listed.
-            let result = worktrees::remove(
-                &GIT,
-                &FILES,
-                &inspection,
-                inspection.lossy(),
-                primary.as_deref(),
-            );
-            handed_over = matches!(result, Ok(()) | Err(RemoveError::Failed(_)));
-            let kept_open = if matches!(close, Some((_, true))) {
-                " · the session stays open"
+            remove_in_job(session, selection, inspection, close);
+            return None;
+        }
+    };
+    let popup = selection.worktrees.as_mut()?;
+    popup.stage = Stage::List;
+    popup.tab = Tab::Worktrees;
+    popup.filter.clear();
+    let destination = popup.shown(&plan.destination);
+    terminal.suspend();
+    // Keys typed before Git starts must not answer it or its hooks.
+    discard_input();
+    eprintln!();
+    handoff_line(&format!("worktree add · {} → {destination}", popup.name));
+    handoff_line("Git owns this terminal until it returns. Ctrl-C interrupts it and exits 130.");
+    eprintln!();
+    let failed = match worktrees::add(&GIT, &FILES, &plan) {
+        Ok(()) => {
+            let created = created_line(&destination, &plan);
+            if !open {
+                session.message = Some(created);
+            } else if session.opening.is_some() {
+                session.message = Some(format!(
+                    "{created} · Open session unavailable: a session is opening"
+                ));
             } else {
-                ""
-            };
-            match result {
-                Ok(()) => {
-                    let kept = match &inspection.branch {
-                        Some(branch) => format!("branch {} kept", branch_label(Some(branch), None)),
-                        None => kept_label(&inspection),
-                    };
-                    let removed = format!("Removed worktree {shown} · {}", escape(kept));
-                    session.message = Some(match close {
-                        // The record is keyed by the canonical path read before the removal.
-                        Some((_, true)) => session.close_removed(removed, &inspection.path),
-                        _ => removed,
-                    });
-                    None
-                }
-                Err(RemoveError::Stale) => {
-                    session.message = Some(format!(
-                        "the worktree changed after it was inspected; nothing removed{kept_open}"
-                    ));
-                    None
-                }
-                Err(RemoveError::Losses) => {
-                    session.message = Some(format!(
-                        "{} would be lost; nothing removed{kept_open}",
-                        if inspection.git_state.is_empty() {
-                            "local changes"
-                        } else {
-                            "the listed state"
-                        }
-                    ));
-                    None
-                }
-                Err(RemoveError::Blocked(blockers)) => {
-                    session.message = Some("Worktree removal blocked · nothing removed".to_owned());
-                    if let Some(popup) = popup.as_deref_mut() {
-                        popup.stage = Stage::Blocked {
-                            path: inspection.path.clone(),
-                            blockers,
-                            scroll: 0,
-                            session: close.map(|(label, _)| label),
-                        };
-                    }
-                    None
-                }
-                // Git may have deleted files before it failed; say what is left, not what was meant.
-                Err(RemoveError::Failed(failure)) => {
-                    let left = worktrees::removal_remains(&GIT, &FILES, &inspection);
-                    Some((
-                        "Worktree removal failed",
-                        format!("git worktree remove failed: {}", failure.message),
-                        failure.cancelled,
-                        if left.is_empty() {
-                            vec!["remaining: nothing".to_owned()]
-                        } else {
-                            left.iter()
-                                .map(|left| format!("remaining: {}", escape(left)))
-                                .collect()
-                        },
-                    ))
-                }
+                let label = session_label(popup, &plan.destination);
+                let opened = label.clone();
+                session.open_checkout(label, Some(created), move || {
+                    Ok((crate::cli::session::key(&plan.destination), opened))
+                });
             }
+            None
+        }
+        Err(failure) => {
+            let remaining = if failure.remaining.is_empty() {
+                vec!["remaining: nothing".to_owned()]
+            } else {
+                failure
+                    .remaining
+                    .iter()
+                    .map(|left| format!("remaining: {}", escape(left)))
+                    .collect()
+            };
+            Some((
+                "Worktree was not created",
+                failure.message,
+                failure.cancelled,
+                remaining,
+            ))
         }
     };
     if let Some((what, message, cancelled, remaining)) = failed {
@@ -1410,10 +1437,8 @@ pub(super) fn run(
         }
         session.message = Some(format!("{what}: {message} · {}", remaining.join(" · ")));
     }
-    if let Some(popup) = popup {
-        popup.reload();
-    }
-    if let Err(error) = terminal.resume(handed_over) {
+    popup.reload();
+    if let Err(error) = terminal.resume(true) {
         eprintln!(
             "lager: could not restore inventory terminal: {}",
             escape(error)
