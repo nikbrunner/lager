@@ -89,6 +89,8 @@ jobs:
       - name: Build
         env:
           TARGET: ${{ matrix.target }}
+          # .cargo/config.toml denies warnings, and CI never compiles for musl, which has its own.
+          RUSTFLAGS: --cap-lints=warn
         run: |
           if [ "${RUNNER_OS}" = Linux ]; then
             cross build --locked --release --target "$TARGET"
