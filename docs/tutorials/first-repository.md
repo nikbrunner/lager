@@ -1,51 +1,103 @@
-# Manage your first repository
+# Manage your first repositories
 
-This tutorial creates a local root, declares one repository, and keeps its checkout available.
+In this tutorial you create a config, clone a repository with a command, clone a second one in the TUI, and let lager bring back a third. At the end you know the two things lager works with: the list in your config and the folder on your disk.
 
 ## Before you start
 
-Install Git and `lager`. This path clones a repository, so it needs network access and credentials accepted by the repository host. The GitHub shorthand used below resolves to an SSH URL, so make sure your SSH key has access.
+You need `lager`, Git, and an SSH key that GitHub knows. Log in with `gh auth login` if you want to browse your GitHub repositories later; without it, `init` prints a warning and goes on.
 
-You need `fzf` only when a command has no repository arguments. This tutorial uses explicit arguments.
+Pick three of your own repositories and use their names in place of `my-org/project`, `my-org/website` and `my-org/tools`.
 
-## Create a root
-
-Choose a root under your home directory and create a configuration:
+## Create the config
 
 ```sh
 lager init --root ~/repos --create-root --github
 ```
 
-`init` writes the portable value `~/repos` to `$HOME/.config/lager/config.toml` and adds the GitHub discovery provider. It never overwrites an existing configuration.
+This creates the folder `~/repos` and the config file `~/.config/lager/config.toml`:
 
-Outside a terminal, `init` requires `--root`, exactly one of `--create-root` or `--no-create-root`, and exactly one of `--github` or `--no-github`.
+```toml
+root = "~/repos"
 
-## Declare and add a repository
+[providers]
 
-Declare the repository you want Lager to manage, then create its checkout:
-
-```sh
-lager register github.com/my-org/project
-lager add github.com/my-org/project --register
+[providers."github.com"]
+preset = "github"
+prefix = ""
 ```
 
-The declaration is the desired state. The checkout is local state. `add` places this repository at `~/repos/my-org/project`; `--register` keeps the declaration if it was not already present.
+The list of repositories is still empty.
 
-A post-clone command implies registration and runs only after a fresh clone:
+## Clone a repository
 
 ```sh
-lager add github.com/my-org/project --post-clone 'make setup'
+lager add my-org/project --register
 ```
 
-Hooks run from the repository directory through `/bin/sh -c`, with their normal output streams.
+Lager clones the repository to `~/repos/my-org/project`. `--register` also puts it on the list, so the config now ends with:
 
-## Check and reconcile
+```toml
+[[repositories]]
+url = "my-org/project"
+```
+
+Look at the result:
 
 ```sh
 lager status
+```
+
+```text
+repository  owner   local                   branch  status  registration
+project     my-org  ~/repos/my-org/project  main    clean   explicit
+```
+
+`local` is where the checkout is, and `explicit` says that the repository is on your list by name.
+
+## Do the same in the TUI
+
+```sh
+lager tui
+```
+
+1. Press `a`, type `my-org/website` and press `Enter`.
+2. Lager shows where the repository will go. Select Clone + register with `j` and `k`, and press `Enter`.
+3. Press `Enter` again to close the result. The table now has two rows.
+4. Move between them with `j` and `k`, and press `i` to see everything lager knows about one. `Esc` goes back.
+5. Press `q` to quit.
+
+Your config has a second entry, as if you had run `lager add my-org/website --register`.
+
+## Let lager fill in what is missing
+
+So far you cloned and registered in one step. Now only put a repository on the list:
+
+```sh
+lager register my-org/tools
+lager status
+```
+
+```text
+repository  owner   local                   branch  status  registration
+project     my-org  ~/repos/my-org/project  main    clean   explicit
+tools       my-org  missing                 —       —       explicit
+website     my-org  ~/repos/my-org/website  main    clean   explicit
+```
+
+`tools` is on the list but not in the folder. `ensure` closes that gap:
+
+```sh
 lager ensure
 ```
 
-`status` compares declarations with disk without contacting providers. `ensure` creates missing effective declarations in configuration order. Running it again leaves matching checkouts alone.
+It clones `tools` and leaves the other two alone: `1 cloned, 2 already present`. Run it again and it finds nothing to do.
 
-Next, read the [configuration reference](../reference/config.md) to add providers, hooks, and wildcards. For machine consumers, use `lager status --json`; see the [JSON reference](../reference/status-json.md).
+That is the whole idea. On a new machine the folder is empty and the list is full, and the same command clones everything.
+
+## Where to go next
+
+- [Set up a new machine](../how-to/new-machine.md)
+- [Register many repositories with a wildcard](../how-to/wildcards.md)
+- [Manage repositories on GitHub](../how-to/github-repositories.md)
+- [Remove a repository safely](../how-to/remove-safely.md)
+- [The list and the folder](../explanation/declarations-and-local-state.md), why lager keeps the two apart

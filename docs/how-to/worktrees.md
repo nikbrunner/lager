@@ -100,21 +100,22 @@ lager worktree remove ~/repos/org/project.worktrees/hotfix --close-session
 
 Lager closes the session only once Git has removed the worktree, and prints `Closed session project · Hotfix`. When the removal is refused or you decline it, the session keeps running.
 
-## From the inventory
+## In the TUI
 
-In `lager tui`, select a repository and press `w` for its worktrees and branches, or `b` to start on its local branches. On a worktree row both keys open the popup of its repository. The popup has three tabs, which `[` and `]` switch:
+In `lager tui`, select a repository and press `w` for its worktrees. The popup has three tabs, Worktrees, Local and Remote, which `[` and `]` switch. `b` opens it on the local branches.
 
-- Worktrees lists the same working trees as `worktree list`. `c` asks for a name and creates a new branch of that name; a name whose branch exists is refused. `d` inspects the selected worktree and shows blockers, or opens the Delete popup, which asks about its losses before it removes anything: `y` deletes, `g` opens lazygit in the worktree first. The removal runs in the Job popup over the inventory, with its outcome on screen until you close it.
-- Local and Remote list the branches with the newest commit first. `w` creates a worktree from the selected branch, unless another worktree has it checked out.
-- Space checks the selected branch out in the checkout you opened the popup from; on Remote it creates a local branch that tracks the remote one. It refuses while the checkout has modified or untracked files, so commit or stash first, and while another worktree has the branch checked out. On a detached HEAD whose commit no branch, tag or remote ref holds, it refuses with `create a branch first`, so the commit stays reachable.
-- `c` on Local asks for a name and creates a branch at the checked-out commit; the checkout stays on its branch.
-- `d` on a branch asks first. A local branch with commits no other branch and no remote holds lists them, and Enter asks once more: `y` deletes it anyway. On Remote, `d` deletes the branch at the remote with `git push --delete`, after the same question when the remote branch holds commits nothing else holds; when someone pushed to it since your last fetch, nothing is deleted. A branch checked out in a worktree is refused.
-- On every tab `/` filters the list, `y` copies the selected path or branch, and Ctrl+r fetches every remote.
+| To do this | Press |
+| --- | --- |
+| Start a worktree on a new branch | `c` on Worktrees |
+| Start a worktree from an existing branch | `w` on the branch |
+| Check a branch out in the repository itself | `Space` on the branch |
+| Create a branch without a worktree | `c` on Local |
+| Remove a worktree, or delete a branch | `d` |
+| Open the worktree's session | `Enter` |
+| Fetch every remote | `Ctrl+r` |
 
-Creating a worktree shows the planned path and branch before anything is created.
+A new worktree shows its path and branch before anything is created. `Space` refuses while the checkout has uncommitted changes, so commit or stash first. `d` lists the files or commits that would be lost and asks before it deletes them.
 
-With a [`[session]` section](sessions.md#set-up-the-section), a `●` marks each worktree that has a session, and Enter opens the selected one; on Local and Remote, Enter opens the session of the worktree the branch is checked out in. The plan opens the new worktree's session after Git created it, shown as a ticked line that `s` clears. The Delete popup offers Close session as a tick for a worktree with a session.
+To see worktrees in the main table, press `t`, then `w`. Each one gets a row below its repository, where `Enter`, `i`, `g` and `d` act on the worktree. `lager status --worktrees` prints them the same way.
 
-The primary checkout is removed from the table with `d`, not from the popup. `--new-branch`, `--start` and `--path` are available on the command only.
-
-Press `t` then `w` to show each linked worktree as a row below its repository, and again to hide them. Select one and press Enter to open its session, `i` to inspect it, `d` to remove it, with its session when you tick Close session, or `w` and `b` for the popup of its repository. `lager status --worktrees` lists them the same way.
+The [TUI reference](../reference/tui.md#worktrees-and-branches) has every key and refusal.

@@ -11,7 +11,7 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo nextest run --locked --all-targets --show-progress only
 ```
 
-CI runs the same checks. In a terminal, nextest shows a progress bar with the tests that are running and prints only slow and failing tests; a test that runs past 10 s shows as SLOW (`.config/nextest.toml`). Without a terminal, as in CI, it prints one line per finished test.
+CI runs both checks on Linux, together with `cargo fmt --check`. In a terminal, nextest shows a progress bar with the tests that are running and prints only slow and failing tests; a test that runs past 10 s shows as SLOW (`.config/nextest.toml`). Without a terminal, as in CI, it prints one line per finished test.
 
 ## Reference machine
 
@@ -56,7 +56,17 @@ At `27c858e`, the warm samples ran back to back. Each started as the previous on
 
 A warm push takes 121 to 144 s at `27c858e` and 52 to 60 s at `f99611f`. The numbers date from those two commits. Under full parallelism 4 to 6 tests still pass 10 s from contention. With 6 test threads only `version_e2e::version_names_the_release_tag_an_untagged_commit_and_a_checkout_without_git` does.
 
-A long-used checkout is slower. At `27c858e` on 2026-12-08, one held 60 GB in `target/`, and `target/debug/deps` held 908,543 files, 906,287 of them `.o` files. Three warm pushes took 928 to 1,912 s at load 5.2 to 11.6. Each test binary waited 20 to 30 s before its first test. A [troubleshooting entry](../troubleshooting.md) covers this case.
+A long-used checkout is slower. At `27c858e` on 2026-12-08, one held 60 GB in `target/`, and `target/debug/deps` held 908,543 files, 906,287 of them `.o` files. Three warm pushes took 928 to 1,912 s at load 5.2 to 11.6. Each test binary waited 20 to 30 s before its first test. [When a push hangs](#when-a-push-hangs) has the way out.
+
+## When a push hangs
+
+On macOS, a push or test run can hang for minutes while `syspolicyd` and `XprotectService` take the CPU. Count the object files:
+
+```sh
+find target/debug/deps -name '*.o' | wc -l
+```
+
+With hundreds of thousands of them, run `cargo clean`, which deletes the whole `target/`. Test builds do not refill the folder. A plain `cargo build` and a test build with `CARGO_PROFILE_TEST_DEBUG=2` do, so clean now and then.
 
 ## Build profile
 

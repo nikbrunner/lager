@@ -33,30 +33,36 @@ unchanged.
 
 Declining a warning or confirmation leaves the checkout and declaration unchanged. Failed or partial disk removal also leaves configuration unchanged: configuration cleanup happens only after disk removal succeeds.
 
-## Remove from the inventory
+## Remove in the TUI
 
-In `lager tui`, `d` opens the Delete popup. It lists every place the repository exists, and you tick with Space what goes: the Checkout, the Registration, the repository on GitHub, or a worktree. The row decides the first tick, so a cloned row starts with Checkout ticked and its registration kept. With marks the popup acts on every marked row and offers Checkout and Registration. Checkout runs the guards above on each exact found path.
+1. In `lager tui`, select the repository and press `d`. To remove several, mark them with `Space` first.
+2. Tick what goes: the checkout, its registration, or the repository on GitHub. A cloned repository starts with Checkout ticked and keeps its registration.
+3. Read what would be lost, and press `Enter`.
 
-The popup lists the losses and blockers before anything is deleted: named local-state losses, and blocked targets with the guard that forbids them; with marks it lists every target, clean ones included. Esc changes nothing.
+When uncommitted or unpushed work would be lost, lager asks again. `g` opens lazygit, so you can commit, push or stash first, and lager checks again when you come back. `y` deletes anyway, once you have scrolled through the whole list. A repository that is blocked stays blocked.
 
-Enter deletes at once when nothing is lost, or when the only loss is ignored files, which the popup lists and needs no yes for. With any other loss it opens a question that lists them again: `g` opens lazygit in the checkout, so you can commit, push or stash first, `y` deletes and Esc goes back with your ticks and the typed name. When lazygit exits, lager reads everything again: with nothing left to lose you return to the ticks and Enter deletes, otherwise the question shows the new list. `y` covers the listed losses at the listed paths and nothing else, and works only once every loss has been on screen. It never unblocks a guard.
+With several repositories, `Esc` stops before the next one. What is already deleted stays deleted.
 
-Ticking GitHub ticks Checkout and Registration too. The popup then asks you to type the repository's name and lists the GitHub repository first, with its issues, pull requests and releases, then the checkout with its local losses. The question covers those losses; if the checkout differs when you answer, GitHub is not touched. A checkout found away from its configured destination keeps GitHub disabled, since the GitHub delete removes only the checkout at the destination.
+The [TUI reference](../reference/tui.md#delete) has every state of the popup and the checks before a delete.
 
-Keys typed before the popup is on screen are discarded, so it cannot be answered unseen.
+## Remove the GitHub repository too
 
-Each target is checked again immediately before deletion. A changed origin, a path that moved or vanished, another checkout put at the same path, a changed registration, or a loss that was not on the list blocks that target as stale and leaves it and its registration alone; the other targets go on. Remove + unregister needs a complete scan and unregisters an identity only after every selected checkout of it is gone, and a declared repository whose destination is missing is unregistered only if that destination is still absent.
+`--remote` deletes the repository on GitHub together with the checkout and the registration:
 
-A running batch stops before its next target when you press Esc in its progress popup. Completed deletions are not rolled back.
+```sh
+lager remove github.com/my-org/project --remote
+```
+
+It needs `delete` in `remote_actions` and an extra `gh` permission; [Manage repositories on GitHub](github-repositories.md#delete-a-repository) has the setup. Lager checks the checkout first and does not touch GitHub when local work would be lost.
 
 ## Close the checkout's session too
 
-With a `[session]` section, `--close-session` closes the checkout's Rex session once the checkout is removed, also with `--remote`:
+With a [`[session]` section](sessions.md#set-up-the-section), `--close-session` closes the checkout's Rex session once the checkout is removed:
 
 ```sh
 lager remove github.com/my-org/project --keep-registered --yes --close-session
 ```
 
-A skipped, blocked or failed removal leaves the session running. In the inventory, the Delete popup of a single row whose checkout has a live session adds `[ ] Close session` with the session's label. Tick it to close the session once the checkout is gone; it goes with Checkout, so Enter refuses it while Checkout is not ticked.
+A removal that is skipped, blocked or fails leaves the session running. In the TUI, tick Close session in the Delete popup.
 
-See the [CLI reference](../reference/cli.md) for exit status and non-interactive rules.
+The [CLI reference](../reference/cli.md#remove) has the exit status and the rules for scripts.

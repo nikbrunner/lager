@@ -29,7 +29,7 @@ Declare and clone a first repository with `lager add org/project --register`, th
 
 | Goal | Command |
 | --- | --- |
-| See every repository, its checkout, branch and changes | `lager status --json` (offline; `--remote` also expands wildcards through providers) |
+| See every repository, its checkout, branch and changes | `lager status --json` (`--remote` also expands wildcards through providers) |
 | Declare a repository | `lager register org/project` |
 | Clone a repository | `lager add org/project --register` (`--no-register` keeps it undeclared) |
 | Create a repository on GitHub and clone it | `lager create org/project --register` (`--no-register` keeps it undeclared; `--public`, `--description`, `--readme`, `--gitignore`, `--license` or `--template` shape it; `--no-clone` skips the clone; `--local` runs `git init` under the root and needs no GitHub) |

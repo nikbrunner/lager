@@ -14,7 +14,7 @@
 | Key              | Type    | Meaning                                                                                                   |
 | ---------------- | ------- | --------------------------------------------------------------------------------------------------------- |
 | `schema_version` | integer | `2`.                                                                                                      |
-| `complete`       | boolean | `false` when a source did not finish: the scan could not read part of the root, or a provider failed with `--remote`. The rows then show only what was read. A failed Git observation leaves it `true`, so `problems` can be non-empty while `complete` is `true`. |
+| `complete`       | boolean | `false` when a source did not finish: the scan could not read part of the root, or a provider or a repository lookup failed with `--remote`. The rows then show only what was read. A failed Git observation leaves it `true`, so `problems` can be non-empty while `complete` is `true`. |
 | `rows`           | array   | One object per inventory row. `--registered` keeps the rows with a registration.                          |
 | `problems`       | array   | Every failure that makes the command exit `1`. Empty on success.                                          |
 | `notes`          | array   | Facts worth seeing that are not failures, in the shape of `problems`. Present only when there is one.     |
@@ -29,7 +29,7 @@ Keys appear in the order listed here. Enumerations are lowercase snake_case stri
 | `identity`        | string or null   | The full normalized identity, such as `github.com/org/repo`. A `pattern` row holds the pattern, such as `github.com/org/*`. `null` for `path` rows.                                |
 | `declaration`     | string or null   | The `url` of the explicit declaration of this identity, as written in the configuration file. A `pattern` row holds its own entry. `null` when no declaration names the identity. |
 | `hook`            | string or null   | The declaration's `post_clone` command. `null` when the row has no declaration or the declaration has no hook.                                                                |
-| `registration`    | string           | `explicit`, `wildcard`, `excluded`, `unregistered` or `pattern`.                                                                                                              |
+| `registration`    | string           | `explicit`, `wildcard`, `excluded`, `unregistered`, `pattern`, or `not_applicable` on a `worktree` row.                                                                       |
 | `pattern`         | string or null   | For `wildcard` and `excluded`, the wildcard declaration that covers or excludes the identity.                                                                                 |
 | `exclusions`      | array or null    | On a `pattern` row, the members its `exclude` list names, possibly empty. `null` on every other kind.                                                                          |
 | `checkout`        | string           | `cloned`, `missing`, `unknown`, `conflict`, `unreadable`, `remote_only` or `pattern`.                                                                                          |
@@ -38,7 +38,8 @@ Keys appear in the order listed here. Enumerations are lowercase snake_case stri
 | `origin`          | fact             | The origin URL. See below.                                                                                                                                                    |
 | `branch`          | fact             | The checked-out branch. See below.                                                                                                                                            |
 | `changes`         | fact             | The working tree state. See below.                                                                                                                                            |
-| `archived`        | boolean or null  | Whether the provider reports the repository as archived. `null` unless `--remote` asked a provider about this identity.                                                       |
+| `archived`        | boolean or null  | Whether the provider reports the repository as archived. `null` unless `--remote` found the identity in a provider's listing.                                                       |
+| `remote`          | string or null   | The repository's state on its provider: `public`, `private`, `archived` (whatever its visibility) or `missing` (GitHub has no such repository, or `gh` cannot see it). Without `--remote`, only a declared GitHub repository without a checkout is looked up. `null` while the state is unknown. |
 | `warnings`        | array of strings | The row's warnings: misplaced checkouts with both paths, covering and excluding wildcards, `excludes NAME` on a pattern row, and identities taken from a path.                |
 | `primary_path`    | string           | On a `worktree` row only: the absolute path of its repository's primary checkout. Absent from every other row.                                                               |
 
@@ -57,7 +58,7 @@ A `worktree` row has `identity` `null`, `registration` and `origin` `not_applica
 | `origin`  | `absent`         | `null`; the checkout has no `origin` remote.                |
 | `origin`  | `error`          | The error from reading the origin.                          |
 | `origin`  | `declared`       | The clone URL the declaration resolves to. No checkout was observed for the row, so this comes from the configuration. |
-| `origin`  | `not_applicable` | `null`; a `pattern` row has no single origin.               |
+| `origin`  | `not_applicable` | `null`; a `pattern` row has no single origin, and a `worktree` row has its repository's. |
 | `branch`  | `known`          | The branch name, or `detached HEAD` followed by the short commit. |
 | `branch`  | `error`          | The Git error.                                              |
 | `branch`  | `not_applicable` | `null`; the row has no checkout to observe.                 |
@@ -83,11 +84,11 @@ A `worktree` row has `identity` `null`, `registration` and `origin` `not_applica
 
 | Key       | Type   | Meaning                                                                                                   |
 | --------- | ------ | --------------------------------------------------------------------------------------------------------- |
-| `source`  | string | `scan` for a path the scan could not read, `probe` for a failed Git observation of a checkout or, with `--worktrees`, of one of its linked worktrees, `provider` for a failed wildcard expansion. |
-| `subject` | string | The absolute path for `scan` and `probe` (the primary checkout for a linked worktree, whose message names it: `branch of worktree NAME: …`), the provider host for `provider`. |
+| `source`  | string | `scan` for a path the scan could not read, `probe` for a failed Git observation of a checkout or, with `--worktrees`, of one of its linked worktrees, `provider` for a failed wildcard expansion, and with `--remote` `lookup` for a declared GitHub repository whose state `gh` could not read. |
+| `subject` | string | The absolute path for `scan` and `probe` (the primary checkout for a linked worktree, whose message names it: `branch of worktree NAME: …`), the provider host for `provider`, the identity for `lookup`. |
 | `message` | string | The error as Lager received it.                                                                           |
 
-A `scan` or `provider` problem sets `complete` to `false`; a `probe` problem does not. A provider failure leaves the rows from every other provider in place. A root that exists but is not a directory is a `scan` problem with the message `root is not a directory`.
+A `scan`, `provider` or `lookup` problem sets `complete` to `false`; a `probe` problem does not. Without `--remote`, a lookup that fails is no problem and leaves `remote` `null`. A provider failure leaves the rows from every other provider in place. A root that exists but is not a directory is a `scan` problem with the message `root is not a directory`.
 
 ## Notes
 

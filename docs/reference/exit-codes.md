@@ -7,7 +7,7 @@
   native Git/hook child reported as interrupted by SIGINT or exiting with
   status `130`.
 
-For `tui`, normal-mode `q` or popup Ctrl-Q perform a normal
+For `tui`, normal-mode `q` or popup `Ctrl+q` perform a normal
 quit, except while a batch runs, when they do nothing: `1` if discovery, observation or another operational failure occurred in
 the run, including
 failures followed by successful refresh; otherwise `0`. Informational exclusions,
@@ -43,6 +43,20 @@ repository without a target, `worktree_path` placement with `{relative}` of a
 primary checkout outside `root` without `--path`, and `worktree remove` without `--yes` outside a
 terminal. Declining the removal question exits `0`; Ctrl-C at it exits `130`.
 
+The commands that change a repository on GitHub share these rules:
+
+| Command | Exits `2` | Exits `1` |
+| --- | --- | --- |
+| `create` | A wildcard as the repository. Outside a terminal, no registration choice. | The repository exists on GitHub or at the destination. The clone, hook or registration fails after GitHub created it. |
+| `rename` | An invalid new name. Outside a terminal, no `--yes`. | The new name is taken on GitHub or declared, or the checkout cannot move. A local step fails after GitHub renamed it. |
+| `archive` | Invalid usage only. | GitHub refuses. |
+| `visibility` | Outside a terminal, no `--yes`. | GitHub refuses. |
+| `remove --remote` | Zero or several repositories. Outside a terminal, no `--yes`. | Local work would be lost without `--force`. `gh` lacks the `delete_repo` scope. A local step fails after GitHub deleted it. |
+
+Each of them also exits `1` when `remote_actions` does not list the action or `gh` is not logged in. Declining the question of `rename`, `visibility` or `remove --remote` prints `skipped` and exits `0`. A repository that is already archived or already has the visibility exits `0` too, with `already archived` and the like.
+
+`ensure` skips a declared repository that fails to clone and that `gh` cannot find on GitHub. It warns, counts it in its summary (`1 skipped`) and still exits `0` when nothing else failed.
+
 For `remove --close-session`, `1` also covers a missing `[session]` section, before anything is removed, and a session that fails to close after its checkout was removed, including Rex that is missing or stopped, even when no session was recorded for the checkout; the other repositories are still removed. A removed checkout without a session exits `0`.
 
 For `session`, `0` covers a created, existing, opened or closed session, a `close` that finds no session, and a picker with nothing to offer. `1` covers a missing `[session]` section, an invalid configuration, Rex that is not installed or not running, a Rex call that fails, a missing checkout, a `NAME` that matches no linked worktree or several, a record file that cannot be locked, read or written, an `fzf` that is missing or fails, and a root the `open` picker cannot resolve or walk. `2` covers invalid arguments, `open` or `close` without `REPOSITORY` outside a terminal, and more than one picked checkout. `130` covers a cancelled picker.
@@ -64,7 +78,7 @@ inventory and restores previous signal actions afterward.
 
 `status` (and its aliases `list` and `ls`) exits `0` when the scan finished
 and nothing failed. It exits `1` when a path could not be read, a Git
-observation failed, or a provider failed with `--remote`: the failures that
+observation failed, or a provider or a repository lookup failed with `--remote`: the failures that
 make a `tui` run exit `1`. A root that does not exist yet is an empty
 scan with a note on stderr and exits `0`; a root that is not a directory
 exits `1`. The rows are printed in every case, and each failure is one line on

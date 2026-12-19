@@ -20,7 +20,9 @@ gh auth login
 lager status --remote --json
 ```
 
-GitHub catalog requests use `gh`; cloning continues to use native Git and your SSH credentials.
+GitHub catalog requests use `gh`; cloning uses native Git and your SSH credentials.
+
+This provider only reads. To create, rename, archive or delete repositories through lager, allow it in `remote_actions`; see [Manage repositories on GitHub](github-repositories.md#allow-the-actions).
 
 ## Bitbucket Cloud
 

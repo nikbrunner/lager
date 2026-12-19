@@ -48,7 +48,7 @@ Run `lager tui`, select a repository and press Enter. The inventory closes once 
 
 A `●` between the mark and the name shows a repository whose primary checkout has a session. Worktree sessions show in the Worktrees popup and in `lager worktree list`.
 
-When Rex is missing or not running, the inventory says `Sessions unavailable: …` once, and Enter repeats the reason. Everything else in the inventory keeps working. The [CLI reference](../reference/cli.md#sessions-in-the-inventory) lists every outcome.
+When Rex is missing or not running, the inventory says `Sessions unavailable: …` once, and Enter repeats the reason. Everything else in the inventory keeps working. The [TUI reference](../reference/tui.md#open-a-session) lists every outcome.
 
 ## Manage a session from the inventory
 
@@ -90,7 +90,7 @@ In the inventory, press `w` on a repository. The Worktrees popup marks each work
 - Create worktree with `[x] Open session` creates the worktree, opens its session, closes the inventory and prints both lines. The second reads `Switched to session LABEL` when a session for that path was still running. Press `s` in the plan to clear the tick for that worktree.
 - `d` with `[x] Close session` ticked closes the session once Git has removed the worktree. The inventory stays open.
 
-A blocked removal leaves the session running and shows it as open. The [CLI reference](../reference/cli.md#sessions-in-the-worktrees-popup) lists every outcome.
+A blocked removal leaves the session running and shows it as open. The [TUI reference](../reference/tui.md#sessions-in-the-worktrees-popup) lists every outcome.
 
 ## Close a session
 

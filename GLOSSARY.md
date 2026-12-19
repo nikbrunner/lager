@@ -53,6 +53,5 @@
 
 ## Flagged ambiguities
 
-- `docs/reference/cli.md` calls a repository identity a "canonical ID" ("Repository arguments accept canonical IDs"). Use **Repository identity** there too.
 - The provider's own grouping (a GitHub organization, a Bitbucket project such as `cp` or `websdk`) is not the **Owner**. The owner column, its filter and its sort use the local folder.
 - **Declaration** is a configuration term. The interface never shows it: it says **Registration** with its kind, such as "Registration · explicit", and the kinds are explicit, wildcard, excluded and unregistered.

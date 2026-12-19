@@ -39,7 +39,7 @@ transaction. `unregister REPOSITORY` removes that explicit declaration and
 excludes the member from every matching wildcard. Repeating either operation
 without changing the hook is a no-op.
 
-Lager expands members in declaration order, applies exclusions and explicit precedence, then deduplicates them. Offline `status` shows the wildcard rule as its own row, with its exclusions, and lists only the members that have a checkout. `status --remote` adds the members that exist only on the provider, with checkout `remote only`. Use `--include-archived` to include archived members; with `status`, that requires `--remote`.
+Lager expands members in declaration order, applies exclusions and explicit precedence, then deduplicates them. `status` lists only the members that have a checkout, and `status --json` also has a row for the wildcard itself, with its exclusions. `status --remote` adds the members that exist only on the provider, with checkout `remote only`. Use `--include-archived` to include archived members; with `status`, that requires `--remote`.
 
 See the [configuration reference](../reference/config.md) for the complete wildcard validation rules.
 

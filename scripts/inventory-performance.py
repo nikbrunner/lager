@@ -7,7 +7,7 @@ Build first with `cargo build --release --locked`, then run from the repository:
 
 Every run uses a disposable HOME, config and PATH under a fresh temporary directory, a stub
 `gh` that answers after a delay, and dead proxies, so neither the real HOME nor the network is
-touched. Results print as JSON on stdout; docs/reference/performance.md records them.
+touched. Results print as JSON on stdout; docs/contributing/performance.md records them.
 """
 
 import argparse

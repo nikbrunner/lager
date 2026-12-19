@@ -53,13 +53,13 @@ You set the key by editing the file; configuration mutations keep it as written.
 
 ## Provider fields
 
-Provider entries live under `[providers."host"]`.
+Provider entries live under `[providers."host"]`. The host is lowercase and contains no scheme, `/`, `@` or whitespace.
 
 | Field | Required | Default | Rules |
 | --- | --- | --- | --- |
 | `preset` | Yes | — | `github`, `bitbucket-cloud`, or `bitbucket-data-center`. |
 | `prefix` | No | `""` | Normalized relative path below the root. It cannot be absolute, `~`, `.`, or contain `..`. |
-| `api_url` | Data Center only | None | HTTP(S) URL with a host and no userinfo. GitHub forbids it. |
+| `api_url` | For Data Center; optional for Bitbucket Cloud | None | HTTP(S) URL with a host and no userinfo. GitHub forbids it. |
 | `auth` | Bitbucket only | `anonymous` | `anonymous`, `bearer`, or `basic`. GitHub uses authenticated `gh`. |
 | `token_env` | Bearer only | None | Name of the environment variable containing the token. |
 | `username_env` | Basic only | None | Name of the environment variable containing the username. |
@@ -68,7 +68,7 @@ Provider entries live under `[providers."host"]`.
 | `ssh_port` | No | `7999` for Data Center, otherwise none | Port from 1 through 65535. It applies to the provider's catalog URLs and to typed IDs on the provider's host. 7999 is the standard SSH port of Bitbucket Data Center ([Atlassian](https://support.atlassian.com/bitbucket-data-center/kb/which-ports-does-bitbucket-server-listen-on-and-what-are-they-used-for/)). |
 | `remote_actions` | No | `[]` | GitHub only. The changes lager may make to the provider's repositories, each at most once: `create`, `rename`, `archive`, `visibility` and `delete`. `create` covers `lager create` except `--local`, `--from` included, Remote in Create repository and Publish to GitHub in the inventory; `rename` covers `rename` and Move; `archive` covers `archive`, `--undo` included; `visibility` covers `visibility`; `delete` covers `remove --remote` and the GitHub line of the Delete popup. An action missing from the list is refused before `gh` is called, and the inventory shows its line dimmed with `not in remote_actions (add "ACTION")`. |
 
-Authentication modes are complete combinations: `anonymous` has no credential fields; `bearer` has only `token_env`; `basic` has `username_env` and `password_env`. Lager reads secrets from the environment and never writes them to TOML.
+Authentication modes are complete combinations: `anonymous` has no credential fields; `bearer` has only `token_env`; `basic` has `username_env` and `password_env`. The names of environment variables contain only ASCII letters, digits and `_`. Lager reads secrets from the environment and never writes them to TOML.
 
 ### Provider presets
 
@@ -106,7 +106,7 @@ Repository declarations use an array of TOML tables.
 
 | Field | Required | Default | Rules |
 | --- | --- | --- | --- |
-| `url` | Yes | — | Canonical ID or full SCP, SSH, HTTP(S), or file clone URL. |
+| `url` | Yes | — | Repository identity (`github.com/org/project`), GitHub shorthand (`org/project`), or full SCP, SSH, HTTP(S), or file clone URL. |
 | `post_clone` | No | None | Shell command run after a fresh clone. Allowed only on explicit declarations. |
 | `exclude` | No | Empty array | Provider-relative members excluded from a wildcard. Allowed only on wildcard declarations. |
 
@@ -116,13 +116,13 @@ url = "github.com/my-org/*"
 exclude = ["retired"]
 ```
 
-Only one trailing `/*` is valid. Wildcards require a configured provider and cannot have hooks. Explicit declarations cannot have exclusions. Equivalent declarations must have the same hook, exclusions, and wildcard status.
+Only one trailing `/*` is valid. Wildcards require a configured provider and cannot have hooks. Explicit declarations cannot have exclusions. An exclusion is a relative path below the wildcard, without `*`, `~` or `..`. Equivalent declarations must have the same hook, exclusions, and wildcard status.
 
 Accepted explicit SCP, SSH, HTTP(S), and file clone references retain their text
 in TOML, the `origin` value of `status --json`, and Git clone arguments regardless of a `.git` suffix.
 Identity comparison and destination mapping remain transport-independent; an
 equivalent registration does not replace the existing stored URL.
-Shorthand (`org/repo`, GitHub) and canonical (`host/path`) IDs materialize an SSH
+Shorthand (`org/repo`, GitHub) and identities (`host/path`) become an SSH
 URL when lager uses them, and TOML keeps the typed text. A host with a provider
 entry builds it from `ssh_user` and `ssh_port` as `ssh://USER@HOST:PORT/PATH.git`,
 or `USER@HOST:PATH.git` without a port; the Data Center preset uses port `7999`
@@ -146,7 +146,7 @@ automatically rewritten. TOML syntax/type errors report line and column when
 available, without source values that could expose credentials. Trusted
 `post_clone` commands remain executable configuration, not a secret-scanning surface.
 
-A canonical ID for a custom host requires a matching provider entry. Full clone URLs remain valid without a provider. GitHub and Bitbucket Cloud map `host/path` to `root/prefix/path`; custom hosts include the host in the destination. Data Center removes a leading `~` only from a personal-project path segment.
+A repository identity on a custom host requires a matching provider entry. Full clone URLs remain valid without a provider. GitHub and Bitbucket Cloud map `host/path` to `root/prefix/path`; custom hosts include the host in the destination. Data Center removes a leading `~` only from a personal-project path segment.
 
 ## Session
 
@@ -206,6 +206,8 @@ error: could not parse config /home/dev/.config/lager/config.toml: session: unkn
 error: could not parse config /home/dev/.config/lager/config.toml: session: unknown variant `diagonal`, expected one of `right`, `left`, `below`, `down`, `above`, `up`
 ```
 
+## Files lager keeps
+
 Lager records which session it opened for which checkout in `sessions.json`, beside the configuration lock under `LAGER_CACHE_DIR` or `$HOME/.cache/lager`. The record belongs to this machine and is never written to the configuration.
 
 `lager tui` keeps the checkouts its last scan found, by path and origin, and each provider's last answer with the time it was fetched, in `inventory.json` in the same directory, and starts the next run from them. The file holds its schema version, the lager version, the resolved root and a hash of the configuration file; when any of them differs, or the file cannot be read, the inventory starts without it. Deleting the file costs only that head start.
@@ -229,101 +231,84 @@ cancel = ["Ctrl+e"]
 page_down = ["x", "PageDown"]
 ```
 
-Normal actions are `up`, `down`, `refresh` (default `Ctrl+r`), `search`, `clear` (default Esc), `clear_search`, `inspect` (default `i`),
-`palette` (default `Ctrl+p`), `mark`, `add`, `create_repository` (default `c`), `delete` (default `d`), `worktrees` (default `w`), `branches` (default `b`), `lazygit` (default `g`), `filter` (default `f`), `session` (default Enter), `problems` (default `p`), `toggle_display` (default `t`), `toggle_registration` (default `R`), `copy` (default `y`), `remote` (default `r`), `session_menu` (default `s`), `help` (default `?` and F1) and `quit` (default `q`). `refresh` reloads the local state and the configuration and fetches every enabled provider again, failed ones included. `clear` clears the marks; with none it clears the search, and with neither it does nothing. `palette` opens the palette of the current row. `delete` opens the Delete popup of the marks or the current row. `worktrees` opens the Worktrees popup of the current row's repository on its Worktrees tab, and `branches` on its Local tab. `lazygit` opens lazygit in the current row's checkout. `filter` opens the Filter popup. `problems` opens Problems. `toggle_display` opens the Toggle display popup. `toggle_registration` unregisters the current row when it is registered and registers it otherwise; with marks, it toggles every marked row by its own registration in one batch. `copy` opens the Yank popup of the current row. `remote` opens the Remote popup of the current row. `create_repository` (default `c`) opens Create repository, which needs no row. `open_sessions` (default `Ctrl+s`) ticks or clears the Session value `open` of the filter, and needs a [`[session]` section](#session). `dirty` (default `Ctrl+d`) ticks or clears the Changes value `dirty` of the filter. `session` opens the session of the current row and needs a [`[session]` section](#session); without one its key says so on the status line. `session_menu` opens the Session popup of the current row and needs a [`[session]` section](#session) as well. `clone`, `clone_register`,
-`remove`, `remove_unregister`, `open`, `retry`, `archives`, `rename`,
-`archive`, `visibility` and `delete_remote` have no default
-key. Bound to a key, each runs its palette line on the marked rows or the
-current row, with the same previews, eligibility and outcomes; a disabled line
-reports its reason instead. `remove` and `remove_unregister` open the Delete
-popup with Checkout, or Checkout and Registration, ticked. `open`, `rename`,
-`archive` and `visibility` run `o`, `m`, `a` and `v` of the Remote popup;
-`retry` fetches the failed providers again and `archives` switches the archive
-preference. Inspection uses navigation, paging, `copy` (default `y`), which
-opens the Yank popup of the inspected row, accept, cancel, help and quit. Help
-popups use inspection bindings to scroll and close while listing the invoking
-mode's bindings. Inspect, Help and the batch preview default to Esc/q for
-cancel and Ctrl-Q for quit. Normal
-mode uses q for quit. To bind popup quit to q explicitly, also set
-`cancel = ["Esc"]` in that mode so the actions do not collide.
+### Default keys
 
-Popup drives the Toggle display popup: navigation, paging, `toggle` (default
-Space), which ticks or clears the line under the cursor, accept (Enter), which
-does the same, cancel (Esc/q), which closes it, help and quit. Its letters are
-fixed: `w` shows or hides the linked worktrees as rows below their repository,
-`r` turns remote discovery on or off, and `a` includes or leaves out archived
-repositories, which needs remote discovery.
+`normal`, the table:
 
-Popup drives the Yank popup too: navigation selects a line, accept
-(Enter) copies it, cancel (Esc/q) closes the popup, and help and quit work as
-above. Its letters are fixed: `p` copies the path, `r` the first remote, `i` the
-identity and `b` the branch.
+| Action | Default | Action | Default |
+| --- | --- | --- | --- |
+| `up` | `k`, `Up` | `branches` | `b` |
+| `down` | `j`, `Down` | `lazygit` | `g` |
+| `search` | `/` | `session` | `Enter` |
+| `clear_search` | `Backspace` | `session_menu` | `s` |
+| `clear` | `Esc` | `remote` | `r` |
+| `mark` | `Space` | `copy` | `y` |
+| `inspect` | `i` | `filter` | `f` |
+| `add` | `a` | `open_sessions` | `Ctrl+s` |
+| `create_repository` | `c` | `dirty` | `Ctrl+d` |
+| `delete` | `d` | `toggle_display` | `t` |
+| `toggle_registration` | `R` | `problems` | `p` |
+| `worktrees` | `w` | `palette` | `Ctrl+p` |
+| `refresh` | `Ctrl+r` | `help` | `?`, `F1` |
+| `quit` | `q` | | |
 
-Popup drives the Remote popup too: navigation selects a line, accept (Enter)
-runs it, cancel (Esc/q) closes the popup, and help and quit work as above. Its
-letters are fixed: `o` opens the repository in the browser, `v` changes its
-visibility, `a` archives or unarchives it, `m` moves it and `p` publishes a
-local repository to GitHub. When `o` or `v` asks which remote or which
-visibility, navigation and accept pick the answer.
+The popup modes `confirmation`, `inspection`, `worktrees`, `filter` and `popup` share these:
 
-Popup drives the Session popup too: navigation selects a line, accept (Enter)
-runs it, cancel (Esc/q) closes the popup, and help and quit work as above. Its
-letters are fixed: `c` creates the session, `m` renames it, `y` copies its label
-and `d` closes it. Show session, the line marked `↵`, has no letter: accept runs
-it while it is selected, which it is when the popup opens on an open session.
-The Rename field takes the input settings.
+| Action | Default |
+| --- | --- |
+| `up` | `k`, `Up`, `Shift+Tab` |
+| `down` | `j`, `Down`, `Tab` |
+| `page_up`, `page_down` | `PageUp`, `PageDown` |
+| `accept` | `Enter` |
+| `cancel` | `Esc`, `q` |
+| `help` | `?` |
+| `quit` | `Ctrl+q` |
 
-The question of the Delete popup has the fixed letters `g`, which opens lazygit,
-and `y`, which deletes. The fixed letters of these popups take no popup binding: a key map that
-binds one of them in `[inventory.keys.popup]` fails to load, such as
-`[inventory.keys.popup] binds y to accept and to a fixed popup letter`.
+Some of them have actions of their own:
 
-Popup drives the Delete popup as well: navigation moves between its lines,
-paging scrolls the losses, `toggle` ticks or clears the line under the cursor,
-accept deletes what is ticked and cancel closes it. When the ticked places lose
-work that needs a yes, accept opens the question instead: navigation selects its
-line, accept chooses it, and cancel goes back to the ticks. While GitHub is
-ticked the popup takes the typed name with the input settings, and Space, the
-arrow keys, Tab, Shift+Tab, PageUp and PageDown keep their popup jobs.
+| Mode | Action and default |
+| --- | --- |
+| `confirmation` | `session` `s` |
+| `inspection` | `copy` `y` |
+| `filter` | `toggle` `Space`, `clear_filter` `c` |
+| `popup` | `toggle` `Space` |
+| `worktrees` | `add` `c`, `delete` `d`, `checkout` `Space`, `copy` `y`, `worktrees` `w`, `previous_tab` `[`, `next_tab` `]`, `filter` `/`, `fetch` `Ctrl+r` |
 
-Worktrees drives the Worktrees popup on all three tabs: navigation and paging
-move the selection, `previous_tab` (default `[`) and `next_tab` (default `]`)
-switch the tab, `filter` (default `/`) types into the filter, `copy` (default
-`y`) copies the selected path or branch, `fetch` (default `Ctrl+r`) fetches
-every remote, accept opens the session of the selected worktree or of the
-branch's worktree and needs a [`[session]` section](#session), and cancel
-closes the popup, with help and quit and the popup defaults for those. On the
-Worktrees tab `add` (default `c`) creates a worktree on a new branch and
-`delete` (default `d`) deletes the selected worktree; on Local and Remote
-`worktrees` (default `w`) creates a worktree from the selected branch,
-`checkout` (default Space) checks the branch out and `delete` deletes it, and on
-Local `add` creates a branch. Its name forms and its filter use the input
-settings, its plan uses the confirmation settings, the delete of a worktree or
-a branch uses the popup settings, and its blocker view
-scrolls with the inspection navigation keys and closes with the inspection
-accept and cancel keys.
+The typing modes `search`, `input` and `palette` have `accept` `Enter`, `cancel` `Esc`, `help` `F1` and `quit` `Ctrl+q`. `palette` adds `up` with `Up` and `Ctrl+p`, and `down` with `Down` and `Ctrl+n`.
 
-Filter drives the Filter popup: navigation, paging, `toggle` (default Space),
-which ticks or clears the value under the cursor, `clear_filter` (default `c`),
-accept and cancel, which both close the popup and keep the filter, help and
-quit, with the popup defaults for those.
+### Modes and actions
 
-Palette drives the palette: up (default Up and `Ctrl+p`) and down (default Down
-and `Ctrl+n`) move the selection, accept (Enter) runs the selected action,
-cancel (Esc) closes the palette, plus help (F1) and quit (Ctrl-Q). Its letters
-remain text: they filter the actions.
+The [TUI reference](tui.md#keys) describes each action where it is used. Each mode applies to these parts of the screen:
 
-Search uses accept, cancel, help and quit, with Enter, Esc, F1 and Ctrl-Q as
-defaults. Its letters remain text. Confirmation settings drive the batch preview:
-up and down move the cursor between Cancel and the action, page up and down
-scroll the target list, accept chooses, cancel closes it, plus help and quit.
-With a `[session]` section, `session` (default `s`) ticks or
-clears the session line of a worktree's plan.
-Input settings drive the Add reference form: accept previews the reference,
-cancel closes the form, plus help and quit, with Enter, Esc, F1 and Ctrl-Q as
-defaults; its letters remain text. The Add preview uses the confirmation
-settings: up and down move between its choices, accept chooses and cancel closes
-Add.
+| Mode | Applies to |
+| --- | --- |
+| `normal` | The table |
+| `search` | The search field |
+| `input` | Every other text field: Add, the forms, the names and the filter in the Worktrees popup, and the name typed to delete on GitHub |
+| `confirmation` | The previews of a batch, of Add and of a new worktree, and the question before a visibility change |
+| `inspection` | Inspect, Help, Problems, the Job popup, and the blockers of a worktree |
+| `worktrees` | The Worktrees popup |
+| `filter` | The Filter popup |
+| `palette` | The palette |
+| `popup` | Toggle display, Yank, Remote, Session and Delete |
+
+These `normal` actions have no default key. Bound to one, each runs its palette line:
+
+| Action | Runs |
+| --- | --- |
+| `clone`, `clone_register` | Clone only, Clone + register |
+| `remove`, `remove_unregister`, `delete_remote` | The Delete popup with Checkout, with Checkout and Registration, or with GitHub ticked |
+| `open`, `rename`, `archive`, `visibility` | `o`, `m`, `a` and `v` of the Remote popup |
+| `retry` | Fetches the failed providers again |
+| `archives` | Includes or leaves out archived repositories |
+
+`session`, `session_menu` and `open_sessions` need a [`[session]` section](#session).
+
+### Rules
+
+The letters inside the Toggle display, Yank, Remote and Session popups and in the question of the Delete popup are fixed. A key map that binds one of them in `[inventory.keys.popup]` fails to load, with a message such as `[inventory.keys.popup] binds y to accept and to a fixed popup letter`.
+
+`q` closes a popup, so to make it quit the TUI there, also set `cancel = ["Esc"]` in that mode.
 
 Every mode is validated when the inventory starts and on every refresh. An
 unknown mode or action name, a key bound to two actions in one mode, an explicit
@@ -377,7 +362,7 @@ Repository configuration mutations preserve inventory settings.
 
 ## Reads and writes
 
-Unknown TOML keys produce one stderr warning per key per command, remain preserved through mutations, and never contaminate JSON stdout. Recognized invalid values fail before external operations. Semantic CLI usage errors are reported before reading configuration.
+Unknown TOML keys produce one stderr warning per key per command, remain preserved through mutations, and never contaminate JSON stdout. Two sections are strict: an unknown key in `[session]` fails every command, and one in `[inventory]` fails `tui`. Recognized invalid values fail before external operations. Semantic CLI usage errors are reported before reading configuration.
 
 Warnings visibly escape control characters and literal backslashes in key names;
 the stored keys and values are not rewritten for display safety.

@@ -4,10 +4,12 @@ Use explicit arguments and flags in scripts; commands never require a terminal w
 
 ```sh
 lager add github.com/my-org/project --no-register
-lager remove github.com/my-org/project --unregister --yes --force
+lager remove github.com/my-org/project --unregister --yes
 lager ensure --include-archived
 lager status --remote --json > repositories.json
 ```
+
+This `remove` exits `1` and deletes nothing when local work would be lost. `--force` accepts that loss, so add it only where the script may destroy the work; see [safe removal](remove-safely.md).
 
 `register` and `unregister` accept repeated repository arguments. `add` requires exactly `--register` or `--no-register` outside a TTY; `--post-clone` implies registration and conflicts with `--no-register`. `remove` similarly requires exactly one of `--unregister`/`--keep-registered` plus `--yes` outside a TTY. Invalid choices fail before disk or config mutation. Without a repository, `register`, `unregister`, `add`, `hook`, `remove`, `session open` and `session close` exit `2` outside a TTY and start no picker, so pass the repository.
 
@@ -47,7 +49,7 @@ and returns aggregate status `1`. A native child reported as terminated by SIGIN
 or exiting `130` instead stops later targets and returns `130`. Earlier successful disk and configuration
 changes remain. An interrupted clone does not get registered or run a post-clone
 hook; an interrupted hook can leave its completed clone and registration intact.
-Do not use `exit 130` in a hook to report an ordinary error—use another nonzero
+Do not use `exit 130` in a hook to report an ordinary error. Use another nonzero
 status if later independent targets should still run.
 Lager does not intercept or forward signals sent to its own PID. Native shell
 and process behavior remains in charge; external termination may bypass cleanup.

@@ -1,6 +1,6 @@
 <h1 align="center">lager</h1>
 
-<p align="center">A declarative local Git repository manager.</p>
+<p align="center">Keeps your Git repositories in one folder, from a list you can take to any machine.</p>
 
 <p align="center">
   <a href="https://github.com/nikbrunner/lager/actions/workflows/ci.yml"><img src="https://github.com/nikbrunner/lager/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -13,162 +13,208 @@
   <img src="assets/lager-banner.png" alt="A sunlit warehouse with the lager name on a storage pillar">
 </p>
 
-`lager` keeps a declared set of Git repositories available in one local root. It runs on Linux and macOS, on x86_64 and ARM64.
-
-`lager tui` shows every repository under that root, with its branch and uncommitted changes:
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/inventory-dark.webp">
   <img alt="Searching the inventory, inspecting a repository and filtering for uncommitted changes" src="docs/assets/readme/inventory-light.webp">
 </picture>
 
-## Install
+## How it works
 
-### Release archive
+Lager works with two things: a list and a folder.
 
-Download the archive for your platform from [GitHub Releases](https://github.com/nikbrunner/lager/releases), unpack it somewhere on `PATH`, and run `lager --version`.
-
-### Mise
-
-Install the latest GitHub release globally:
-
-```sh
-mise use --global github:nikbrunner/lager
-```
-
-### Source
-
-Build and install the current source with Cargo:
-
-```sh
-cargo install --git https://github.com/nikbrunner/lager --locked
-```
-
-### Local development
-
-Install the current checkout as a release build:
-
-```sh
-cargo install --path . --force
-```
-
-Cargo places `lager` in `~/.cargo/bin`. An untagged Git checkout reports its commit in `lager --version`, for example `lager 0.1.1-dev.55d7d5b`. Run the command again after local changes.
-
-If Mise manages Lager, its shim takes precedence over `~/.cargo/bin` and runs the downloaded release instead. Remove the Mise tool and regenerate its shims to use the Cargo binary:
-
-```sh
-mise use --global --remove github:nikbrunner/lager
-mise uninstall --all github:nikbrunner/lager
-mise reshim --force
-```
-
-Git is required for `add`, `remove`, `ensure`, `hook`, `status` (and `list`, `ls`), `worktree`, and `tui`. Interactive repository selection uses [`fzf`](https://github.com/junegunn/fzf). GitHub discovery uses an authenticated `gh` CLI; Bitbucket discovery uses the credentials named in the configuration.
-
-## Quick start
-
-```sh
-lager init --root ~/repos --create-root --github
-lager register github.com/my-org/project
-lager add github.com/my-org/project --register
-lager status
-lager ensure
-```
-
-`register` declares the repository. `add` creates its checkout. `ensure` creates every declared checkout that is missing.
-
-## Configuration
-
-`init` writes `$HOME/.config/lager/config.toml` by default. A configuration declares the local root, optional discovery providers, and repositories to keep available:
+The list is a config file. It names the repositories you want to have:
 
 ```toml
 root = "~/repos"
-
-[providers."github.com"]
-preset = "github"
 
 [[repositories]]
 url = "github.com/my-org/project"
 ```
 
-This example places the repository at `~/repos/my-org/project`. Lager chooses the config path in this order: `--config PATH`, `LAGER_CONFIG`, then `$HOME/.config/lager/config.toml`.
+A repository on the list is called registered.
 
-When `init` runs in a terminal without choices, its defaults are `repos` for the root, create the root, and configure GitHub. Outside a terminal, pass `--root`, one of `--create-root` or `--no-create-root`, and one of `--github` or `--no-github` explicitly.
+The folder is the `root` in that file. Each repository gets a fixed place in it, sorted by owner, so this one lives at `~/repos/my-org/project`. That copy on disk is called a checkout.
 
-See the [configuration reference](docs/reference/config.md) for every field, default, and validation rule.
+`lager ensure` compares the two and clones every registered repository that has no checkout yet. That is also how you set up a new machine: copy the config and run `lager ensure`.
+
+The folder can hold more than the list. Lager shows unregistered repositories too, and leaves them alone until you register or delete them.
+
+### CLI and TUI
+
+You can do this with commands or on screen. The CLI is the base: every command takes flags and works in scripts. `lager tui` is the interactive version. It shows all your repositories in one table that you search, filter and act on with the keyboard.
+
+| In the TUI | As a command |
+| --- | --- |
+| Browse the table | `lager status` |
+| `a` adds a repository | `lager add my-org/project` |
+| `d` deletes a checkout | `lager remove my-org/project` |
+| `w` lists the worktrees | `lager worktree list my-org/project` |
+| `Enter` opens the session | `lager session open my-org/project` |
+
+Switching, creating and deleting branches, fetching on its own, and renaming a session work only in the TUI so far.
+
+## Features
+
+### Your repositories
+
+- See every repository with its branch and uncommitted changes.
+- Clone a repository and register it in one step.
+- Delete a checkout. Lager first checks for uncommitted and unpushed work.
+- Run a command after cloning, such as `npm install`.
+
+### GitHub and Bitbucket
+
+- Register a whole GitHub organization or Bitbucket workspace with one line, such as `github.com/my-org/*`.
+- Browse the repositories your account can see, and clone from there.
+- On GitHub, create, publish, rename, archive and delete repositories, or make them public or private. You allow each of these actions in the config first.
+
+### Worktrees and sessions
+
+- Create a Git worktree to work on a second branch side by side, and remove it when you are done.
+- Open a checkout or worktree as a terminal session in [Rex](https://www.superlogical.com/), with your own tabs and panes.
+
+### Scripts and agents
+
+- Read the state of your repositories, worktrees and sessions as JSON.
+- Install the [agent skill](#agent-skill), which teaches a coding agent to use lager.
+
+## Install
+
+`lager` runs on Linux and macOS and needs Git. Mise and the release archives cover Linux on x86_64 and Macs with Apple silicon; on other machines, build it with Cargo. Four more tools are optional:
+
+- [`gh`](https://cli.github.com/), logged in, to browse GitHub, register a whole organization or change repositories there.
+- [`fzf`](https://github.com/junegunn/fzf), to pick repositories when you run a command without naming one.
+- [Rex](https://www.superlogical.com/), for terminal sessions.
+- [lazygit](https://github.com/jesseduffield/lazygit), to commit and push from the TUI.
+
+With [Mise](https://mise.jdx.dev/):
+
+```sh
+mise use --global github:nikbrunner/lager
+```
+
+From a release: download the archive for your platform from [GitHub Releases](https://github.com/nikbrunner/lager/releases) and unpack it somewhere on your `PATH`.
+
+From source, with Cargo:
+
+```sh
+cargo install --git https://github.com/nikbrunner/lager --locked
+```
+
+## Quick start
+
+Create the config and the folder for your repositories:
+
+```sh
+lager init --root ~/repos --create-root --github
+```
+
+Then add your first repository, in the TUI or with commands.
+
+### In the TUI
+
+```sh
+lager tui
+```
+
+1. Press `a`, type `my-org/project` and press Enter.
+2. Choose Clone + register. Lager clones the repository and puts it on the list.
+3. Press `t`, then `r`, to show your GitHub repositories too. Press `a` on one to add it.
+4. Press `?` to see every key, or `Ctrl+p` to search all actions by name.
+
+### With commands
+
+```sh
+lager add my-org/project --register   # clone it and put it on the list
+lager status                          # show every repository and its state
+lager ensure                          # clone every registered repository that is missing
+```
 
 ## Commands
 
-| Command | What it does | Common options |
-| --- | --- | --- |
-| `init` | Creates a configuration and selects a repository root. | `--root`, `--create-root`, `--github` |
-| `register` | Declares repositories for management. | `--post-clone`, `--include-archived` |
-| `unregister` | Removes repository declarations or wildcard members. | `--include-archived` |
-| `add` | Creates local checkouts. | `--register`, `--post-clone`, `--include-archived` |
-| `create` | Creates a repository on GitHub and checks it out, or with `--local` runs `git init` under the root. | `--public`, `--description`, `--readme`, `--gitignore`, `--license`, `--template`, `--no-clone`, `--local`, `--from`, `--register`, `--post-clone` |
-| `remove` | Permanently deletes guarded local checkouts. | `--unregister`, `--keep-registered`, `--yes`, `--force`, `--close-session` |
-| `ensure` | Creates missing declared checkouts. | `--include-archived` |
-| `hook` | Runs a declared repository's post-clone hook again. | — |
-| `status`, `list`, `ls` | Prints the rows `tui` shows: declarations, checkouts and their state. With `--remote`, `tui` adds unregistered and excluded candidates that `status` omits. | `--remote`, `--include-archived`, `--registered`, `--json` |
-| `worktree list`, `branches`, `add`, `remove` | Lists, creates and removes linked worktrees of one repository through native Git, and lists its local or remote branches. | `--json`, `--remote`, `--branch`, `--new-branch`, `--start`, `--path`, `--fetch`, `--open-session`, `--create-session`, `--yes`, `--force`, `--close-session` |
-| `session open`, `create`, `close`, `list` | Opens a checkout's terminal session in Rex, creates it without switching to it, closes it, and lists the checkouts that have one. Needs a `[session]` section in the configuration. | `--json` |
-| `tui` | Opens the inventory in a terminal: it registers, unregisters, clones and removes repositories and browses what the providers list. | `--remote`, `--include-archived`; Enter opens its session; `i` inspects it; `c` creates a repository on GitHub or locally with `git init`; `d` opens the Delete popup, where you tick what goes; `w` opens its worktrees and branches, `b` its local branches; `g` opens lazygit in its checkout; `f` filters the rows by changes, owner, registration and session; `Ctrl+s` shows only open sessions and `Ctrl+d` only dirty checkouts, worktrees included; `t` toggles worktree rows, remotes and archived repositories; `p` opens Problems; `Ctrl+p` finds and runs any action; `Ctrl+r` refreshes local state, config and providers; Esc clears the marks, then the search; `q` quits. |
+| To do this | Run |
+| --- | --- |
+| Create the config | `lager init` |
+| Put a repository on the list, or take it off | `lager register`, `lager unregister` |
+| Clone one repository | `lager add` |
+| Clone every registered repository that is missing | `lager ensure` |
+| Run a repository's after-clone command again | `lager hook` |
+| See every repository and its state | `lager status`, also as `list` or `ls` |
+| Open the interactive table | `lager tui` |
+| Delete a checkout, and the GitHub repository too if you ask for it | `lager remove` |
+| Create a repository on GitHub or only on this machine | `lager create` |
+| Rename, archive, or change the visibility of a GitHub repository | `lager rename`, `lager archive`, `lager visibility` |
+| List, create and remove worktrees, and list branches | `lager worktree` |
+| Open, create, close and list terminal sessions | `lager session` |
+| Print or install the guide for coding agents | `lager skill` |
 
-`list` and `ls` are identical aliases of `status`, which is offline by default and needs no terminal. Use `status --json` for stable machine-readable output. The [CLI reference](docs/reference/cli.md) documents every option, default, and interactive behavior.
+`lager <command> --help` shows the flags of each command, and the [CLI reference](docs/reference/cli.md) explains the behavior behind them. The [TUI reference](docs/reference/tui.md) has every key.
 
-Lager escapes terminal control characters and literal backslashes in its own
-human fields, diagnostics, and picker labels. Stored values, JSON, and native
-Git/hook streams are unchanged. See [safe removal](docs/how-to/remove-safely.md)
-before deleting checkouts; `--force` never bypasses ownership or dependent
-worktree guards.
+## Configuration
+
+The config lives at `~/.config/lager/config.toml`. To use another file, pass `--config PATH` or set `LAGER_CONFIG`.
+
+The [configuration reference](docs/reference/config.md) covers every field, including GitHub and Bitbucket access, after-clone commands, session layouts and TUI keys.
 
 ## Agent skill
 
-The `lager` skill teaches a coding agent to use lager: a short stub that runs `lager skill`, which prints a usage guide embedded in the installed binary. The guide always matches the installed version. When lager is missing, the skill walks the agent through installing it.
+The skill teaches a coding agent to use lager. It reads its guide from the installed binary through `lager skill`, so the guide always matches your version.
 
 ```sh
 lager skill install                            # writes ~/.agents/skills/lager
 npx skills add nikbrunner/lager --skill lager  # installs from GitHub
 ```
 
-`lager skill` prints the guide itself.
-
 ## Documentation
 
-- [First repository tutorial](docs/tutorials/first-repository.md)
-- [CLI reference](docs/reference/cli.md) · [configuration reference](docs/reference/config.md)
-- [Provider setup](docs/how-to/providers.md) · [automation](docs/how-to/automation.md)
-- [Safe removal](docs/how-to/remove-safely.md) · [wildcards](docs/how-to/wildcards.md) · [worktrees](docs/how-to/worktrees.md) · [sessions](docs/how-to/sessions.md)
-- [status JSON](docs/reference/status-json.md) · [worktree JSON](docs/reference/worktree-json.md) · [session JSON](docs/reference/session-json.md) · [exit codes](docs/reference/exit-codes.md) · [performance](docs/reference/performance.md) · [test suite](docs/reference/test-suite.md)
-- [Declarations and local state](docs/explanation/declarations-and-local-state.md)
+Start here:
+
+- [Manage your first repositories](docs/tutorials/first-repository.md), a short tutorial
+- [The list and the folder](docs/explanation/declarations-and-local-state.md), the idea behind lager
+
+Guides:
+
+- [Set up a new machine](docs/how-to/new-machine.md)
+- [Set up GitHub and Bitbucket](docs/how-to/providers.md)
+- [Manage repositories on GitHub](docs/how-to/github-repositories.md)
+- [Register many repositories with a wildcard](docs/how-to/wildcards.md)
+- [Remove checkouts safely](docs/how-to/remove-safely.md)
+- [Work with worktrees](docs/how-to/worktrees.md)
+- [Open terminal sessions](docs/how-to/sessions.md)
+- [Use lager in scripts](docs/how-to/automation.md)
+- [Troubleshooting](docs/troubleshooting.md)
+
+Reference:
+
+- [Commands](docs/reference/cli.md)
+- [TUI](docs/reference/tui.md)
+- [Configuration](docs/reference/config.md)
+- [Exit codes](docs/reference/exit-codes.md)
+- JSON output of [`status`](docs/reference/status-json.md), [`worktree`](docs/reference/worktree-json.md) and [`session`](docs/reference/session-json.md)
 
 ## Roadmap
 
-Lager covers declarations and wildcards, guarded clone and removal, the inventory TUI with provider discovery that opens from the last run's cache, worktrees and Rex sessions. Open work lives in [GitHub issues](https://github.com/nikbrunner/lager/issues).
-
-Next:
+Open work lives in [GitHub issues](https://github.com/nikbrunner/lager/issues). Next:
 
 - Daily use on Linux.
 - Deeper provider integration through `gh` and `bkt`, and opening repositories in editors and other apps.
 
 Out of scope:
 
-- General Git management: branches, staging, merge, rebase and submodules.
+- General Git work: commits, staging, merges, rebases and submodules.
 - Declarative worktrees and worktree setup automation.
 - Daemons, and web, cloud or multi-user features.
 - Terminal hosts other than Rex.
 
 ## Development
 
-Install standalone [Lefthook](https://lefthook.dev/) and
-[cargo-nextest](https://nexte.st/) before working on a clone, then install the
-Git hooks from the repository root:
+Install [Lefthook](https://lefthook.dev/) and [cargo-nextest](https://nexte.st/), then set up the Git hooks from the repository root:
 
 ```sh
 lefthook install
 ```
 
-The installed hooks run the same checks by stage: `pre-commit` runs formatting,
-and `pre-push` runs Clippy and tests.
+`pre-commit` checks the formatting, and `pre-push` runs Clippy and the tests. To run the same checks by hand:
 
 ```sh
 cargo fmt --check
@@ -176,7 +222,21 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo nextest run --locked --all-targets
 ```
 
-Releases come from `main` through release-please. [Releases](docs/releases.md) describes the process.
+Install your working copy as a release build, and again after each change:
+
+```sh
+cargo install --path . --force
+```
+
+Cargo puts it in `~/.cargo/bin`, and `lager --version` shows the commit, such as `lager 0.1.1-dev.55d7d5b`. If you also installed lager with Mise, the Mise version wins. Remove it to run your own build:
+
+```sh
+mise use --global --remove github:nikbrunner/lager
+mise uninstall --all github:nikbrunner/lager
+mise reshim --force
+```
+
+More for contributors: [test suite](docs/contributing/test-suite.md), [performance](docs/contributing/performance.md), [TUI walkthrough](docs/contributing/verify-inventory.md), [releases](docs/contributing/releases.md) and [design decisions](docs/adr/README.md).
 
 ## License
 

@@ -1,6 +1,6 @@
 # Releases
 
-Release with an agent: run [`repo-release`](../.agents/skills/repo-release/SKILL.md). It asks for
+Release with an agent: run [`repo-release`](../../.agents/skills/repo-release/SKILL.md). It asks for
 approval before it merges the release PR.
 
 This page is the process that skill follows, and every step can also be run by hand.
@@ -23,7 +23,7 @@ sequenceDiagram
 
 [release-please](https://github.com/googleapis/release-please) reads
 [Conventional Commits](https://www.conventionalcommits.org/) on `main` and keeps one release PR open
-that bumps [`.github/.release-please-manifest.json`](../.github/.release-please-manifest.json).
+that bumps [`.github/.release-please-manifest.json`](../../.github/.release-please-manifest.json).
 Before `1.0.0`, a breaking change and `feat` bump the minor version, and `fix` and `perf` the patch
 version. A `Release-As: X.Y.Z` footer in a commit body forces the next version.
 
@@ -31,7 +31,7 @@ version. A `Release-As: X.Y.Z` footer in a commit body forces the next version.
 
 release-please writes each release section of `CHANGELOG.md` in the release PR: a heading with the
 version, compare link, and date, then the `feat`, `fix`, and `perf` commits grouped by type. Its
-configuration is [`.github/release-please-config.json`](../.github/release-please-config.json). It
+configuration is [`.github/release-please-config.json`](../../.github/release-please-config.json). It
 inserts the new section above the first heading that starts with `## [` or `## <digit>`, so every
 release heading keeps that format.
 
@@ -41,7 +41,7 @@ carries the same section and the release page matches `CHANGELOG.md`.
 
 ## Prepare the release
 
-release-please runs in [`release.yml`](../.github/workflows/release.yml) after CI has passed on the
+release-please runs in [`release.yml`](../../.github/workflows/release.yml) after CI has passed on the
 latest commit of `main`. Every push to `main` makes it rebuild the release PR branch and its
 description, which drops anything added to them. Push everything for the release first, wait for
 release-please to finish its run, then curate and merge without pushing to `main` in between.
@@ -57,7 +57,7 @@ gh pr checkout <number>
 ```
 
 Write the Highlights with
-[`repo-changelog`](../.agents/skills/repo-changelog/references/curated-release.md).
+[`repo-changelog`](../../.agents/skills/repo-changelog/references/curated-release.md).
 
 For each highlight that changes the inventory, record a clip of `lager tui` with the
 `nbr-record-clip` skill. Record in the throwaway home that `docs/assets/tapes/demo.sh` opens (after
@@ -111,4 +111,4 @@ The install prints `lager <version>`:
 mise exec github:nikbrunner/lager@<version> -- lager --version
 ```
 
-The Cargo and archive installs from the [README](../README.md#install) work too.
+The Cargo and archive installs from the [README](../../README.md#install) work too.
