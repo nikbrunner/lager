@@ -18,9 +18,9 @@ push to `main`; each run can change the version. Curate the section on the relea
 [`repo-changelog`](../repo-changelog/SKILL.md).
 
 For each highlight that changes the inventory, record a clip of `lager tui` with the
-`nbr-record-clip` skill. Record in the disposable sandbox that `scripts/inventory-sandbox.sh` opens
-(after `cargo build --locked`), so no private repository name reaches a public release. Stage the
-clips in `docs/assets/changelog/` and their tapes in `docs/assets/tapes/`.
+`nbr-record-clip` skill. Record in the throwaway home that `docs/assets/tapes/demo.sh` opens (after
+`cargo build --locked`), so no private repository name reaches a public release. Stage the clips in
+`docs/assets/changelog/` and their tapes in `docs/assets/tapes/`.
 
 Check the README against the release. When a highlight changes what the README describes or shows,
 update that text and its media in the release branch commit. A project with a visible surface keeps

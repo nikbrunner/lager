@@ -15,6 +15,13 @@
 
 `lager` keeps a declared set of Git repositories available in one local root. It runs on Linux and macOS, on x86_64 and ARM64.
 
+`lager tui` shows every repository under that root, with its branch and uncommitted changes:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/inventory-dark.webp">
+  <img alt="Searching the inventory, inspecting a repository and filtering for uncommitted changes" src="docs/assets/readme/inventory-light.webp">
+</picture>
+
 ## Install
 
 ### Release archive

@@ -60,9 +60,9 @@ Write the Highlights with
 [`repo-changelog`](../.agents/skills/repo-changelog/references/curated-release.md).
 
 For each highlight that changes the inventory, record a clip of `lager tui` with the
-`nbr-record-clip` skill. Record in the disposable sandbox that `scripts/inventory-sandbox.sh` opens
-(after `cargo build --locked`), so no private repository name reaches a public release. Stage the
-clips in `docs/assets/changelog/` and their tapes in `docs/assets/tapes/`.
+`nbr-record-clip` skill. Record in the throwaway home that `docs/assets/tapes/demo.sh` opens (after
+`cargo build --locked`), so no private repository name reaches a public release. Stage the clips in
+`docs/assets/changelog/` and their tapes in `docs/assets/tapes/`.
 
 Check and push the release branch, staging any release assets with the changelog:
 
